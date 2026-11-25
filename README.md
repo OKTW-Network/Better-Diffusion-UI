@@ -4,7 +4,19 @@
 
 - `backend/`：FastAPI + diffusers + PyTorch（CUDA / ROCm），uv 管理
 - `frontend/`：React + Vite + Tailwind + shadcn/ui（Base UI）+ TanStack Query，pnpm 管理
-- `data/`（不進 git）：`models/` 模型快取、`outputs/` 生成的 PNG（參數寫在 PNG metadata）
+- `data/`（不進 git）：`models/` 模型元件與設定檔、`outputs/` 生成的 PNG（參數寫在 PNG metadata）
+
+### 模型目錄結構（`data/models/`）
+
+啟動時會自動建立以下子資料夾（沿用 ComfyUI 慣例），選擇各架構的內建預設權重後按下 Generate 就會自動下載缺少的 `.safetensors` 權重與設定檔至對應資料夾；你也可以自行放入任何 `.safetensors` 檔案來替換任一元件：
+
+- `data/models/checkpoints/`：SDXL 單檔 checkpoint（可選配外掛 VAE）
+- `data/models/diffusion_models/`：拆分模型的擴散主體（SDXL Split UNet、Anima、MOSS-Image）
+- `data/models/text_encoders/`：Text Encoder（CLIP-L、CLIP-G、Qwen3-0.6B、Qwen3.5-9B）
+- `data/models/vae/`：VAE（SDXL VAE、Qwen-Image VAE、FLUX.2 VAE）
+- `data/models/configs/`：架構設定檔與 tokenizer（`sdxl`、`anima`、`moss_image`）。預設會在首次使用該架構時自動下載輕量設定與詞表，也可在資料夾內自行修改或新增自訂設定資料夾來替換。
+
+支援架構：`SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`。
 
 支援的顯示卡：
 - Windows + NVIDIA 顯示卡：Turing（GTX 16 / RTX 20 系列）以上（Compute Capability ≥ 7.5，CUDA 13.2，需驅動程式 ≥ 580，建議 R595 以上）
@@ -44,5 +56,5 @@ pnpm gen:api  # 後端 API 改了之後重新產生 src/api/schema.d.ts
 ```sh
 cd backend
 uv run pytest                     # 單元測試
-uv run python tests/smoke_api.py  # 對執行中的後端做端到端測試（用 GPU，會下載小型測試模型）
+uv run python tests/smoke_api.py  # 對執行中的後端做端到端測試（用 GPU，需先放 SDXL .safetensors 至 data/models/checkpoints/）
 ```

@@ -3,11 +3,10 @@
 from collections.abc import Callable
 
 import torch
-from diffusers import AutoPipelineForText2Image
-from huggingface_hub import scan_cache_dir
-from huggingface_hub.errors import CacheNotFound
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from . import model_downloads, model_loaders, models
 
 # Both NVIDIA CUDA and AMD ROCm builds of PyTorch use the "cuda" device
 DEVICE = "cuda"
@@ -22,14 +21,44 @@ def _dtype() -> torch.dtype:
 
 
 class GenerateParams(BaseModel):
-    model: str = Field(pattern=r"^[\w.-]+/[\w.-]+$", description="Hugging Face repo id")
+    architecture: models.ArchitectureId = "sdxl"
+    components: dict[str, str] = Field(default_factory=dict)
+    config: str | None = None
     prompt: str = Field(min_length=1)
     negative_prompt: str = ""
     width: int = Field(1024, ge=256, le=2048, multiple_of=8)
     height: int = Field(1024, ge=256, le=2048, multiple_of=8)
-    steps: int = Field(30, ge=1, le=150)
+    steps: int = Field(25, ge=1, le=150)
     cfg: float = Field(7.0, ge=0, le=30)
     seed: int | None = Field(None, ge=0, lt=2**32, description="random if omitted")
+
+    @model_validator(mode="after")
+    def _validate_model_selection(self):
+        self.components = {
+            k: models.validate_safetensors_relpath(v)
+            for k, v in self.components.items()
+            if v.strip()
+        }
+
+        if self.config is not None:
+            stripped = self.config.strip()
+            self.config = models.validate_config_name(stripped) if stripped else None
+
+        arch = models.ARCHITECTURES[self.architecture]
+        mult = arch.dimension_multiple
+        if self.width % mult != 0 or self.height % mult != 0:
+            raise ValueError(
+                f"{arch.label} requires width and height divisible by {mult}, got {self.width}x{self.height}"
+            )
+        return self
+
+    def model_summary(self) -> str:
+        primary = (
+            self.components.get("checkpoint")
+            or self.components.get("diffusion_model")
+            or next(iter(self.components.values()), "")
+        )
+        return f"{self.architecture}: {primary}" if primary else self.architecture
 
 
 class DeviceInfo(BaseModel):
@@ -40,7 +69,7 @@ class DeviceInfo(BaseModel):
 
 
 _pipe = None
-_model: str | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], str] | None = None
 
 
 def device_info() -> DeviceInfo:
@@ -53,41 +82,51 @@ def device_info() -> DeviceInfo:
     )
 
 
-def local_models() -> list[str]:
-    """diffusers-format models already downloaded to data/models."""
-    try:
-        cache = scan_cache_dir()
-    except CacheNotFound:
-        return []
-    return sorted(
-        r.repo_id
-        for r in cache.repos
-        if r.repo_type == "model"
-        and any(f.file_name == "model_index.json" for rev in r.revisions for f in rev.files)
+def _load(
+    p: GenerateParams,
+    on_status: Callable[[str], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+):
+    global _pipe, _loaded_key
+    arch = models.ARCHITECTURES[p.architecture]
+    paths = model_downloads.ensure_components(
+        p.architecture, p.components, on_status=on_status, cancelled=cancelled
     )
-
-
-def _load(model: str):
-    global _pipe, _model
-    if _model == model:
+    if cancelled and cancelled():
+        raise InterruptedError("cancelled")
+    config_dir = model_downloads.ensure_config(
+        arch, p.config, on_status=on_status, cancelled=cancelled
+    )
+    cache_key = (p.architecture, tuple(sorted((k, str(v)) for k, v in paths.items())), str(config_dir))
+    if _loaded_key == cache_key and _pipe is not None:
         return _pipe
-    _pipe = _model = None
-    torch.cuda.empty_cache()
-    # safetensors only: pickle (.bin) weights can run arbitrary code on load, and any repo id is accepted
-    kw = {"dtype": _dtype(), "use_safetensors": True}
-    try:  # prefer fp16 weights: half the download size
-        pipe = AutoPipelineForText2Image.from_pretrained(model, variant="fp16", **kw)
-    except (ValueError, OSError):  # repo has no fp16 variant
-        pipe = AutoPipelineForText2Image.from_pretrained(model, **kw)
-    _pipe, _model = pipe.to(DEVICE), model
+
+    if cancelled and cancelled():
+        raise InterruptedError("cancelled")
+
+    _pipe = _loaded_key = None
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    if on_status:
+        on_status(f"Loading {arch.label}…")
+    pipe = model_loaders.load_pipeline(p.architecture, paths, config_dir, _dtype(), DEVICE)
+    _pipe, _loaded_key = pipe, cache_key
     return _pipe
 
 
 def generate(
-    p: GenerateParams, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+    p: GenerateParams,
+    on_step: Callable[[int], None],
+    cancelled: Callable[[], bool],
+    on_status: Callable[[str], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
-    pipe = _load(p.model)
+    pipe = _load(p, on_status=on_status, cancelled=cancelled)
+    if cancelled():
+        raise InterruptedError("cancelled")
+    if hasattr(pipe, "generate"):
+        return pipe.generate(p, on_step, cancelled)
 
     def callback(pipe, i, t, kwargs):
         on_step(i + 1)

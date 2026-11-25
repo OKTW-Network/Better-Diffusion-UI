@@ -3,7 +3,10 @@ from PIL import Image
 from better_diffusion_ui import store
 
 FIELDS = dict(
-    model="stabilityai/sdxl-turbo",
+    model="sdxl: sdxl-turbo.safetensors",
+    architecture="sdxl",
+    components={"checkpoint": "sdxl-turbo.safetensors", "vae": "sdxl-vae.safetensors"},
+    config=None,
     prompt="太空衣貓咪, a cat",
     negative_prompt="blurry",
     width=64,
@@ -30,7 +33,7 @@ def test_save_roundtrip(tmp_path, monkeypatch):
     assert params == (
         "太空衣貓咪, a cat\nNegative prompt: blurry\n"
         "Steps: 4, Sampler: EulerAncestralDiscreteScheduler, CFG scale: 0.0, Seed: 42, "
-        "Size: 64x64, Model: stabilityai/sdxl-turbo"
+        "Size: 64x64, Model: sdxl: sdxl-turbo.safetensors, VAE: sdxl-vae.safetensors"
     )
 
 

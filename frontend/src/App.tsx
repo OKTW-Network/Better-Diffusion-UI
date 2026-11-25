@@ -10,9 +10,11 @@ import {
   getModels,
   imageUrl,
   jobEventsUrl,
+  type ArchitectureInfo,
   type GenerateParams,
   type ImageMeta,
   type Job,
+  type ModelsCatalog,
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
@@ -20,24 +22,34 @@ import { HistorySidebar } from '@/components/HistorySidebar'
 import { HistoryStage } from '@/components/HistoryStage'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { Button } from '@/components/ui/button'
+import { clampDimension } from '@/lib/utils'
 import type { PromptMode } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
 
 const DEFAULTS: GenerateParams = {
-  model: 'stabilityai/sdxl-turbo',
+  architecture: 'sdxl',
+  components: {},
+  config: null,
   prompt: '',
   negative_prompt: '',
   width: 1024,
   height: 1024,
-  steps: 4,
-  cfg: 0,
+  steps: 25,
+  cfg: 7,
   seed: null,
 }
 
-const clampDimension = (n: number) => {
-  const clamped = Math.min(2048, Math.max(256, Number.isFinite(n) ? n : 1024))
-  return Math.round(clamped / 8) * 8
+function defaultComponentForSlot(
+  slot: ArchitectureInfo['slots'][number],
+  files: ModelsCatalog['files'] | undefined,
+): string | undefined {
+  const localFiles = files?.[slot.folder] ?? []
+  const defaults = slot.default_files ?? []
+  if (slot.folder === 'checkpoints') {
+    return localFiles[0] ?? defaults[0]
+  }
+  return defaults.find((f) => localFiles.includes(f)) ?? defaults[0] ?? localFiles[0]
 }
 
 type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
@@ -71,6 +83,18 @@ export default function App() {
     }
   }, [])
 
+  const activeArch = models.data?.architectures.find((a) => a.id === params.architecture)
+  const effectiveComponents: Record<string, string> = { ...(params.components ?? {}) }
+  if (models.data && activeArch) {
+    for (const slot of activeArch.slots) {
+      if (slot.required && !(slot.key in effectiveComponents)) {
+        const picked = defaultComponentForSlot(slot, models.data.files)
+        if (picked) effectiveComponents[slot.key] = picked
+      }
+    }
+  }
+  const effectiveParams: GenerateParams = { ...params, components: effectiveComponents }
+
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
     setParams((p) => ({ ...p, [k]: v }))
 
@@ -88,7 +112,7 @@ export default function App() {
     : job.status === 'queued'
       ? 'Queued…'
       : job.step === 0
-        ? 'Loading model (first use will download)…'
+        ? (job.message ?? 'Loading model…')
         : `Generating ${job.step} / ${job.params.steps}`
 
   // Track the current job over SSE; refetch the gallery when it finishes
@@ -152,6 +176,36 @@ export default function App() {
     }, 1200)
   }
 
+  function handleArchitectureChange(arch: ArchitectureInfo) {
+    const files = models.data?.files
+    setParams((p) => {
+      const nextComponents: Record<string, string> = {}
+      for (const slot of arch.slots) {
+        if (slot.required) {
+          const picked = defaultComponentForSlot(slot, files)
+          if (picked) nextComponents[slot.key] = picked
+        }
+      }
+      return {
+        ...p,
+        architecture: arch.id,
+        components: nextComponents,
+        config: null,
+        steps: arch.default_steps,
+        cfg: arch.default_cfg,
+        width: clampDimension(p.width, arch.dimension_multiple),
+        height: clampDimension(p.height, arch.dimension_multiple),
+      }
+    })
+  }
+
+  function handleComponentChange(slotKey: string, value: string) {
+    setParams((p) => ({
+      ...p,
+      components: { ...(p.components ?? {}), [slotKey]: value },
+    }))
+  }
+
   function applyField<K extends keyof GenerateParams>(
     k: K,
     v: GenerateParams[K],
@@ -164,6 +218,16 @@ export default function App() {
     triggerFeedback(feedbackKey ?? String(k))
   }
 
+  function applyModel(m: ImageMeta) {
+    setParams((p) => ({
+      ...p,
+      architecture: m.architecture,
+      components: { ...m.components },
+      config: m.config ?? null,
+    }))
+    triggerFeedback('model')
+  }
+
   function applySize(width: number, height: number) {
     setParams((p) => ({ ...p, width, height }))
     triggerFeedback('size')
@@ -171,7 +235,9 @@ export default function App() {
 
   function applyAll(m: ImageMeta) {
     setParams({
-      model: m.model,
+      architecture: m.architecture,
+      components: { ...m.components },
+      config: m.config ?? null,
       prompt: m.prompt,
       negative_prompt: m.negative_prompt,
       width: m.width,
@@ -192,11 +258,27 @@ export default function App() {
       setSubmitError('Please enter a prompt first')
       return
     }
+    const missingSlot = activeArch?.slots.find(
+      (s) => s.required && !(effectiveParams.components?.[s.key] ?? '').trim(),
+    )
+    if (missingSlot) {
+      setSubmitError(`Please select ${missingSlot.label} first`)
+      return
+    }
+
+    const cleanedComponents: Record<string, string> = {}
+    for (const [k, v] of Object.entries(effectiveParams.components ?? {})) {
+      if (v.trim()) cleanedComponents[k] = v.trim()
+    }
+
     setSubmitError(null)
+    const mult = activeArch?.dimension_multiple ?? 8
     const sanitized: GenerateParams = {
-      ...params,
-      width: clampDimension(params.width),
-      height: clampDimension(params.height),
+      ...effectiveParams,
+      components: cleanedComponents,
+      config: params.config?.trim() || null,
+      width: clampDimension(params.width, mult),
+      height: clampDimension(params.height, mult),
       steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(params.steps) ? params.steps : 1))),
       cfg: Math.min(30, Math.max(0, Number.isFinite(params.cfg) ? params.cfg : 0)),
       seed:
@@ -238,6 +320,7 @@ export default function App() {
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
                 onApplyField={applyField}
+                onApplyModel={applyModel}
                 onApplySize={applySize}
                 onApplyAll={applyAll}
               />
@@ -297,10 +380,14 @@ export default function App() {
       <div className="hidden h-full min-h-0 md:flex">
         <SettingsSidebar
           key="settings"
-          params={params}
+          params={effectiveParams}
           onChange={set}
           onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
-          models={models.data ?? []}
+          catalog={models.data}
+          onRefreshModels={() => void models.refetch()}
+          isRefreshingModels={models.isFetching}
+          onArchitectureChange={handleArchitectureChange}
+          onComponentChange={handleComponentChange}
           gpuName={health.data?.gpu}
           healthError={health.isError}
           highlightedField={recentlyApplied}
@@ -367,6 +454,7 @@ export default function App() {
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
                 onApplyField={applyField}
+                onApplyModel={applyModel}
                 onApplySize={applySize}
                 onApplyAll={applyAll}
                 onClose={() => setMobilePanel('none')}
@@ -378,10 +466,14 @@ export default function App() {
           {mobilePanel === 'settings' && (
             <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
               <SettingsSidebar
-                params={params}
+                params={effectiveParams}
                 onChange={set}
                 onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
-                models={models.data ?? []}
+                catalog={models.data}
+                onRefreshModels={() => void models.refetch()}
+                isRefreshingModels={models.isFetching}
+                onArchitectureChange={handleArchitectureChange}
+                onComponentChange={handleComponentChange}
                 gpuName={health.data?.gpu}
                 healthError={health.isError}
                 highlightedField={recentlyApplied}

@@ -1,6 +1,8 @@
 // Types are generated from the backend's OpenAPI: pnpm gen:api (backend must be running)
 import type { components } from './schema'
 
+export type ArchitectureInfo = components['schemas']['ArchitectureInfo']
+export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
 export type Job = components['schemas']['Job']
 export type ImageMeta = components['schemas']['ImageMeta']
@@ -15,7 +17,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getHealth = () => api<DeviceInfo>('/health')
-export const getModels = () => api<string[]>('/models')
+export const getModels = () => api<ModelsCatalog>('/models')
 export const getImages = () => api<ImageMeta[]>('/images')
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
 export const createJob = (p: GenerateParams) =>

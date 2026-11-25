@@ -10,7 +10,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 from pydantic import BaseModel
 
-from . import DATA
+from . import DATA, models
 
 OUTPUTS = DATA / "outputs"
 _ID = re.compile(r"^(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}$")
@@ -20,6 +20,9 @@ class ImageMeta(BaseModel):
     id: str
     created_at: str
     model: str
+    architecture: models.ArchitectureId
+    components: dict[str, str]
+    config: str | None = None
     prompt: str
     negative_prompt: str
     width: int
@@ -43,10 +46,13 @@ def a1111_parameters(m: ImageMeta) -> str:
     lines = [m.prompt]
     if m.negative_prompt:
         lines.append(f"Negative prompt: {m.negative_prompt}")
-    lines.append(
+    summary = (
         f"Steps: {m.steps}, Sampler: {m.sampler}, CFG scale: {m.cfg}, Seed: {m.seed}, "
         f"Size: {m.width}x{m.height}, Model: {m.model}"
     )
+    if vae := m.components.get("vae"):
+        summary += f", VAE: {vae}"
+    lines.append(summary)
     return "\n".join(lines)
 
 

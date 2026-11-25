@@ -18,6 +18,7 @@ class Job(BaseModel):
     params: engine.GenerateParams
     status: Status = "queued"
     step: int = 0
+    message: str | None = None
     image: store.ImageMeta | None = None
     error: str | None = None
     cancel: bool = Field(False, exclude=True)
@@ -45,20 +46,36 @@ async def worker() -> None:
             job.status = "cancelled"
             continue
         job.status = "running"
+        job.message = None
+
+        def on_step(s: int) -> None:
+            job.step = s
+            job.message = None
+
+        def on_status(msg: str) -> None:
+            job.message = msg
+
         try:
             start = time.perf_counter()
             image, sampler = await asyncio.to_thread(
-                engine.generate, job.params, lambda s: setattr(job, "step", s), lambda: job.cancel
+                engine.generate, job.params, on_step, lambda: job.cancel, on_status
             )
             if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
                 job.status = "cancelled"
+                job.message = None
                 continue
             fields = job.params.model_dump() | {
+                "model": job.params.model_summary(),
                 "sampler": sampler,
                 "duration_sec": round(time.perf_counter() - start, 2),
             }
             job.image = await asyncio.to_thread(store.save, image, fields)
             job.status = "done"
+            job.message = None
         except Exception as e:  # one failed job must not kill the worker
-            job.error = f"{type(e).__name__}: {e}"
-            job.status = "error"
+            if job.cancel:
+                job.status = "cancelled"
+            else:
+                job.error = f"{type(e).__name__}: {e}"
+                job.status = "error"
+            job.message = None

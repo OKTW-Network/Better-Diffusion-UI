@@ -8,13 +8,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import engine, jobs, store
+from . import engine, jobs, models, store
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    models.ensure_model_dirs()
     task = asyncio.create_task(jobs.worker())
     yield
     task.cancel()
@@ -35,12 +36,17 @@ def health() -> engine.DeviceInfo:
 
 
 @app.get("/api/models")
-def models() -> list[str]:
-    return engine.local_models()
+def list_models() -> models.ModelsCatalog:
+    return models.catalog()
 
 
 @app.post("/api/jobs")
 def create_job(params: engine.GenerateParams) -> jobs.Job:
+    try:
+        models.resolve_components(params.architecture, params.components, allow_missing_defaults=True)
+        models.resolve_config_dir(params.architecture, params.config)
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
     return jobs.submit(params)
 
 

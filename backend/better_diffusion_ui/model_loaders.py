@@ -1,0 +1,632 @@
+"""State-dict adapters and pipeline loaders for local .safetensors components."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+from collections.abc import Callable
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import torch
+import transformers
+from accelerate import init_empty_weights
+from diffusers import (
+    AutoencoderKL,
+    AutoencoderKLFlux2,
+    AutoencoderKLQwenImage,
+    CosmosTransformer3DModel,
+    EulerDiscreteScheduler,
+    FlowMatchEulerDiscreteScheduler,
+    StableDiffusionXLPipeline,
+    UNet2DConditionModel,
+)
+from diffusers.guiders import ClassifierFreeGuidance
+from diffusers.loaders.single_file_utils import (
+    convert_cosmos_transformer_checkpoint_to_diffusers,
+    convert_ldm_vae_checkpoint,
+    convert_open_clip_checkpoint,
+    convert_wan_vae_to_diffusers,
+)
+from diffusers.models import AnimaTextConditioner
+from diffusers.modular_pipelines.anima import AnimaAutoBlocks
+from PIL import Image
+from safetensors import safe_open
+from safetensors.torch import load_file
+from transformers import (
+    AutoConfig,
+    AutoModel,
+    AutoTokenizer,
+    CLIPTextConfig,
+    CLIPTextModel,
+    CLIPTextModelWithProjection,
+    CLIPTokenizer,
+    Qwen2Tokenizer,
+    Qwen3Config,
+    Qwen3Model,
+    T5TokenizerFast,
+)
+
+from . import models
+
+
+def load_safetensors(path: Path) -> dict[str, torch.Tensor]:
+    return load_file(str(path), device="cpu")
+
+
+def _safetensors_keys(path: Path) -> set[str]:
+    with safe_open(str(path), framework="pt", device="cpu") as f:
+        return set(f.keys())
+
+
+def _strip_any_prefix(key: str, prefixes: tuple[str, ...]) -> str:
+    for prefix in prefixes:
+        if key.startswith(prefix):
+            return key.removeprefix(prefix)
+    return key
+
+
+def split_anima_diffusion_state_dict(
+    raw_sd: dict[str, torch.Tensor],
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Split an Anima diffusion checkpoint into (CosmosTransformer3DModel, AnimaTextConditioner) state dicts."""
+    transformer_sd: dict[str, torch.Tensor] = {}
+    conditioner_sd: dict[str, torch.Tensor] = {}
+
+    for raw_key, tensor in raw_sd.items():
+        key = _strip_any_prefix(raw_key, ("model.diffusion_model.", "diffusion_model.", "net."))
+        if key.startswith("llm_adapter."):
+            conditioner_sd[key.removeprefix("llm_adapter.")] = tensor
+        elif key.startswith("text_conditioner."):
+            conditioner_sd[key.removeprefix("text_conditioner.")] = tensor
+        else:
+            transformer_sd[key] = tensor
+
+    if not conditioner_sd:
+        raise ValueError("Anima diffusion safetensors is missing llm_adapter / text_conditioner weights")
+
+    if "transformer_blocks.0.attn1.to_q.weight" not in transformer_sd:
+        transformer_sd = convert_cosmos_transformer_checkpoint_to_diffusers(transformer_sd)
+
+    return transformer_sd, conditioner_sd
+
+
+def adapt_qwen3_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Normalize a Qwen3 text encoder safetensors dict for transformers.Qwen3Model."""
+    adapted: dict[str, torch.Tensor] = {}
+    for raw_key, tensor in raw_sd.items():
+        key = _strip_any_prefix(raw_key, ("model.",))
+        if key.startswith("lm_head."):
+            continue
+        adapted[key] = tensor
+    return adapted
+
+
+def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Normalize a Qwen-Image VAE safetensors dict for AutoencoderKLQwenImage."""
+    stripped = {
+        _strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()
+    }
+    if "encoder.down_blocks.0.conv1.weight" in stripped:
+        return stripped
+    return convert_wan_vae_to_diffusers(stripped)
+
+
+def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> dict[str, torch.Tensor]:
+    """Normalize a FLUX.2 VAE safetensors dict for AutoencoderKLFlux2, preserving bn stats."""
+    stripped = {
+        _strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()
+    }
+    if "encoder.down_blocks.0.resnets.0.conv1.weight" in stripped:
+        return stripped
+
+    converted = convert_ldm_vae_checkpoint(stripped, config)
+    for key, tensor in stripped.items():
+        if key.startswith("bn."):
+            converted[key] = tensor
+    return converted
+
+
+def adapt_moss_transformer_state_dict(
+    raw_sd: dict[str, torch.Tensor], expected_keys: set[str]
+) -> dict[str, torch.Tensor]:
+    """Adapt MOSS-Image DiT weights between fused qkv and split q/k/v attention projections."""
+    stripped = {
+        _strip_any_prefix(k, ("model.diffusion_model.", "diffusion_model.")): v
+        for k, v in raw_sd.items()
+    }
+    expects_split = any(".proj.q." in k for k in expected_keys)
+    expects_fused = any(".proj.qkv." in k for k in expected_keys)
+
+    if expects_split and any(".proj.qkv." in k for k in stripped):
+        adapted: dict[str, torch.Tensor] = {}
+        for key, tensor in stripped.items():
+            if ".proj.qkv." in key:
+                prefix, suffix = key.split(".proj.qkv.", 1)
+                q, k_t, v = tensor.chunk(3, dim=0)
+                adapted[f"{prefix}.proj.q.{suffix}"] = q
+                adapted[f"{prefix}.proj.k.{suffix}"] = k_t
+                adapted[f"{prefix}.proj.v.{suffix}"] = v
+            else:
+                adapted[key] = tensor
+        return adapted
+
+    if expects_fused and any(".proj.q." in k for k in stripped):
+        adapted = {}
+        qkv_groups: dict[tuple[str, str], dict[str, torch.Tensor]] = {}
+        for key, tensor in stripped.items():
+            matched = False
+            for part in ("q", "k", "v"):
+                marker = f".proj.{part}."
+                if marker in key:
+                    prefix, suffix = key.split(marker, 1)
+                    qkv_groups.setdefault((prefix, suffix), {})[part] = tensor
+                    matched = True
+                    break
+            if not matched:
+                adapted[key] = tensor
+        for (prefix, suffix), parts in qkv_groups.items():
+            if {"q", "k", "v"} <= set(parts):
+                adapted[f"{prefix}.proj.qkv.{suffix}"] = torch.cat(
+                    [parts["q"], parts["k"], parts["v"]], dim=0
+                )
+        return adapted
+
+    return stripped
+
+
+def adapt_llm_text_encoder_state_dict(
+    raw_sd: dict[str, torch.Tensor], expected_keys: set[str]
+) -> dict[str, torch.Tensor]:
+    """Align text encoder key prefixes against expected_keys and drop unrelated visual/head weights."""
+    strip_prefixes = ("model.language_model.", "language_model.model.", "language_model.", "model.")
+    candidate_prefixes = ("", "model.", "language_model.", "model.language_model.")
+    adapted: dict[str, torch.Tensor] = {}
+
+    for key, tensor in raw_sd.items():
+        if key in expected_keys:
+            adapted[key] = tensor
+            continue
+        bare = _strip_any_prefix(key, strip_prefixes)
+        for prefix in candidate_prefixes:
+            cand = prefix + bare
+            if cand in expected_keys:
+                adapted[cand] = tensor
+                break
+    return adapted
+
+
+def _load_into_empty_model(
+    model: Any,
+    state_dict: dict[str, torch.Tensor],
+    dtype: torch.dtype,
+    label: str,
+    ignore_meta_prefixes: tuple[str, ...] = (),
+) -> Any:
+    model.load_state_dict(state_dict, strict=False, assign=True)
+    if hasattr(model, "tie_weights"):
+        model.tie_weights()
+
+    missing_meta = [
+        name
+        for name, param in model.named_parameters()
+        if param.device.type == "meta" and not name.startswith(ignore_meta_prefixes)
+    ]
+    if missing_meta:
+        sample = ", ".join(missing_meta[:5])
+        raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")
+
+    return model.to(dtype=dtype)
+
+
+def _instantiate_and_load(
+    model_factory: Callable[[], Any],
+    state_dict: dict[str, torch.Tensor],
+    dtype: torch.dtype,
+    label: str,
+    ignore_meta_prefixes: tuple[str, ...] = (),
+) -> Any:
+    with init_empty_weights():
+        model = model_factory()
+    return _load_into_empty_model(
+        model, state_dict, dtype, label, ignore_meta_prefixes=ignore_meta_prefixes
+    )
+
+
+def _load_sdxl_vae(vae_path: Path, vae_config_dir: Path, dtype: torch.dtype) -> AutoencoderKL:
+    keys = _safetensors_keys(vae_path)
+    if "encoder.down_blocks.0.resnets.0.conv1.weight" in keys:
+        return _instantiate_and_load(
+            lambda: AutoencoderKL.from_config(str(vae_config_dir)),
+            load_safetensors(vae_path),
+            dtype,
+            "SDXL VAE",
+        )
+    return AutoencoderKL.from_single_file(
+        str(vae_path), config=str(vae_config_dir), local_files_only=True, dtype=dtype
+    )
+
+
+def _adapt_clip_l_state_dict(
+    raw_sd: dict[str, torch.Tensor], expected_keys: set[str] | None = None
+) -> dict[str, torch.Tensor]:
+    prefixes = (
+        "cond_stage_model.transformer.",
+        "conditioner.embedders.0.transformer.",
+        "text_encoder.",
+        "clip_l.",
+    )
+    needs_prefix = expected_keys is not None and any(k.startswith("text_model.") for k in expected_keys)
+    adapted: dict[str, torch.Tensor] = {}
+    for raw_key, tensor in raw_sd.items():
+        key = _strip_any_prefix(raw_key, prefixes)
+        if needs_prefix:
+            if not key.startswith("text_model."):
+                key = f"text_model.{key}"
+        elif key.startswith("text_model."):
+            key = key.removeprefix("text_model.")
+        adapted[key] = tensor
+    return adapted
+
+
+def _load_sdxl_clip_l(path: Path, config_dir: Path, dtype: torch.dtype) -> CLIPTextModel:
+    cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
+    with init_empty_weights():
+        model = CLIPTextModel(cfg)
+    sd = _adapt_clip_l_state_dict(load_safetensors(path), set(model.state_dict().keys()))
+    return _load_into_empty_model(model, sd, dtype, "SDXL CLIP-L")
+
+
+def _load_sdxl_clip_g(path: Path, config_dir: Path, dtype: torch.dtype) -> CLIPTextModelWithProjection:
+    cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
+    raw_sd = load_safetensors(path)
+
+    with init_empty_weights():
+        model = CLIPTextModelWithProjection(cfg)
+
+    hf_prefixes = ("conditioner.embedders.1.transformer.", "text_encoder_2.", "clip_g.")
+    stripped_hf = {_strip_any_prefix(k, hf_prefixes): v for k, v in raw_sd.items()}
+    if any(k.startswith("text_model.encoder.layers.") for k in stripped_hf):
+        sd = stripped_hf
+    elif any(k.startswith("encoder.layers.") for k in stripped_hf):
+        sd = {
+            k if k.startswith(("text_model.", "text_projection.")) else f"text_model.{k}": v
+            for k, v in stripped_hf.items()
+        }
+    else:
+        normalized = {}
+        for k, v in raw_sd.items():
+            nk = k
+            for pfx in ("", "conditioner.embedders.1.model.", "cond_stage_model.model.", "clip_g."):
+                if nk.startswith(f"{pfx}resblocks."):
+                    nk = f"{pfx}transformer.{nk.removeprefix(pfx)}"
+                    break
+            normalized[nk] = v
+        prefix = next(
+            (
+                pfx
+                for pfx in ("", "conditioner.embedders.1.model.", "cond_stage_model.model.", "clip_g.")
+                if f"{pfx}transformer.resblocks.0.attn.in_proj_weight" in normalized
+                or f"{pfx}token_embedding.weight" in normalized
+            ),
+            "",
+        )
+        sd = convert_open_clip_checkpoint(model, normalized, prefix=prefix)
+
+    return _load_into_empty_model(model, sd, dtype, "SDXL CLIP-G")
+
+
+def _load_sdxl_unet(path: Path, unet_config_dir: Path, dtype: torch.dtype) -> UNet2DConditionModel:
+    keys = _safetensors_keys(path)
+    if "down_blocks.0.resnets.0.conv1.weight" in keys:
+        return _instantiate_and_load(
+            lambda: UNet2DConditionModel.from_config(str(unet_config_dir)),
+            load_safetensors(path),
+            dtype,
+            "SDXL UNet",
+        )
+
+    raw_sd = load_safetensors(path)
+    if not any(k.startswith("model.diffusion_model.") for k in raw_sd):
+        raw_sd = {
+            f"model.diffusion_model.{_strip_any_prefix(k, ('diffusion_model.',))}": v
+            for k, v in raw_sd.items()
+        }
+    return UNet2DConditionModel.from_single_file(
+        raw_sd, config=str(unet_config_dir), local_files_only=True, dtype=dtype
+    )
+
+
+def load_sdxl(
+    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+) -> StableDiffusionXLPipeline:
+    vae = _load_sdxl_vae(paths["vae"], config_dir / "vae", dtype) if "vae" in paths else None
+    extra = {"vae": vae} if vae is not None else {}
+    pipe = StableDiffusionXLPipeline.from_single_file(
+        str(paths["checkpoint"]),
+        config=str(config_dir),
+        local_files_only=True,
+        dtype=dtype,
+        **extra,
+    )
+    return pipe.to(device)
+
+
+def load_sdxl_split(
+    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+) -> StableDiffusionXLPipeline:
+    unet = _load_sdxl_unet(paths["diffusion_model"], config_dir / "unet", dtype)
+    text_encoder = _load_sdxl_clip_l(paths["text_encoder"], config_dir / "text_encoder", dtype)
+    text_encoder_2 = _load_sdxl_clip_g(paths["text_encoder_2"], config_dir / "text_encoder_2", dtype)
+    vae = _load_sdxl_vae(paths["vae"], config_dir / "vae", dtype)
+    tokenizer = CLIPTokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
+    tokenizer_2 = CLIPTokenizer.from_pretrained(str(config_dir / "tokenizer_2"), local_files_only=True)
+    scheduler = EulerDiscreteScheduler.from_pretrained(str(config_dir / "scheduler"), local_files_only=True)
+
+    pipe = StableDiffusionXLPipeline(
+        vae=vae,
+        text_encoder=text_encoder,
+        text_encoder_2=text_encoder_2,
+        tokenizer=tokenizer,
+        tokenizer_2=tokenizer_2,
+        unet=unet,
+        scheduler=scheduler,
+    )
+    return pipe.to(device)
+
+
+@contextmanager
+def _track_scheduler_steps(
+    scheduler: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+):
+    orig_step = scheduler.step
+    step_num = 0
+
+    def step_wrapper(*args, **kwargs):
+        nonlocal step_num
+        if cancelled():
+            raise InterruptedError("cancelled")
+        result = orig_step(*args, **kwargs)
+        step_num += 1
+        on_step(step_num)
+        if cancelled():
+            raise InterruptedError("cancelled")
+        return result
+
+    scheduler.step = step_wrapper
+    try:
+        yield
+    finally:
+        scheduler.step = orig_step
+
+
+class _AnimaRunner:
+    """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
+
+    def __init__(self, pipe: Any, device: str) -> None:
+        self.pipe = pipe
+        self.device = device
+
+    def generate(
+        self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+    ) -> tuple[Image.Image, str]:
+        self.pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=p.cfg))
+        with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+            images = self.pipe(
+                prompt=p.prompt,
+                negative_prompt=p.negative_prompt or "",
+                width=p.width,
+                height=p.height,
+                num_inference_steps=p.steps,
+                generator=torch.Generator(self.device).manual_seed(p.seed),
+                output="images",
+            )
+        return images[0], type(self.pipe.scheduler).__name__
+
+
+def load_anima(
+    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+) -> _AnimaRunner:
+    transformer_sd, conditioner_sd = split_anima_diffusion_state_dict(
+        load_safetensors(paths["diffusion_model"])
+    )
+    transformer = _instantiate_and_load(
+        lambda: CosmosTransformer3DModel.from_config(str(config_dir / "transformer")),
+        transformer_sd,
+        dtype,
+        "Anima Transformer",
+    )
+    text_conditioner = _instantiate_and_load(
+        lambda: AnimaTextConditioner.from_config(str(config_dir / "text_conditioner")),
+        conditioner_sd,
+        dtype,
+        "Anima Text Conditioner",
+    )
+
+    te_cfg = Qwen3Config.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    text_encoder = _instantiate_and_load(
+        lambda: Qwen3Model(te_cfg),
+        adapt_qwen3_state_dict(load_safetensors(paths["text_encoder"])),
+        dtype,
+        "Anima Qwen3 Text Encoder",
+    )
+
+    vae = _instantiate_and_load(
+        lambda: AutoencoderKLQwenImage.from_config(str(config_dir / "vae")),
+        adapt_qwen_image_vae_state_dict(load_safetensors(paths["vae"])),
+        dtype,
+        "Anima VAE",
+    )
+
+    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
+    t5_tokenizer = T5TokenizerFast.from_pretrained(str(config_dir / "t5_tokenizer"), local_files_only=True)
+    scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(
+        str(config_dir / "scheduler"), local_files_only=True
+    )
+
+    pipe = AnimaAutoBlocks().init_pipeline()
+    pipe.update_components(
+        transformer=transformer,
+        text_conditioner=text_conditioner,
+        text_encoder=text_encoder,
+        tokenizer=tokenizer,
+        t5_tokenizer=t5_tokenizer,
+        vae=vae,
+        scheduler=scheduler,
+    )
+    pipe.to(device)
+    return _AnimaRunner(pipe, device)
+
+
+def _import_moss_module(config_dir: Path):
+    pipeline_file = config_dir / "pipeline_moss_image.py"
+    if not pipeline_file.is_file():
+        raise FileNotFoundError(f"missing pipeline_moss_image.py in config folder: {config_dir}")
+
+    digest = hashlib.sha256(pipeline_file.read_bytes()).hexdigest()
+    if digest != models.MOSS_PIPELINE_SHA256:
+        raise ValueError(
+            f"pipeline_moss_image.py checksum mismatch ({digest}); refusing to execute unverified code"
+        )
+
+    mod_name = f"better_diffusion_ui._dynamic_moss_{digest[:16]}"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+
+    spec = importlib.util.spec_from_file_location(mod_name, str(pipeline_file))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"could not load module spec from {pipeline_file}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(mod_name, None)
+        raise
+    return module
+
+
+def _clear_unused_vlm_heads(model: Any, raw_sd: dict[str, torch.Tensor]) -> None:
+    """Clear unused visual/lm_head submodules left on meta when loading text-only encoder weights."""
+    if not any("visual." in k for k in raw_sd):
+        if hasattr(model, "model") and hasattr(model.model, "visual"):
+            model.model.visual = torch.nn.Module()
+        elif hasattr(model, "visual"):
+            model.visual = torch.nn.Module()
+    if "lm_head.weight" not in raw_sd and hasattr(model, "lm_head"):
+        lm_head = getattr(model, "lm_head")
+        if hasattr(lm_head, "weight") and lm_head.weight.device.type == "meta":
+            model.lm_head = torch.nn.Identity()
+
+
+class _MossImageRunner:
+    """Adapter around MOSSImagePipeline adding step progress/cancel via scheduler.step."""
+
+    def __init__(self, pipe: Any, device: str) -> None:
+        self.pipe = pipe
+        self.device = device
+
+    def generate(
+        self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+    ) -> tuple[Image.Image, str]:
+        with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+            image = self.pipe(
+                prompt=p.prompt,
+                negative_prompt=p.negative_prompt,
+                width=p.width,
+                height=p.height,
+                num_inference_steps=p.steps,
+                guidance_scale=p.cfg,
+                generator=torch.Generator(self.device).manual_seed(p.seed),
+            ).images[0]
+        return image, type(self.pipe.scheduler).__name__
+
+
+def load_moss_image(
+    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+) -> _MossImageRunner:
+    moss_mod = _import_moss_module(config_dir)
+
+    with init_empty_weights():
+        transformer = moss_mod.MOSSImageTransformer.from_config(str(config_dir / "transformer"))
+    transformer = _load_into_empty_model(
+        transformer,
+        adapt_moss_transformer_state_dict(
+            load_safetensors(paths["diffusion_model"]), set(transformer.state_dict().keys())
+        ),
+        dtype,
+        "MOSS-Image Transformer",
+    )
+
+    te_cfg = AutoConfig.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    arch_names = getattr(te_cfg, "architectures", None) or []
+    te_cls = next((getattr(transformers, name, None) for name in arch_names), None)
+    raw_te_sd = load_safetensors(paths["text_encoder"])
+    with init_empty_weights():
+        text_encoder = te_cls(te_cfg) if te_cls is not None else AutoModel.from_config(te_cfg)
+
+    ignore_prefixes = (
+        ("visual.", "model.visual.", "lm_head.")
+        if not any("visual." in k for k in raw_te_sd)
+        else ()
+    )
+    text_encoder = _load_into_empty_model(
+        text_encoder,
+        adapt_llm_text_encoder_state_dict(raw_te_sd, set(text_encoder.state_dict().keys())),
+        dtype,
+        "MOSS-Image Text Encoder",
+        ignore_meta_prefixes=ignore_prefixes,
+    )
+    _clear_unused_vlm_heads(text_encoder, raw_te_sd)
+
+    with init_empty_weights():
+        vae = AutoencoderKLFlux2.from_config(str(config_dir / "vae"))
+    vae = _load_into_empty_model(
+        vae,
+        adapt_flux2_vae_state_dict(load_safetensors(paths["vae"]), vae.config),
+        torch.float32,
+        "MOSS-Image FLUX.2 VAE",
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
+    scheduler = moss_mod.MOSSImageScheduler.from_pretrained(
+        str(config_dir / "scheduler"), local_files_only=True
+    )
+
+    pipe = moss_mod.MOSSImagePipeline(
+        transformer=transformer,
+        scheduler=scheduler,
+        text_encoder=text_encoder,
+        tokenizer=tokenizer,
+        vae=vae,
+    )
+
+    total_vram_gb = (
+        torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        if torch.cuda.is_available()
+        else 0.0
+    )
+    if torch.cuda.is_available() and total_vram_gb < 36 and hasattr(pipe, "enable_model_cpu_offload"):
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.to(device)
+
+    return _MossImageRunner(pipe, device)
+
+
+def load_pipeline(
+    architecture: models.ArchitectureId,
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+) -> Any:
+    loaders: dict[models.ArchitectureId, Callable[[dict[str, Path], Path, torch.dtype, str], Any]] = {
+        "sdxl": load_sdxl,
+        "sdxl_split": load_sdxl_split,
+        "anima": load_anima,
+        "moss_image": load_moss_image,
+    }
+    return loaders[architecture](paths, config_dir, dtype, device)

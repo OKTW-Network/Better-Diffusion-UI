@@ -12,6 +12,7 @@ interface HistoryInspectorPanelProps {
     value: GenerateParams[K],
     feedbackKey?: string,
   ) => void
+  onApplyModel: (image: ImageMeta) => void
   onApplySize: (width: number, height: number) => void
   onApplyAll: (image: ImageMeta) => void
   onClose?: () => void
@@ -62,12 +63,14 @@ export function HistoryInspectorPanel({
   image,
   recentlyApplied,
   onApplyField,
+  onApplyModel,
   onApplySize,
   onApplyAll,
   onClose,
   className,
 }: HistoryInspectorPanelProps) {
   const isApplied = (key: string) => recentlyApplied === key || recentlyApplied === 'all'
+  const componentEntries = Object.entries(image.components)
 
   return (
     <aside
@@ -149,9 +152,21 @@ export function HistoryInspectorPanel({
         <ParamCard
           label="Model"
           applied={isApplied('model')}
-          onApply={() => onApplyField('model', image.model, 'model')}
+          onApply={() => onApplyModel(image)}
         >
-          <p className="font-mono text-xs break-all">{image.model}</p>
+          <div className="grid gap-1 font-mono text-[11px] break-all">
+            <div className="font-sans text-xs font-medium">{image.architecture}</div>
+            {componentEntries.map(([slot, file]) => (
+              <div key={slot} className="text-muted-foreground">
+                <span className="text-foreground/80">{slot}:</span> {file}
+              </div>
+            ))}
+            {image.config && (
+              <div className="text-muted-foreground">
+                <span className="text-foreground/80">config:</span> {image.config}
+              </div>
+            )}
+          </div>
         </ParamCard>
 
         <ParamCard

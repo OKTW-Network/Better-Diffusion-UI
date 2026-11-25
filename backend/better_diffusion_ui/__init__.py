@@ -4,9 +4,10 @@ from pathlib import Path
 
 # data/ at the project root; the packaged layout is the same
 DATA = Path(os.environ.get("BETTER_DIFFUSION_UI_DATA") or Path(__file__).resolve().parents[2] / "data")
+MODELS = DATA / "models"
 
-# Download models to data/models instead of ~/.cache; must be set before importing huggingface_hub/diffusers
-os.environ.setdefault("HF_HUB_CACHE", str(DATA / "models"))
+# Keep any Hugging Face cache outside data/models so only user component safetensors and configs live there
+os.environ.setdefault("HF_HUB_CACHE", str(DATA / ".hf_cache"))
 # Without Developer Mode, Windows can't symlink; the cache then copies files, which only costs space across revisions
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 # AMD's Windows wheels ship no MIOpen system DB or lgbm_pcfg model; MIOpen does its own Find and caches results in
