@@ -135,6 +135,8 @@ export interface components {
         DeviceInfo: {
             /** Torch */
             torch: string;
+            /** Cuda */
+            cuda: string | null;
             /** Hip */
             hip: string | null;
             /** Gpu */

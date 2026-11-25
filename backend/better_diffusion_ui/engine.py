@@ -9,10 +9,16 @@ from huggingface_hub.errors import CacheNotFound
 from PIL import Image
 from pydantic import BaseModel, Field
 
-# ROCm builds of PyTorch reuse the torch.cuda API
+# Both NVIDIA CUDA and AMD ROCm builds of PyTorch use the "cuda" device
 DEVICE = "cuda"
-# bf16: SDXL's VAE overflows to black images in fp16, and Flux is bf16 anyway
-DTYPE = torch.bfloat16
+
+
+def _dtype() -> torch.dtype:
+    # bf16 avoids SDXL VAE fp16 overflow and matches Flux; fall back to fp16 on GPUs without native bf16
+    # (e.g. NVIDIA Turing / RTX 20 / GTX 16, where diffusers auto-upcasts SDXL's VAE via force_upcast)
+    if torch.cuda.is_available() and not torch.cuda.is_bf16_supported(including_emulation=False):
+        return torch.float16
+    return torch.bfloat16
 
 
 class GenerateParams(BaseModel):
@@ -28,6 +34,7 @@ class GenerateParams(BaseModel):
 
 class DeviceInfo(BaseModel):
     torch: str
+    cuda: str | None
     hip: str | None
     gpu: str | None
 
@@ -38,7 +45,12 @@ _model: str | None = None
 
 def device_info() -> DeviceInfo:
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
-    return DeviceInfo(torch=torch.__version__, hip=torch.version.hip, gpu=gpu)
+    return DeviceInfo(
+        torch=torch.__version__,
+        cuda=torch.version.cuda,
+        hip=torch.version.hip,
+        gpu=gpu,
+    )
 
 
 def local_models() -> list[str]:
@@ -62,7 +74,7 @@ def _load(model: str):
     _pipe = _model = None
     torch.cuda.empty_cache()
     # safetensors only: pickle (.bin) weights can run arbitrary code on load, and any repo id is accepted
-    kw = {"dtype": DTYPE, "use_safetensors": True}
+    kw = {"dtype": _dtype(), "use_safetensors": True}
     try:  # prefer fp16 weights: half the download size
         pipe = AutoPipelineForText2Image.from_pretrained(model, variant="fp16", **kw)
     except (ValueError, OSError):  # repo has no fp16 variant
