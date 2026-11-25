@@ -1,0 +1,64 @@
+"""Single-GPU job queue: runs one generation job at a time."""
+
+import asyncio
+import secrets
+import time
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from . import engine, store
+
+Status = Literal["queued", "running", "done", "error", "cancelled"]
+FINAL = ("done", "error", "cancelled")
+
+
+class Job(BaseModel):
+    id: str
+    params: engine.GenerateParams
+    status: Status = "queued"
+    step: int = 0
+    image: store.ImageMeta | None = None
+    error: str | None = None
+    cancel: bool = Field(False, exclude=True)
+
+
+# shortcut: jobs live in memory, are never evicted and vanish on restart; each is tiny,
+# add cleanup only if the server runs for very long periods
+jobs: dict[str, Job] = {}
+_queue: asyncio.Queue[Job] = asyncio.Queue()
+
+
+def submit(params: engine.GenerateParams) -> Job:
+    if params.seed is None:
+        params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
+    job = Job(id=secrets.token_hex(8), params=params)
+    jobs[job.id] = job
+    _queue.put_nowait(job)
+    return job
+
+
+async def worker() -> None:
+    while True:
+        job = await _queue.get()
+        if job.cancel:
+            job.status = "cancelled"
+            continue
+        job.status = "running"
+        try:
+            start = time.perf_counter()
+            image, sampler = await asyncio.to_thread(
+                engine.generate, job.params, lambda s: setattr(job, "step", s), lambda: job.cancel
+            )
+            if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
+                job.status = "cancelled"
+                continue
+            fields = job.params.model_dump() | {
+                "sampler": sampler,
+                "duration_sec": round(time.perf_counter() - start, 2),
+            }
+            job.image = await asyncio.to_thread(store.save, image, fields)
+            job.status = "done"
+        except Exception as e:  # one failed job must not kill the worker
+            job.error = f"{type(e).__name__}: {e}"
+            job.status = "error"

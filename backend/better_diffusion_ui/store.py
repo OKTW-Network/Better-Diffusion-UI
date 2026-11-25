@@ -1,0 +1,88 @@
+"""Image storage: parameters live in PNG metadata (A1111-compatible `parameters` + our `better_diffusion_ui` JSON)."""
+
+import os
+import re
+import secrets
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+from pydantic import BaseModel
+
+from . import DATA
+
+OUTPUTS = DATA / "outputs"
+_ID = re.compile(r"^(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}$")
+
+
+class ImageMeta(BaseModel):
+    id: str
+    created_at: str
+    model: str
+    prompt: str
+    negative_prompt: str
+    width: int
+    height: int
+    steps: int
+    cfg: float
+    seed: int
+    sampler: str
+    duration_sec: float
+
+
+def path_of(image_id: str) -> Path | None:
+    """The id comes from user requests; only the fixed format is accepted, preventing path traversal."""
+    m = _ID.match(image_id)
+    if not m:
+        return None
+    return OUTPUTS / f"{m[1]}-{m[2]}-{m[3]}" / f"{image_id}.png"
+
+
+def a1111_parameters(m: ImageMeta) -> str:
+    lines = [m.prompt]
+    if m.negative_prompt:
+        lines.append(f"Negative prompt: {m.negative_prompt}")
+    lines.append(
+        f"Steps: {m.steps}, Sampler: {m.sampler}, CFG scale: {m.cfg}, Seed: {m.seed}, "
+        f"Size: {m.width}x{m.height}, Model: {m.model}"
+    )
+    return "\n".join(lines)
+
+
+def save(image: Image.Image, fields: dict) -> ImageMeta:
+    now = datetime.now()
+    meta = ImageMeta(
+        id=f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}",
+        created_at=now.astimezone().isoformat(timespec="seconds"),
+        **fields,
+    )
+    path = path_of(meta.id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    info = PngInfo()
+    # Pillow switches to iTXt automatically for non-Latin-1 text (e.g. Chinese prompts)
+    info.add_text("parameters", a1111_parameters(meta))
+    info.add_text("better_diffusion_ui", meta.model_dump_json())
+
+    tmp = path.with_suffix(".tmp")
+    image.save(tmp, format="PNG", pnginfo=info)
+    os.replace(tmp, path)  # rename only after a full write, so a crash never leaves a partial file
+    return meta
+
+
+def read(path: Path) -> ImageMeta | None:
+    # .info, not .text: our text chunks precede the image data, so no full decode is needed
+    try:
+        with Image.open(path) as im:
+            raw = im.info.get("better_diffusion_ui")
+        return ImageMeta.model_validate_json(raw) if raw else None
+    except (OSError, ValueError):  # skip broken or foreign PNGs instead of failing the whole gallery
+        return None
+
+
+def list_images() -> list[ImageMeta]:
+    # shortcut: rescans the whole directory every call; build an in-memory cache at startup
+    # once tens of thousands of images make this slow
+    paths = sorted(OUTPUTS.glob("*/*.png"), key=lambda p: p.name, reverse=True)
+    return [m for p in paths if (m := read(p))]

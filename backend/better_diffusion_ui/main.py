@@ -1,0 +1,105 @@
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import engine, jobs, store
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(jobs.worker())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Better Diffusion UI", lifespan=lifespan)
+
+
+def _job(job_id: str) -> jobs.Job:
+    if job := jobs.jobs.get(job_id):
+        return job
+    raise HTTPException(404, "job not found")
+
+
+@app.get("/api/health")
+def health() -> engine.DeviceInfo:
+    return engine.device_info()
+
+
+@app.get("/api/models")
+def models() -> list[str]:
+    return engine.local_models()
+
+
+@app.post("/api/jobs")
+def create_job(params: engine.GenerateParams) -> jobs.Job:
+    return jobs.submit(params)
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> jobs.Job:
+    return _job(job_id)
+
+
+@app.delete("/api/jobs/{job_id}")
+def cancel_job(job_id: str) -> jobs.Job:
+    job = _job(job_id)
+    job.cancel = True
+    return job
+
+
+@app.get("/api/jobs/{job_id}/events", response_class=StreamingResponse)
+async def job_events(job_id: str):
+    """SSE: push the Job JSON whenever it changes; close once the job is finished."""
+    job = _job(job_id)
+
+    async def stream():
+        last = None
+        while True:
+            data = job.model_dump_json()
+            if data != last:
+                yield f"data: {data}\n\n"
+                last = data
+            if job.status in jobs.FINAL:
+                return
+            await asyncio.sleep(0.2)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@app.get("/api/images")
+def list_images() -> list[store.ImageMeta]:
+    return store.list_images()
+
+
+@app.get("/api/images/{image_id}.png", response_class=FileResponse)
+def get_image(image_id: str):
+    path = store.path_of(image_id)
+    if not path or not path.is_file():
+        raise HTTPException(404, "image not found")
+    return FileResponse(path, media_type="image/png")
+
+
+# In releases the backend serves the built frontend; in development use the Vite dev server
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True))
+
+
+def run() -> None:
+    ap = argparse.ArgumentParser(prog="better-diffusion-ui")
+    ap.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="0.0.0.0 開放區網（手機）連線；目前沒有登入驗證，只在信任的網路使用",
+    )
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    uvicorn.run(app, host=a.host, port=a.port)

@@ -1,0 +1,28 @@
+// Types are generated from the backend's OpenAPI: pnpm gen:api (backend must be running)
+import type { components } from './schema'
+
+export type GenerateParams = components['schemas']['GenerateParams']
+export type Job = components['schemas']['Job']
+export type ImageMeta = components['schemas']['ImageMeta']
+export type DeviceInfo = components['schemas']['DeviceInfo']
+
+export const FINAL: Job['status'][] = ['done', 'error', 'cancelled']
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, init)
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  return res.json()
+}
+
+export const getHealth = () => api<DeviceInfo>('/health')
+export const getModels = () => api<string[]>('/models')
+export const getImages = () => api<ImageMeta[]>('/images')
+export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
+export const createJob = (p: GenerateParams) =>
+  api<Job>('/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(p),
+  })
+export const jobEventsUrl = (id: string) => `/api/jobs/${id}/events`
+export const imageUrl = (id: string) => `/api/images/${id}.png`
