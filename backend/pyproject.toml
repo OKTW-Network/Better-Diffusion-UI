@@ -12,6 +12,8 @@ dependencies = [
     "accelerate",
     "safetensors",
     "pillow",
+    # torch.compile (inductor) needs Triton; AMD only ships it for Linux. 3.9.x matches torch 2.15
+    "triton-windows>=3.9,<3.10 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]

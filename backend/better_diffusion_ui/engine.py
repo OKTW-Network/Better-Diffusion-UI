@@ -61,10 +61,12 @@ def _load(model: str):
         return _pipe
     _pipe = _model = None
     torch.cuda.empty_cache()
+    # safetensors only: pickle (.bin) weights can run arbitrary code on load, and any repo id is accepted
+    kw = {"dtype": DTYPE, "use_safetensors": True}
     try:  # prefer fp16 weights: half the download size
-        pipe = AutoPipelineForText2Image.from_pretrained(model, torch_dtype=DTYPE, variant="fp16")
+        pipe = AutoPipelineForText2Image.from_pretrained(model, variant="fp16", **kw)
     except (ValueError, OSError):  # repo has no fp16 variant
-        pipe = AutoPipelineForText2Image.from_pretrained(model, torch_dtype=DTYPE)
+        pipe = AutoPipelineForText2Image.from_pretrained(model, **kw)
     _pipe, _model = pipe.to(DEVICE), model
     return _pipe
 

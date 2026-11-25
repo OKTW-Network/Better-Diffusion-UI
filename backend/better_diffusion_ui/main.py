@@ -98,7 +98,7 @@ def run() -> None:
     ap.add_argument(
         "--host",
         default="127.0.0.1",
-        help="0.0.0.0 開放區網（手機）連線；目前沒有登入驗證，只在信任的網路使用",
+        help="use 0.0.0.0 to allow LAN (phone) access; there is no authentication, so only do this on trusted networks",
     )
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()

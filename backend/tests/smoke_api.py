@@ -9,7 +9,7 @@ from PIL import Image
 from better_diffusion_ui import store
 
 BASE = "http://127.0.0.1:8765/api"
-MODEL = "hf-internal-testing/tiny-stable-diffusion-xl-pipe"
+MODEL = "dg845/tiny-random-stable-diffusion-xl"
 
 
 def call(method, path, body=None):
