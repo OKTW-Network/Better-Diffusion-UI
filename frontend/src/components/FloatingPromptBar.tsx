@@ -53,7 +53,7 @@ export function FloatingPromptBar({
       type="button"
       variant="destructive"
       onClick={onCancel}
-      className="h-9 shrink-0 gap-1.5 px-3.5"
+      className="h-11 shrink-0 gap-1.5 rounded-2xl bg-destructive px-4 text-white shadow-xl hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
     >
       <Square className="size-3.5 fill-current" />
       Cancel
@@ -62,7 +62,7 @@ export function FloatingPromptBar({
     <Button
       type="button"
       onClick={onGenerate}
-      className="h-9 shrink-0 gap-1.5 px-4"
+      className="h-11 shrink-0 gap-1.5 rounded-2xl px-4 shadow-xl"
     >
       <Sparkles className="size-4" />
       Generate
@@ -79,7 +79,7 @@ export function FloatingPromptBar({
       {error && (
         <div
           role="alert"
-          className="pointer-events-auto flex max-w-2xl items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/95 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md"
+          className="pointer-events-auto flex max-w-[38rem] items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/95 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md"
         >
           <span className="min-w-0 flex-1 break-words">{error}</span>
           <button
@@ -93,167 +93,171 @@ export function FloatingPromptBar({
         </div>
       )}
 
-      {mode === 'collapsed' ? (
-        <div className="pointer-events-auto relative flex w-full max-w-2xl items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-2.5 py-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
-          {busy && (
-            <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
-              <div
-                className="h-full bg-primary transition-all duration-200"
-                style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-              />
-            </div>
-          )}
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={restoreAndFocus}
-            title="Expand prompt input"
-            aria-label="Expand prompt input"
-            className="shrink-0"
-          >
-            <ChevronUp />
-          </Button>
-
-          <button
-            type="button"
-            onClick={restoreAndFocus}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            title="Click to edit prompt"
-          >
-            <span className="min-w-0 flex-1 truncate text-sm">
-              {prompt.trim() ? (
-                prompt
-              ) : (
-                <span className="text-muted-foreground">Enter a prompt to generate…</span>
-              )}
-            </span>
-            {hasNegativeContent && (
-              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-                Neg
-              </span>
+      <div
+        className={cn(
+          'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,38rem)_minmax(max-content,1fr)]',
+          mode === 'collapsed' ? 'items-center' : 'items-end',
+        )}
+      >
+        <div aria-hidden="true" />
+        {mode === 'collapsed' ? (
+          <div className="pointer-events-auto relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
+            {busy && (
+              <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
+                <div
+                  className="h-full bg-primary transition-all duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                />
+              </div>
             )}
-          </button>
 
-          {actionButton}
-        </div>
-      ) : (
-        <div className="pointer-events-auto relative flex w-full max-w-2xl flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
-          {busy && (
-            <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
-              <div
-                className="h-full bg-primary transition-all duration-200"
-                style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-              />
-            </div>
-          )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={restoreAndFocus}
+              title="Expand prompt input"
+              aria-label="Expand prompt input"
+              className="shrink-0"
+            >
+              <ChevronUp />
+            </Button>
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Prompt</span>
-              {busy && statusText && (
-                <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-                  {statusText}
+            <button
+              type="button"
+              onClick={restoreAndFocus}
+              className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              title="Click to edit prompt"
+            >
+              <span className="min-w-0 flex-1 truncate text-sm">
+                {prompt.trim() ? (
+                  prompt
+                ) : (
+                  <span className="text-muted-foreground">Enter a prompt to generate…</span>
+                )}
+              </span>
+              {hasNegativeContent && (
+                <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                  Neg
                 </span>
               )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => onModeChange(mode === 'expanded' ? 'default' : 'expanded')}
-                title={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
-                className="gap-1 text-muted-foreground hover:text-foreground"
-              >
-                {mode === 'expanded' ? (
-                  <>
-                    <Minimize2 className="size-3" />
-                    <span className="hidden sm:inline">Default</span>
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="size-3" />
-                    <span className="hidden sm:inline">Expand</span>
-                  </>
-                )}
-              </Button>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => onModeChange('collapsed')}
-                title="Collapse to single-line preview"
-                className="gap-1 text-muted-foreground hover:text-foreground"
-              >
-                <ChevronDown className="size-3.5" />
-                <span className="hidden sm:inline">Collapse</span>
-              </Button>
-            </div>
+            </button>
           </div>
+        ) : (
+          <div className="pointer-events-auto relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
+            {busy && (
+              <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
+                <div
+                  className="h-full bg-primary transition-all duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                />
+              </div>
+            )}
 
-          <div className="flex items-end gap-2.5">
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <Textarea
-                ref={promptRef}
-                aria-label="Prompt"
-                placeholder="Describe the image you want to generate… (Ctrl + Enter)"
-                value={prompt}
-                onChange={(e) => onPromptChange(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className={cn(
-                  'thin-scrollbar resize-none overflow-y-auto transition-all',
-                  mode === 'default'
-                    ? 'max-h-28 min-h-[4.25rem]'
-                    : 'max-h-[45dvh] min-h-[14rem]',
-                  promptHighlighted && 'ring-2 ring-primary/70',
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="text-xs leading-none font-medium text-muted-foreground">
+                  Prompt
+                </span>
+                {busy && statusText && (
+                  <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                    {statusText}
+                  </span>
                 )}
-              />
+              </div>
 
-              <div className="flex flex-col gap-1.5">
-                <button
+              <div className="-mr-1 flex shrink-0 items-center gap-1">
+                <Button
                   type="button"
-                  onClick={() => onShowNegativeChange(!showNegative)}
-                  aria-expanded={showNegative}
-                  className="inline-flex w-fit items-center gap-1 rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onModeChange(mode === 'expanded' ? 'default' : 'expanded')}
+                  title={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
+                  className="h-5 gap-1 px-1.5 text-muted-foreground hover:text-foreground"
                 >
-                  {showNegative ? (
-                    <ChevronDown className="size-3.5" />
+                  {mode === 'expanded' ? (
+                    <>
+                      <Minimize2 className="size-3" />
+                      <span className="hidden sm:inline">Default</span>
+                    </>
                   ) : (
-                    <ChevronRight className="size-3.5" />
+                    <>
+                      <Maximize2 className="size-3" />
+                      <span className="hidden sm:inline">Expand</span>
+                    </>
                   )}
-                  <span>Negative Prompt</span>
-                  {!showNegative && hasNegativeContent && (
-                    <span className="size-1.5 rounded-full bg-primary" />
-                  )}
-                </button>
+                </Button>
 
-                {showNegative && (
-                  <Textarea
-                    aria-label="Negative prompt"
-                    placeholder="Elements to avoid…"
-                    value={negativePrompt}
-                    onChange={(e) => onNegativePromptChange(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    className={cn(
-                      'thin-scrollbar resize-none overflow-y-auto text-xs transition-all',
-                      mode === 'default'
-                        ? 'max-h-20 min-h-[2.75rem]'
-                        : 'max-h-[20dvh] min-h-[5rem]',
-                      negativeHighlighted && 'ring-2 ring-primary/70',
-                    )}
-                  />
-                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onModeChange('collapsed')}
+                  title="Collapse to single-line preview"
+                  className="h-5 gap-1 px-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown className="size-3.5" />
+                  <span className="hidden sm:inline">Collapse</span>
+                </Button>
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-col justify-end">{actionButton}</div>
+            <Textarea
+              ref={promptRef}
+              aria-label="Prompt"
+              placeholder="Describe the image you want to generate… (Ctrl + Enter)"
+              value={prompt}
+              onChange={(e) => onPromptChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className={cn(
+                'thin-scrollbar resize-none overflow-y-auto transition-all',
+                mode === 'default'
+                  ? 'max-h-28 min-h-[4.25rem]'
+                  : 'max-h-[45dvh] min-h-[14rem]',
+                promptHighlighted && 'ring-2 ring-primary/70',
+              )}
+            />
+
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => onShowNegativeChange(!showNegative)}
+                aria-expanded={showNegative}
+                className="inline-flex w-fit items-center gap-1 rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {showNegative ? (
+                  <ChevronDown className="size-3.5" />
+                ) : (
+                  <ChevronRight className="size-3.5" />
+                )}
+                <span>Negative Prompt</span>
+                {!showNegative && hasNegativeContent && (
+                  <span className="size-1.5 rounded-full bg-primary" />
+                )}
+              </button>
+
+              {showNegative && (
+                <Textarea
+                  aria-label="Negative prompt"
+                  placeholder="Elements to avoid…"
+                  value={negativePrompt}
+                  onChange={(e) => onNegativePromptChange(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  className={cn(
+                    'thin-scrollbar resize-none overflow-y-auto text-xs transition-all',
+                    mode === 'default'
+                      ? 'max-h-20 min-h-[2.75rem]'
+                      : 'max-h-[20dvh] min-h-[5rem]',
+                    negativeHighlighted && 'ring-2 ring-primary/70',
+                  )}
+                />
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+
+        <div className="pointer-events-auto justify-self-start pl-2.5">{actionButton}</div>
+      </div>
     </div>
   )
 }
