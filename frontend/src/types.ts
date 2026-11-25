@@ -1,0 +1,20 @@
+export type PromptMode = 'collapsed' | 'default' | 'expanded'
+
+export interface FloatingPromptBarProps {
+  prompt: string
+  negativePrompt: string
+  onPromptChange: (v: string) => void
+  onNegativePromptChange: (v: string) => void
+  mode: PromptMode
+  onModeChange: (m: PromptMode) => void
+  showNegative: boolean
+  onShowNegativeChange: (open: boolean) => void
+  busy: boolean
+  progress: number
+  statusText: string | null
+  error: string | null
+  onDismissError: () => void
+  onGenerate: () => void
+  onCancel: () => void
+  highlightField: string | null
+}

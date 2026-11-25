@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import {
   FINAL,
   cancelJob,
@@ -13,13 +14,15 @@ import {
   type ImageMeta,
   type Job,
 } from '@/api/client'
+import { GenerationStage } from '@/components/GenerationStage'
+import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
+import { HistorySidebar } from '@/components/HistorySidebar'
+import { HistoryStage } from '@/components/HistoryStage'
+import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
-import { Slider } from '@/components/ui/slider'
-import { Textarea } from '@/components/ui/textarea'
+import type { PromptMode } from '@/types'
+
+const EMPTY_IMAGES: ImageMeta[] = []
 
 const DEFAULTS: GenerateParams = {
   model: 'stabilityai/sdxl-turbo',
@@ -32,7 +35,12 @@ const DEFAULTS: GenerateParams = {
   seed: null,
 }
 
-const first = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
+const clampDimension = (n: number) => {
+  const clamped = Math.min(2048, Math.max(256, Number.isFinite(n) ? n : 1024))
+  return Math.round(clamped / 8) * 8
+}
+
+type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
 
 export default function App() {
   const qc = useQueryClient()
@@ -43,11 +51,45 @@ export default function App() {
   const [params, setParams] = useState<GenerateParams>(DEFAULTS)
   const [job, setJob] = useState<Job | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<ImageMeta | null>(null)
+  const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
+  const [promptMode, setPromptMode] = useState<PromptMode>('default')
+  const [showNegative, setShowNegative] = useState(false)
+  const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
+  const [darkMode, setDarkMode] = useState(() =>
+    document.documentElement.classList.contains('dark'),
+  )
+  const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
+
+  const feedbackTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current)
+      }
+    }
+  }, [])
 
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
     setParams((p) => ({ ...p, [k]: v }))
+
+  const imageList = images.data ?? EMPTY_IMAGES
+  const selectedHistory = selectedHistoryId
+    ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
+    : null
+  const isSplit = selectedHistory !== null
+  const currentImage = activeImage
+
   const busy = job !== null && !FINAL.includes(job.status)
+  const progress = job && job.params.steps ? (job.step / job.params.steps) * 100 : 0
+  const statusText = !busy
+    ? null
+    : job.status === 'queued'
+      ? 'Queued…'
+      : job.step === 0
+        ? 'Loading model (first use will download)…'
+        : `Generating ${job.step} / ${job.params.steps}`
 
   // Track the current job over SSE; refetch the gallery when it finishes
   useEffect(() => {
@@ -59,203 +101,298 @@ export default function App() {
       if (FINAL.includes(j.status)) {
         es.close()
         if (j.status === 'done') {
+          if (j.image) setActiveImage(j.image)
           qc.invalidateQueries({ queryKey: ['images'] })
-          qc.invalidateQueries({ queryKey: ['models'] }) // a first-time model shows up in the list once downloaded
+          qc.invalidateQueries({ queryKey: ['models'] })
         }
       }
     }
     return () => es.close()
   }, [job?.id, qc])
 
+  // Keyboard shortcuts while inspecting history
+  useEffect(() => {
+    if (!isSplit || !selectedHistory) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.key === 'Escape') {
+        setSelectedHistoryId(null)
+        return
+      }
+      const idx = imageList.findIndex((m) => m.id === selectedHistory.id)
+      if (idx < 0) return
+      if (e.key === 'ArrowLeft' && idx > 0) {
+        e.preventDefault()
+        setSelectedHistoryId(imageList[idx - 1].id)
+      } else if (e.key === 'ArrowRight' && idx < imageList.length - 1) {
+        e.preventDefault()
+        setSelectedHistoryId(imageList[idx + 1].id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isSplit, selectedHistory, imageList])
+
+  function triggerFeedback(key: string) {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
+    }
+    setRecentlyApplied(key)
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setRecentlyApplied(null)
+      feedbackTimerRef.current = null
+    }, 1200)
+  }
+
+  function applyField<K extends keyof GenerateParams>(
+    k: K,
+    v: GenerateParams[K],
+    feedbackKey?: string,
+  ) {
+    set(k, v)
+    if (k === 'negative_prompt' && typeof v === 'string' && v.trim()) {
+      setShowNegative(true)
+    }
+    triggerFeedback(feedbackKey ?? String(k))
+  }
+
+  function applySize(width: number, height: number) {
+    setParams((p) => ({ ...p, width, height }))
+    triggerFeedback('size')
+  }
+
+  function applyAll(m: ImageMeta) {
+    setParams({
+      model: m.model,
+      prompt: m.prompt,
+      negative_prompt: m.negative_prompt,
+      width: m.width,
+      height: m.height,
+      steps: m.steps,
+      cfg: m.cfg,
+      seed: m.seed,
+    })
+    if (m.negative_prompt.trim()) {
+      setShowNegative(true)
+    }
+    triggerFeedback('all')
+  }
+
   async function generate() {
+    if (!params.prompt.trim()) {
+      if (promptMode === 'collapsed') setPromptMode('default')
+      setSubmitError('Please enter a prompt first')
+      return
+    }
     setSubmitError(null)
+    const sanitized: GenerateParams = {
+      ...params,
+      width: clampDimension(params.width),
+      height: clampDimension(params.height),
+      steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(params.steps) ? params.steps : 1))),
+      cfg: Math.min(30, Math.max(0, Number.isFinite(params.cfg) ? params.cfg : 0)),
+      seed:
+        params.seed === null || params.seed === undefined
+          ? null
+          : Math.min(4294967295, Math.max(0, Math.floor(params.seed))),
+    }
+    setParams(sanitized)
     try {
-      setJob(await createJob(params))
+      setJob(await createJob(sanitized))
     } catch (e) {
       setSubmitError(String(e))
     }
   }
 
-  function reuse(m: ImageMeta) {
-    const { model, prompt, negative_prompt, width, height, steps, cfg, seed } = m
-    setParams({ model, prompt, negative_prompt, width, height, steps, cfg, seed })
-    setSelected(null)
+  function toggleDarkMode() {
+    setDarkMode((prev) => {
+      const next = !prev
+      document.documentElement.classList.toggle('dark', next)
+      return next
+    })
   }
 
-  const progress = job ? (job.step / job.params.steps!) * 100 : 0
+  const closeSplit = () => {
+    setSelectedHistoryId(null)
+    if (mobilePanel === 'inspector') setMobilePanel('none')
+  }
+
+  const displayError =
+    submitError ?? (job?.status === 'error' ? (job.error ?? 'Generation failed') : null)
 
   return (
-    <div className="mx-auto grid min-h-dvh max-w-7xl gap-6 p-4 md:grid-cols-[22rem_1fr]">
-      <form
-        className="flex flex-col gap-4 md:sticky md:top-4 md:self-start"
-        onSubmit={(e) => {
-          e.preventDefault()
-          generate()
-        }}
-      >
-        <header className="flex items-baseline justify-between">
-          <h1 className="text-xl font-semibold">Better Diffusion UI</h1>
-          <span className="text-xs text-muted-foreground">
-            {health.data?.gpu ?? (health.isError ? '後端未連線' : '…')}
-          </span>
-        </header>
-
-        <div className="grid gap-1.5">
-          <Label htmlFor="model">模型（Hugging Face repo）</Label>
-          <Input
-            id="model"
-            list="models"
-            value={params.model}
-            onChange={(e) => set('model', e.target.value)}
-          />
-          <datalist id="models">
-            {models.data?.map((m) => <option key={m} value={m} />)}
-          </datalist>
-        </div>
-
-        <div className="grid gap-1.5">
-          <Label htmlFor="prompt">Prompt</Label>
-          <Textarea
-            id="prompt"
-            rows={4}
-            required
-            value={params.prompt}
-            onChange={(e) => set('prompt', e.target.value)}
-          />
-        </div>
-
-        <div className="grid gap-1.5">
-          <Label htmlFor="negative">Negative prompt</Label>
-          <Textarea
-            id="negative"
-            rows={2}
-            value={params.negative_prompt}
-            onChange={(e) => set('negative_prompt', e.target.value)}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          {(['width', 'height'] as const).map((k) => (
-            <div key={k} className="grid gap-1.5">
-              <Label htmlFor={k}>{k === 'width' ? '寬' : '高'}</Label>
-              <Input
-                id={k}
-                type="number"
-                min={256}
-                max={2048}
-                step={64}
-                value={params[k]}
-                onChange={(e) => set(k, e.target.valueAsNumber)}
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground md:flex-row">
+      <div className="contents">
+        {isSplit && selectedHistory ? (
+          <>
+            <div className="hidden h-full min-h-0 md:flex">
+              <HistoryInspectorPanel
+                image={selectedHistory}
+                recentlyApplied={recentlyApplied}
+                onApplyField={applyField}
+                onApplySize={applySize}
+                onApplyAll={applyAll}
               />
             </div>
-          ))}
-        </div>
-
-        <div className="grid gap-2">
-          <Label>Steps：{params.steps}</Label>
-          <Slider
-            min={1}
-            max={80}
-            value={[params.steps!]}
-            onValueChange={(v) => set('steps', first(v))}
+            <HistoryStage
+              images={imageList}
+              selected={selectedHistory}
+              onSelect={setSelectedHistoryId}
+              onClose={closeSplit}
+              onOpenMobileInspector={() => setMobilePanel('inspector')}
+            />
+          </>
+        ) : (
+          <HistorySidebar
+            images={imageList}
+            isLoading={images.isLoading}
+            onSelect={setSelectedHistoryId}
           />
-        </div>
+        )}
+      </div>
 
-        <div className="grid gap-2">
-          <Label>CFG：{params.cfg}</Label>
-          <Slider
-            min={0}
-            max={20}
-            step={0.5}
-            value={[params.cfg!]}
-            onValueChange={(v) => set('cfg', first(v))}
+      <GenerationStage
+        key="gen-stage"
+        currentImage={currentImage}
+        isSplit={isSplit}
+        busy={busy}
+        job={job}
+        progress={progress}
+        statusText={statusText}
+        onOpenMobileHistory={() => setMobilePanel('history')}
+        onOpenMobileSettings={() => setMobilePanel('settings')}
+        promptBarProps={{
+          prompt: params.prompt,
+          negativePrompt: params.negative_prompt,
+          onPromptChange: (v) => set('prompt', v),
+          onNegativePromptChange: (v) => set('negative_prompt', v),
+          mode: promptMode,
+          onModeChange: setPromptMode,
+          showNegative,
+          onShowNegativeChange: setShowNegative,
+          busy,
+          progress,
+          statusText,
+          error: displayError,
+          onDismissError: () => {
+            setSubmitError(null)
+            if (job?.status === 'error') setJob(null)
+          },
+          onGenerate: generate,
+          onCancel: () => {
+            if (job) void cancelJob(job.id)
+          },
+          highlightField: recentlyApplied,
+        }}
+      />
+
+      <div className="hidden h-full min-h-0 md:flex">
+        <SettingsSidebar
+          key="settings"
+          params={params}
+          onChange={set}
+          onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
+          models={models.data ?? []}
+          gpuName={health.data?.gpu}
+          healthError={health.isError}
+          highlightedField={recentlyApplied}
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          compact={isSplit}
+        />
+      </div>
+
+      {mobilePanel !== 'none' && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <button
+            type="button"
+            aria-label="Close panel"
+            onClick={() => setMobilePanel('none')}
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
           />
-        </div>
 
-        <div className="grid gap-1.5">
-          <Label htmlFor="seed">Seed</Label>
-          <Input
-            id="seed"
-            type="number"
-            min={0}
-            placeholder="隨機"
-            value={params.seed ?? ''}
-            onChange={(e) => set('seed', e.target.value === '' ? null : e.target.valueAsNumber)}
-          />
-        </div>
-
-        {/* On mobile, keep the generate button pinned to the bottom of the screen */}
-        <div className="sticky bottom-0 -mx-4 grid gap-2 bg-background/90 px-4 py-3 backdrop-blur md:static md:m-0 md:p-0">
-          {busy ? (
-            <Button type="button" variant="outline" size="lg" onClick={() => cancelJob(job.id)}>
-              取消
-            </Button>
-          ) : (
-            <Button type="submit" size="lg">
-              生成
-            </Button>
-          )}
-          {busy && (
-            <div className="grid gap-1 text-xs text-muted-foreground">
-              <Progress value={progress} />
-              {job.status === 'queued'
-                ? '排隊中…'
-                : job.step === 0
-                  ? '載入模型中（第一次使用會先下載）…'
-                  : `${job.step} / ${job.params.steps}`}
+          {mobilePanel === 'history' && (
+            <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r bg-background shadow-2xl">
+              <div className="flex items-center justify-between border-b px-4 py-3">
+                <h2 className="text-sm font-semibold">History</h2>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setMobilePanel('none')}
+                >
+                  <X />
+                </Button>
+              </div>
+              <div className="thin-scrollbar grid flex-1 grid-cols-2 content-start gap-2 overflow-y-auto p-3">
+                {imageList.length === 0 ? (
+                  <p className="col-span-2 py-8 text-center text-xs text-muted-foreground">
+                    No images yet
+                  </p>
+                ) : (
+                  imageList.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedHistoryId(m.id)
+                        setMobilePanel('none')
+                      }}
+                      className="aspect-square overflow-hidden rounded-lg border border-border/70"
+                    >
+                      <img
+                        src={imageUrl(m.id)}
+                        alt={m.prompt}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           )}
-          {(job?.error || submitError) && (
-            <p role="alert" className="text-sm text-destructive">
-              {job?.error ?? submitError}
-            </p>
+
+          {mobilePanel === 'inspector' && selectedHistory && (
+            <div className="relative z-10 flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
+              <HistoryInspectorPanel
+                image={selectedHistory}
+                recentlyApplied={recentlyApplied}
+                onApplyField={applyField}
+                onApplySize={applySize}
+                onApplyAll={applyAll}
+                onClose={() => setMobilePanel('none')}
+                className="w-full border-r-0"
+              />
+            </div>
+          )}
+
+          {mobilePanel === 'settings' && (
+            <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
+              <SettingsSidebar
+                params={params}
+                onChange={set}
+                onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
+                models={models.data ?? []}
+                gpuName={health.data?.gpu}
+                healthError={health.isError}
+                highlightedField={recentlyApplied}
+                darkMode={darkMode}
+                onToggleDarkMode={toggleDarkMode}
+                className="w-full border-l-0"
+              />
+            </div>
           )}
         </div>
-      </form>
-
-      <main>
-        {images.data?.length === 0 && (
-          <p className="text-sm text-muted-foreground">還沒有圖片，輸入 prompt 開始生成。</p>
-        )}
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-          {images.data?.map((m) => (
-            <li key={m.id}>
-              <button
-                type="button"
-                className="block w-full overflow-hidden rounded-lg"
-                onClick={() => setSelected(m)}
-              >
-                <img
-                  src={imageUrl(m.id)}
-                  alt={m.prompt}
-                  loading="lazy"
-                  className="aspect-square w-full object-cover transition hover:scale-105"
-                />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </main>
-
-      <Dialog open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
-        {selected && (
-          <DialogContent className="max-h-[95dvh] overflow-y-auto sm:max-w-3xl">
-            <DialogTitle className="sr-only">圖片資訊</DialogTitle>
-            <img src={imageUrl(selected.id)} alt={selected.prompt} className="w-full rounded-md" />
-            <p className="text-sm whitespace-pre-wrap">{selected.prompt}</p>
-            <p className="text-xs text-muted-foreground">
-              {selected.model} · {selected.width}×{selected.height} · {selected.steps} steps · CFG{' '}
-              {selected.cfg} · Seed {selected.seed} · {selected.duration_sec}s
-            </p>
-            <div className="flex gap-2">
-              <Button onClick={() => reuse(selected)}>使用這組參數</Button>
-              <Button variant="outline" render={<a href={imageUrl(selected.id)} download />}>
-                下載
-              </Button>
-            </div>
-          </DialogContent>
-        )}
-      </Dialog>
+      )}
     </div>
   )
 }
