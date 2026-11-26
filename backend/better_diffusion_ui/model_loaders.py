@@ -544,6 +544,14 @@ class _MossImageRunner:
         return image, type(self.pipe.scheduler).__name__
 
 
+def _device_vram_gb(device: str) -> float | None:
+    if device == "cuda" and torch.cuda.is_available():
+        return torch.cuda.get_device_properties(0).total_memory / (1024**3)
+    if device == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
+        return torch.xpu.get_device_properties(0).total_memory / (1024**3)
+    return None
+
+
 def load_moss_image(
     paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
 ) -> _MossImageRunner:
@@ -603,13 +611,9 @@ def load_moss_image(
         vae=vae,
     )
 
-    total_vram_gb = (
-        torch.cuda.get_device_properties(0).total_memory / (1024**3)
-        if torch.cuda.is_available()
-        else 0.0
-    )
-    if torch.cuda.is_available() and total_vram_gb < 36 and hasattr(pipe, "enable_model_cpu_offload"):
-        pipe.enable_model_cpu_offload()
+    total_vram_gb = _device_vram_gb(device)
+    if total_vram_gb is not None and total_vram_gb < 36 and hasattr(pipe, "enable_model_cpu_offload"):
+        pipe.enable_model_cpu_offload(device=device)
     else:
         pipe.to(device)
 

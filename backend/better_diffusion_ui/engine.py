@@ -8,14 +8,29 @@ from pydantic import BaseModel, Field, model_validator
 
 from . import model_downloads, model_loaders, models
 
-# Both NVIDIA CUDA and AMD ROCm builds of PyTorch use the "cuda" device
-DEVICE = "cuda"
+def _xpu_available() -> bool:
+    return hasattr(torch, "xpu") and torch.xpu.is_available()
+
+
+def _device() -> str:
+    # NVIDIA CUDA and AMD ROCm builds share "cuda"; Intel builds use "xpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    if _xpu_available() or getattr(torch.version, "xpu", None):
+        return "xpu"
+    return "cuda"
 
 
 def _dtype() -> torch.dtype:
     # bf16 avoids SDXL VAE fp16 overflow and matches Flux; fall back to fp16 on GPUs without native bf16
     # (e.g. NVIDIA Turing / RTX 20 / GTX 16, where diffusers auto-upcasts SDXL's VAE via force_upcast)
-    if torch.cuda.is_available() and not torch.cuda.is_bf16_supported(including_emulation=False):
+    if torch.cuda.is_available():
+        return (
+            torch.bfloat16
+            if torch.cuda.is_bf16_supported(including_emulation=False)
+            else torch.float16
+        )
+    if _xpu_available() and not torch.xpu.is_bf16_supported(including_emulation=False):
         return torch.float16
     return torch.bfloat16
 
@@ -65,6 +80,7 @@ class DeviceInfo(BaseModel):
     torch: str
     cuda: str | None
     hip: str | None
+    xpu: str | None
     gpu: str | None
 
 
@@ -73,11 +89,17 @@ _loaded_key: tuple[str, tuple[tuple[str, str], ...], str] | None = None
 
 
 def device_info() -> DeviceInfo:
-    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+    if torch.cuda.is_available():
+        gpu = torch.cuda.get_device_name(0)
+    elif _xpu_available():
+        gpu = torch.xpu.get_device_name(0)
+    else:
+        gpu = None
     return DeviceInfo(
         torch=torch.__version__,
         cuda=torch.version.cuda,
         hip=torch.version.hip,
+        xpu=getattr(torch.version, "xpu", None),
         gpu=gpu,
     )
 
@@ -104,13 +126,16 @@ def _load(
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
+    device = _device()
     _pipe = _loaded_key = None
-    if torch.cuda.is_available():
+    if device == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
+    elif device == "xpu" and _xpu_available():
+        torch.xpu.empty_cache()
 
     if on_status:
         on_status(f"Loading {arch.label}…")
-    pipe = model_loaders.load_pipeline(p.architecture, paths, config_dir, _dtype(), DEVICE)
+    pipe = model_loaders.load_pipeline(p.architecture, paths, config_dir, _dtype(), device)
     _pipe, _loaded_key = pipe, cache_key
     return _pipe
 
@@ -141,7 +166,7 @@ def generate(
         height=p.height,
         num_inference_steps=p.steps,
         guidance_scale=p.cfg,
-        generator=torch.Generator(DEVICE).manual_seed(p.seed),
+        generator=torch.Generator(_device()).manual_seed(p.seed),
         callback_on_step_end=callback,
         **extra,
     ).images[0]

@@ -12,12 +12,15 @@ torch and torchvision are not in uv.lock; they are installed per GPU vendor:
 - AMD (Windows, ROCm 10.2.0): PyTorch 2.15.0+rocm10.2.0 from AMD's Windows instructions:
   https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html
   Override AMD architecture detection with e.g. ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201.
+- Intel (Windows, XPU): PyTorch 2.15.0+xpu from https://download.pytorch.org/whl/xpu
+  (Arc A/B-Series discrete GPUs and Core Ultra integrated Arc graphics; latest Intel graphics driver recommended).
 
-Use --gpu nvidia or --gpu amd to override automatic GPU vendor selection.
+Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
 """
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +45,22 @@ NVIDIA_TORCHVISION = "0.29.2+cu132"
 MIN_CUDA_CAP = (7, 5)
 MIN_NVIDIA_DRIVER = 580
 
+# PyTorch 2.15.0 Intel XPU wheels
+INTEL_INDEX = "https://download.pytorch.org/whl/xpu"
+INTEL_TORCH = "2.15.0+xpu"
+INTEL_TORCHVISION = "0.29.2+xpu"
+INTEL_VENDOR_ID = 0x8086
+DXGI_ADAPTER_FLAG_SOFTWARE = 0x2
+SUPPORTED_INTEL_DEVICE_RANGES = (
+    (0x0BD0, 0x0BDF),  # Data Center GPU Max (Ponte Vecchio)
+    (0x5680, 0x56FF),  # Arc A-Series / Alchemist (DG2) & Flex
+    (0x6400, 0x64FF),  # Core Ultra Series 2 Mobile (Lunar Lake)
+    (0x7D00, 0x7DFF),  # Core Ultra Series 1/2 (Meteor Lake / Arrow Lake)
+    (0xB000, 0xB0FF),  # Core Ultra Series 3 (Panther Lake)
+    (0xB600, 0xB6FF),  # Arrow Lake / Xe2-lite variants
+    (0xE200, 0xE2FF),  # Arc B-Series / Battlemage (BMG)
+)
+
 ROOT = Path(__file__).resolve().parent
 UV = os.environ.get("UV", "uv")
 # This script runs in uv run's throwaway env; keep child commands from installing into it
@@ -53,6 +72,12 @@ class NvidiaGpu:
     name: str
     compute_cap: tuple[int, int] | None
     driver: str
+
+
+@dataclass(frozen=True)
+class IntelGpu:
+    name: str
+    device_id: int
 
 
 def run(*args: str | Path) -> None:
@@ -138,6 +163,107 @@ def detect_amd() -> list[str]:
     return [t.name for t in detect_gfx_targets()]
 
 
+def _enum_dxgi_adapters() -> list[tuple[str, int, int, int]]:
+    if sys.platform != "win32":
+        return []
+
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class _LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wt.DWORD), ("HighPart", wt.LONG)]
+
+    class _DXGI_ADAPTER_DESC1(ctypes.Structure):
+        _fields_ = [
+            ("Description", wt.WCHAR * 128),
+            ("VendorId", wt.UINT),
+            ("DeviceId", wt.UINT),
+            ("SubSysId", wt.UINT),
+            ("Revision", wt.UINT),
+            ("DedicatedVideoMemory", ctypes.c_size_t),
+            ("DedicatedSystemMemory", ctypes.c_size_t),
+            ("SharedSystemMemory", ctypes.c_size_t),
+            ("AdapterLuid", _LUID),
+            ("Flags", wt.UINT),
+        ]
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", wt.DWORD),
+            ("Data2", wt.WORD),
+            ("Data3", wt.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    iid_factory1 = _GUID(
+        0x770AAE78,
+        0xF26F,
+        0x4DBA,
+        (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87),
+    )
+
+    try:
+        dxgi = ctypes.windll.dxgi
+    except OSError:
+        return []
+
+    factory = ctypes.c_void_p()
+    if dxgi.CreateDXGIFactory1(ctypes.byref(iid_factory1), ctypes.byref(factory)) != 0 or not factory:
+        return []
+
+    adapters: list[tuple[str, int, int, int]] = []
+    vtbl = ctypes.cast(
+        ctypes.cast(factory, ctypes.POINTER(ctypes.c_void_p))[0],
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    release_factory = ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p)(vtbl[2])
+    enum_adapters1 = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p)
+    )(vtbl[12])
+    try:
+        index = 0
+        while True:
+            adapter = ctypes.c_void_p()
+            if enum_adapters1(factory, index, ctypes.byref(adapter)) != 0 or not adapter:
+                break
+            avtbl = ctypes.cast(
+                ctypes.cast(adapter, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            release_adapter = ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p)(avtbl[2])
+            get_desc1 = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_DXGI_ADAPTER_DESC1)
+            )(avtbl[10])
+            try:
+                desc = _DXGI_ADAPTER_DESC1()
+                if get_desc1(adapter, ctypes.byref(desc)) == 0:
+                    adapters.append((desc.Description, desc.VendorId, desc.DeviceId, desc.Flags))
+            finally:
+                release_adapter(adapter)
+            index += 1
+    finally:
+        release_factory(factory)
+    return adapters
+
+
+def detect_intel() -> list[IntelGpu]:
+    return [
+        IntelGpu(name=name, device_id=device_id)
+        for name, vendor_id, device_id, flags in _enum_dxgi_adapters()
+        if vendor_id == INTEL_VENDOR_ID and not (flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+    ]
+
+
+def _is_supported_intel(gpu: IntelGpu) -> bool:
+    if re.search(r"\barc\b", gpu.name, re.IGNORECASE):
+        return True
+    return any(lo <= gpu.device_id <= hi for lo, hi in SUPPORTED_INTEL_DEVICE_RANGES)
+
+
+def _format_intel_gpu(gpu: IntelGpu) -> str:
+    return f"{gpu.name} (PCI 8086:{gpu.device_id:04X})"
+
+
 def select_backend(choice: str) -> tuple[str, list]:
     if choice == "nvidia":
         gpus = detect_nvidia()
@@ -166,6 +292,20 @@ def select_backend(choice: str) -> tuple[str, list]:
             )
         return ("amd", targets)
 
+    if choice == "intel":
+        gpus = detect_intel()
+        if supported := [g for g in gpus if _is_supported_intel(g)]:
+            return ("intel", supported)
+        if gpus:
+            detected_str = "; ".join(_format_intel_gpu(g) for g in gpus)
+            print(
+                f"Warning: no recognized PyTorch XPU Intel GPU found (detected: {detected_str}); "
+                "proceeding because --gpu intel was specified."
+            )
+            return ("intel", gpus)
+        print("Warning: no Intel GPU detected; proceeding because --gpu intel was specified.")
+        return ("intel", [])
+
     # choice == "auto"
     if os.environ.get("ROCM_BOOTSTRAP_FORCE_GFX_ARCH"):
         return select_backend("amd")
@@ -178,16 +318,23 @@ def select_backend(choice: str) -> tuple[str, list]:
     if supported_amd := [t for t in amd_detected if t in SUPPORTED_AMD]:
         return ("amd", supported_amd)
 
+    intel_gpus = detect_intel()
+    if supported_intel := [g for g in intel_gpus if _is_supported_intel(g)]:
+        return ("intel", supported_intel)
+
     min_cap = f"{MIN_CUDA_CAP[0]}.{MIN_CUDA_CAP[1]}"
     nvidia_str = "; ".join(_format_nvidia_gpu(g) for g in nvidia_gpus) or "none"
     amd_str = ", ".join(amd_detected) or "none"
+    intel_str = "; ".join(_format_intel_gpu(g) for g in intel_gpus) or "none"
     sys.exit(
-        f"No supported NVIDIA or AMD GPU found.\n"
+        f"No supported NVIDIA, AMD, or Intel GPU found.\n"
         f"Detected NVIDIA: {nvidia_str}\n"
         f"Detected AMD: {amd_str}\n"
+        f"Detected Intel: {intel_str}\n"
         f"Supported NVIDIA: compute capability >= {min_cap} (Turing / GTX 16 / RTX 20 or newer)\n"
         f"Supported AMD: {', '.join(SUPPORTED_AMD)}\n"
-        f"Override with --gpu nvidia|amd or ROCM_BOOTSTRAP_FORCE_GFX_ARCH."
+        f"Supported Intel: Arc A/B-Series and Core Ultra integrated Arc graphics\n"
+        f"Override with --gpu nvidia|amd|intel or ROCM_BOOTSTRAP_FORCE_GFX_ARCH."
     )
 
 
@@ -210,8 +357,8 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision=={NVIDIA_TORCHVISION}",
             ]
         )
-        label, attr = ("CUDA", "cuda")
-    else:
+        mod, label, attr = ("cuda", "CUDA", "cuda")
+    elif vendor == "amd":
         extras = ",".join(f"device-{t}" for t in targets)
         pip_cmd.extend(
             [
@@ -221,13 +368,28 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision[{extras}]=={AMD_TORCHVISION}",
             ]
         )
-        label, attr = ("HIP", "hip")
+        mod, label, attr = ("cuda", "HIP", "hip")
+    elif vendor == "intel":
+        # --index + unsafe-first-match lets PyPI supply Intel oneAPI runtime packages and cp314 transitive deps.
+        pip_cmd.extend(
+            [
+                "--index",
+                INTEL_INDEX,
+                "--index-strategy",
+                "unsafe-first-match",
+                f"torch=={INTEL_TORCH}",
+                f"torchvision=={INTEL_TORCHVISION}",
+            ]
+        )
+        mod, label, attr = ("xpu", "XPU", "xpu")
+    else:
+        raise ValueError(f"Unsupported GPU vendor: {vendor}")
 
     verify_code = (
         "import torch; print('PyTorch:', torch.__version__); "
-        f"print('{label} available:', torch.cuda.is_available()); "
+        f"print('{label} available:', torch.{mod}.is_available()); "
         f"print('{label} version:', torch.version.{attr}); "
-        "print('Devices:', [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())])"
+        f"print('Devices:', [torch.{mod}.get_device_name(i) for i in range(torch.{mod}.device_count())])"
     )
     verify_cmd: list[str | Path] = ["run", "--no-sync", "--project", root, "python", "-c", verify_code]
     return [sync_cmd, pip_cmd, verify_cmd]
@@ -237,9 +399,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Install dependencies and GPU-matched PyTorch.")
     parser.add_argument(
         "--gpu",
-        choices=("auto", "nvidia", "amd"),
+        choices=("auto", "nvidia", "amd", "intel"),
         default="auto",
-        help="GPU vendor to install PyTorch for (default: auto-detect, preferring NVIDIA on hybrid systems)",
+        help="GPU vendor to install PyTorch for (default: auto-detect, preferring NVIDIA > AMD > Intel)",
     )
     args = parser.parse_args(argv)
 
@@ -254,8 +416,10 @@ def main(argv: list[str] | None = None) -> None:
                         f"Warning: {gpu.name} driver {gpu.driver} is older than {MIN_NVIDIA_DRIVER}; "
                         f"CUDA 13.2 requires NVIDIA driver >= {MIN_NVIDIA_DRIVER} (R595+ recommended)."
                     )
-    else:
+    elif vendor == "amd":
         print("Detected AMD GPU(s):", ", ".join(targets))
+    elif targets:
+        print("Detected Intel GPU(s):", "; ".join(_format_intel_gpu(g) for g in targets))
 
     for cmd in build_install_commands(ROOT, vendor, targets):
         run(*cmd)

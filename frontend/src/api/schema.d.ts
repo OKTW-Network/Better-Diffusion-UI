@@ -178,6 +178,8 @@ export interface components {
             cuda: string | null;
             /** Hip */
             hip: string | null;
+            /** Xpu */
+            xpu: string | null;
             /** Gpu */
             gpu: string | null;
         };
