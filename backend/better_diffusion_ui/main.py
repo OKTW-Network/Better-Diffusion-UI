@@ -123,4 +123,6 @@ def run() -> None:
     )
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
-    uvicorn.run(app, host=a.host, port=a.port)
+    # ProactorEventLoop closes the listening socket when a client resets before accept (WinError 64),
+    # leaving the server unreachable. Fixed upstream by gh-93821 (first 3.14 release after 3.14.10); drop this once the runtime has it.
+    uvicorn.run(app, host=a.host, port=a.port, loop="asyncio:SelectorEventLoop")
