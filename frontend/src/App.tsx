@@ -462,7 +462,7 @@ export default function App() {
                   <X />
                 </Button>
               </div>
-              <div className="thin-scrollbar grid flex-1 grid-cols-2 content-start gap-2 overflow-y-auto p-3">
+              <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
                 {imageList.length === 0 ? (
                   <p className="col-span-2 py-8 text-center text-xs text-muted-foreground">
                     No images yet

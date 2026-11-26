@@ -53,19 +53,21 @@ export function FloatingPromptBar({
       type="button"
       variant="destructive"
       onClick={onCancel}
-      className="h-11 shrink-0 gap-1.5 rounded-2xl bg-destructive px-4 text-white shadow-xl hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
+      aria-label="Cancel"
+      className="h-11 shrink-0 gap-1.5 rounded-2xl bg-destructive px-3.5 text-white shadow-xl hover:bg-destructive/90 sm:px-4 dark:bg-destructive dark:hover:bg-destructive/90"
     >
       <Square className="size-3.5 fill-current" />
-      Cancel
+      <span className="hidden sm:inline">Cancel</span>
     </Button>
   ) : (
     <Button
       type="button"
       onClick={onGenerate}
-      className="h-11 shrink-0 gap-1.5 rounded-2xl px-4 shadow-xl"
+      aria-label="Generate"
+      className="h-11 shrink-0 gap-1.5 rounded-2xl px-3.5 shadow-xl sm:px-4"
     >
       <Sparkles className="size-4" />
-      Generate
+      <span className="hidden sm:inline">Generate</span>
     </Button>
   )
 
@@ -95,11 +97,11 @@ export function FloatingPromptBar({
 
       <div
         className={cn(
-          'grid w-full grid-cols-[minmax(0,1fr)_minmax(0,38rem)_minmax(max-content,1fr)]',
+          'grid w-full grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_minmax(0,38rem)_minmax(max-content,1fr)]',
           mode === 'collapsed' ? 'items-center' : 'items-end',
         )}
       >
-        <div aria-hidden="true" />
+        <div aria-hidden="true" className="hidden sm:block" />
         {mode === 'collapsed' ? (
           <div className="pointer-events-auto relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
             {busy && (
@@ -217,7 +219,7 @@ export function FloatingPromptBar({
               className={cn(
                 'thin-scrollbar resize-none overflow-y-auto transition-all',
                 mode === 'default'
-                  ? 'max-h-28 min-h-[4.25rem]'
+                  ? 'max-h-40 min-h-[6rem] sm:max-h-28 sm:min-h-[4.25rem]'
                   : 'max-h-[45dvh] min-h-[14rem]',
                 promptHighlighted && 'ring-2 ring-primary/70',
               )}
@@ -261,7 +263,7 @@ export function FloatingPromptBar({
           </div>
         )}
 
-        <div className="pointer-events-auto justify-self-start pl-2.5">{actionButton}</div>
+        <div className="pointer-events-auto justify-self-start pl-2 sm:pl-2.5">{actionButton}</div>
       </div>
     </div>
   )
