@@ -454,6 +454,7 @@ def _track_scheduler_steps(
     expected_steps: int = 1,
     on_status: Callable[[str], None] | None = None,
     on_total_steps: Callable[[int], None] | None = None,
+    on_latents: Callable[[torch.Tensor], None] | None = None,
 ):
     orig_step = scheduler.step
     tracker = StepTracker(
@@ -468,6 +469,8 @@ def _track_scheduler_steps(
         if cancelled():
             raise InterruptedError("cancelled")
         tracker.step_end(scheduler)
+        if on_latents is not None:
+            on_latents(result[0])  # tuple or SchedulerOutput; both index to prev_sample
         if cancelled():
             raise InterruptedError("cancelled")
         return result
@@ -494,6 +497,7 @@ class _AnimaRunner:
         cancelled: Callable[[], bool],
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
+        on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
         self.pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=p.cfg))
         try:
@@ -505,6 +509,7 @@ class _AnimaRunner:
                 expected_steps=p.steps,
                 on_status=on_status,
                 on_total_steps=on_total_steps,
+                on_latents=on_latents,
             ):
                 images = self.pipe(
                     prompt=p.prompt,
@@ -634,6 +639,7 @@ class _MossImageRunner:
         cancelled: Callable[[], bool],
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
+        on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
         try:
             with _track_scheduler_steps(
@@ -644,6 +650,7 @@ class _MossImageRunner:
                 expected_steps=p.steps,
                 on_status=on_status,
                 on_total_steps=on_total_steps,
+                on_latents=on_latents,
             ):
                 image = self.pipe(
                     prompt=p.prompt,

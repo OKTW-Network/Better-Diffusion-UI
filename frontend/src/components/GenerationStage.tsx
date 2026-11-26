@@ -1,8 +1,7 @@
-import { History, SlidersHorizontal, Sparkles, Square } from 'lucide-react'
+import { History, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
 import { FloatingPromptBar } from '@/components/FloatingPromptBar'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import type { FloatingPromptBarProps } from '@/types'
 
@@ -11,8 +10,6 @@ interface GenerationStageProps {
   isSplit: boolean
   busy: boolean
   job: Job | null
-  progress: number
-  statusText: string | null
   promptBarProps: FloatingPromptBarProps
   onOpenMobileHistory: () => void
   onOpenMobileSettings: () => void
@@ -23,12 +20,11 @@ export function GenerationStage({
   isSplit,
   busy,
   job,
-  progress,
-  statusText,
   promptBarProps,
   onOpenMobileHistory,
   onOpenMobileSettings,
 }: GenerationStageProps) {
+  const preview = busy ? job?.preview : null
   return (
     <main
       aria-label="Image generation stage"
@@ -77,7 +73,20 @@ export function GenerationStage({
       </div>
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
-        {currentImage ? (
+        {preview && job ? (
+          // the preview is at most 512px, so size its box like the final image (natural size, fit to the stage)
+          <div className="flex size-full items-center justify-center [container-type:size]">
+            <img
+              src={preview}
+              alt="Generation preview"
+              className="rounded-xl shadow-lg"
+              style={{
+                width: `min(${job.params.width}px, 100cqw, 100cqh * ${job.params.width} / ${job.params.height})`,
+                aspectRatio: `${job.params.width} / ${job.params.height}`,
+              }}
+            />
+          </div>
+        ) : currentImage ? (
           <img
             src={imageUrl(currentImage.id)}
             alt={currentImage.prompt}
@@ -102,30 +111,6 @@ export function GenerationStage({
           )
         )}
       </div>
-
-      {busy && job && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
-          <div className="pointer-events-auto flex w-72 flex-col gap-3 rounded-2xl border border-border/80 bg-background/90 p-5 shadow-xl backdrop-blur-md dark:bg-card/90">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium">{statusText}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {Math.round(progress)}%
-              </span>
-            </div>
-            <Progress value={progress} />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5 self-end"
-              onClick={promptBarProps.onCancel}
-            >
-              <Square className="size-3 fill-current" />
-              Cancel
-            </Button>
-          </div>
-        </div>
-      )}
 
       <FloatingPromptBar {...promptBarProps} />
     </main>

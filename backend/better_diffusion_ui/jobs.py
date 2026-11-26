@@ -20,6 +20,7 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     message: str | None = None
+    preview: str | None = Field(None, description="JPEG data URL of the latest denoising step")
     image: store.ImageMeta | None = None
     error: str | None = None
     cancel: bool = Field(False, exclude=True)
@@ -59,6 +60,9 @@ async def worker() -> None:
         def on_status(msg: str) -> None:
             job.message = msg
 
+        def on_preview(url: str) -> None:
+            job.preview = url
+
         try:
             start = time.perf_counter()
             image, sampler = await asyncio.to_thread(
@@ -68,6 +72,7 @@ async def worker() -> None:
                 lambda: job.cancel,
                 on_status,
                 on_total_steps,
+                on_preview,
             )
             if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
                 job.message = None
@@ -89,3 +94,5 @@ async def worker() -> None:
             else:
                 job.error = f"{type(e).__name__}: {e}"
                 job.status = "error"
+        finally:
+            job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs

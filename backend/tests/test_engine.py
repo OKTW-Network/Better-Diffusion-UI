@@ -575,7 +575,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     saved_meta: store.ImageMeta | None = None
     save_calls: list[dict] = []
 
-    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps):
+    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview):
         if p.seed == 1:
             on_status("working…")
             assert job_ok.message == "working…"
@@ -584,6 +584,8 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             on_step(3)
             assert job_ok.step == 3
             assert job_ok.message is None
+            on_preview("data:image/jpeg;base64,AA==")
+            assert job_ok.preview == "data:image/jpeg;base64,AA=="
             return Image.new("RGB", (8, 8)), "FakeSampler"
         if p.seed == 2:
             on_status("Decoding image…")
@@ -619,6 +621,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_ok.image == saved_meta
     assert job_ok.step == 3
     assert job_ok.total_steps == 3
+    assert job_ok.preview is None
 
     assert job_cancel.status == "cancelled"
     assert job_cancel.message is None

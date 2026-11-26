@@ -7,7 +7,7 @@ import torch
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import model_downloads, model_loaders, models, settings
+from . import model_downloads, model_loaders, models, preview, settings
 
 def _xpu_available() -> bool:
     return hasattr(torch, "xpu") and torch.xpu.is_available()
@@ -157,19 +157,31 @@ def generate(
     cancelled: Callable[[], bool],
     on_status: Callable[[str], None] | None = None,
     on_total_steps: Callable[[int], None] | None = None,
+    on_preview: Callable[[str], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
     pipe = _load(p, on_status=on_status, cancelled=cancelled)
     if cancelled():
         raise InterruptedError("cancelled")
+    device = _device()
+    decode = preview.decoder(p.architecture, device, _dtype(), on_status) if on_preview else None
     if on_status:
         on_status("Preparing…")
+
+    def on_latents(latents: torch.Tensor | None) -> None:
+        if decode is not None and on_preview is not None and latents is not None:
+            on_preview(preview.to_data_url(decode(latents)))
+
     if hasattr(pipe, "generate"):
         return pipe.generate(
-            p, on_step, cancelled, on_status=on_status, on_total_steps=on_total_steps
+            p,
+            on_step,
+            cancelled,
+            on_status=on_status,
+            on_total_steps=on_total_steps,
+            on_latents=on_latents,
         )
 
-    device = _device()
     tracker = model_loaders.StepTracker(
         p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
     )
@@ -180,6 +192,7 @@ def generate(
             pipe._interrupt = True  # diffusers' built-in interrupt flag
             return kwargs
         tracker.step_end(pipe.scheduler)
+        on_latents(kwargs.get("latents"))
         return kwargs
 
     extra = {"negative_prompt": p.negative_prompt} if p.negative_prompt else {}

@@ -141,6 +141,11 @@ export function FloatingPromptBar({
                   Neg
                 </span>
               )}
+              {busy && statusText && (
+                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                  {statusText}
+                </span>
+              )}
             </button>
           </div>
         ) : (

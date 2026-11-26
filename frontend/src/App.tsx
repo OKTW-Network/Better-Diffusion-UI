@@ -403,8 +403,6 @@ export default function App() {
         isSplit={isSplit}
         busy={busy}
         job={job}
-        progress={progress}
-        statusText={statusText}
         onOpenMobileHistory={() => setMobilePanel('history')}
         onOpenMobileSettings={() => setMobilePanel('settings')}
         promptBarProps={{
