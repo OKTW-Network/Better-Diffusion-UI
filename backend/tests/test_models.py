@@ -335,6 +335,15 @@ def test_state_dict_adapters():
     assert torch.equal(refused["layers.0.proj.qkv.weight"], fused_sd["diffusion_model.layers.0.proj.qkv.weight"])
 
 
+def test_clear_unused_vlm_heads_drops_vision_tower_even_when_checkpoint_has_it():
+    model = torch.nn.Module()
+    model.visual = torch.nn.Linear(2, 2)
+    model.language_model = torch.nn.Linear(2, 2)
+    model_loaders._clear_unused_vlm_heads(model, {"model.visual.weight": torch.zeros(2, 2)})
+    assert list(model.visual.parameters()) == []
+    assert len(list(model.language_model.parameters())) == 2
+
+
 def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
     cfg = CLIPTextConfig(
         vocab_size=32,

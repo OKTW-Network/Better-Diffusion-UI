@@ -637,12 +637,11 @@ def _import_moss_module(config_dir: Path):
 
 
 def _clear_unused_vlm_heads(model: Any, raw_sd: dict[str, torch.Tensor]) -> None:
-    """Clear unused visual/lm_head submodules left on meta when loading text-only encoder weights."""
-    if not any("visual." in k for k in raw_sd):
-        if hasattr(model, "model") and hasattr(model.model, "visual"):
-            model.model.visual = torch.nn.Module()
-        elif hasattr(model, "visual"):
-            model.visual = torch.nn.Module()
+    """Drop the vision tower (prompts are text-only) and any lm_head left on meta."""
+    if hasattr(model, "model") and hasattr(model.model, "visual"):
+        model.model.visual = torch.nn.Module()
+    elif hasattr(model, "visual"):
+        model.visual = torch.nn.Module()
     if "lm_head.weight" not in raw_sd and hasattr(model, "lm_head"):
         lm_head = getattr(model, "lm_head")
         if hasattr(lm_head, "weight") and lm_head.weight.device.type == "meta":
@@ -765,17 +764,16 @@ def load_moss_image(
     with init_empty_weights():
         text_encoder = te_cls(te_cfg) if te_cls is not None else AutoModel.from_config(te_cfg)
 
-    ignore_prefixes = (
-        ("visual.", "model.visual.", "lm_head.")
-        if not any("visual." in k for k in raw_te_sd)
-        else ()
-    )
+    visual_prefixes = ("visual.", "model.visual.")
     text_encoder = _load_into_empty_model(
         text_encoder,
-        adapt_llm_text_encoder_state_dict(raw_te_sd, set(text_encoder.state_dict().keys())),
+        adapt_llm_text_encoder_state_dict(
+            raw_te_sd,
+            {k for k in text_encoder.state_dict() if not k.startswith(visual_prefixes)},
+        ),
         dtype,
         "MOSS-Image Text Encoder",
-        ignore_meta_prefixes=ignore_prefixes,
+        ignore_meta_prefixes=(*visual_prefixes, "lm_head."),
     )
     _clear_unused_vlm_heads(text_encoder, raw_te_sd)
 
