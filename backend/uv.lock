@@ -66,8 +66,12 @@ dependencies = [
     { name = "pillow" },
     { name = "safetensors" },
     { name = "transformers" },
-    { name = "triton-windows", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+triton-windows = [
+    { name = "triton-windows", marker = "sys_platform == 'win32'" },
 ]
 
 [package.dev-dependencies]
@@ -84,9 +88,10 @@ requires-dist = [
     { name = "pillow" },
     { name = "safetensors" },
     { name = "transformers" },
-    { name = "triton-windows", marker = "sys_platform == 'win32'", specifier = ">=3.9,<3.10" },
+    { name = "triton-windows", marker = "sys_platform == 'win32' and extra == 'triton-windows'", specifier = ">=3.9,<3.10" },
     { name = "uvicorn" },
 ]
+provides-extras = ["triton-windows"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]

@@ -49,8 +49,9 @@ pnpm gen:api  # 後端 API 改了之後重新產生 src/api/schema.d.ts
 ### PyTorch 安裝
 
 - `torch`（2.15.0）、`torchvision`（0.29.2）不在 `uv.lock` 裡，由 `install_torch.py` 依顯示卡從對應官方套件庫安裝：NVIDIA 使用 PyTorch 官方 CUDA 13.2 套件庫（`cu132`），AMD 照官方 Windows 指令從 AMD ROCm 10.2.0 套件庫安裝，Intel 使用 PyTorch 官方 XPU 套件庫（`xpu`）。其他套件都由 uv 從 PyPI 安裝。
+- Triton：NVIDIA / AMD 安裝 `triton-windows`（`triton-windows` extra）；Intel 使用 XPU 版 torch 附帶的 `triton-xpu`。兩者都裝在同一個 `triton` 套件目錄，不能並存。
 - 顯示卡會自動偵測，多顯卡預設優先順序為 NVIDIA > AMD > Intel；可用 `uv run --no-project install_torch.py --gpu nvidia`、`--gpu amd` 或 `--gpu intel` 手動指定，AMD 架構偵測錯誤或有多張 AMD 顯示卡時也可用 `ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201` 指定。
-- **`uv sync`、`uv remove` 會移除 torch、torchvision**（只保留 lock 檔裡的套件），之後要重跑 `install_torch.py`，或改用 `uv sync --inexact`。`uv run`、`uv add` 不受影響。
+- **`uv sync`、`uv remove` 會移除 torch、torchvision、Triton**（只保留 lock 檔裡的套件），之後要重跑 `install_torch.py`，或改用 `uv sync --inexact`。`uv run`、`uv add` 不受影響。
 
 ## 測試
 

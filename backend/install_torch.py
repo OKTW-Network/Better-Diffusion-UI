@@ -357,6 +357,7 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision=={NVIDIA_TORCHVISION}",
             ]
         )
+        sync_cmd.extend(["--extra", "triton-windows"])
         mod, label, attr = ("cuda", "CUDA", "cuda")
     elif vendor == "amd":
         extras = ",".join(f"device-{t}" for t in targets)
@@ -368,8 +369,12 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision[{extras}]=={AMD_TORCHVISION}",
             ]
         )
+        sync_cmd.extend(["--extra", "triton-windows"])
         mod, label, attr = ("cuda", "HIP", "hip")
     elif vendor == "intel":
+        # Exact sync removes triton-windows (and the triton-xpu it overwrote) left by an older install;
+        # torch is removed too, but pip_cmd reinstalls it with a clean triton-xpu
+        sync_cmd.remove("--inexact")
         # --index + unsafe-first-match lets PyPI supply Intel oneAPI runtime packages and cp314 transitive deps.
         pip_cmd.extend(
             [

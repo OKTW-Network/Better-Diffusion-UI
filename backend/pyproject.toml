@@ -12,10 +12,13 @@ dependencies = [
     "accelerate",
     "safetensors",
     "pillow",
-    # torch.compile (inductor) needs Triton, which only ships Linux wheels upstream. 3.9.x matches torch 2.15
-    "triton-windows>=3.9,<3.10 ; sys_platform == 'win32'",
     "flash-linear-attention>=0.6.0",
 ]
+
+[project.optional-dependencies]
+# torch.compile (inductor) needs Triton, which only ships Linux wheels upstream. 3.9.x matches torch 2.15.
+# NVIDIA / AMD only: Intel's XPU torch pulls triton-xpu, and both install into the same triton/ package
+triton-windows = ["triton-windows>=3.9,<3.10 ; sys_platform == 'win32'"]
 
 [project.scripts]
 better-diffusion-ui = "better_diffusion_ui.main:run"

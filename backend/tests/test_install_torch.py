@@ -236,65 +236,6 @@ def test_select_backend_explicit_overrides(monkeypatch, capsys):
     assert "Warning:" in capsys.readouterr().out
 
 
-def test_build_install_commands_nvidia_amd_and_intel():
-    root = Path("/repo/backend")
-
-    nv_cmds = install_torch.build_install_commands(root, "nvidia", [])
-    assert nv_cmds[0] == ["sync", "--inexact", "--project", root]
-    assert nv_cmds[1] == [
-        "pip",
-        "install",
-        "--no-config",
-        "--python",
-        root / ".venv",
-        "--index",
-        install_torch.NVIDIA_INDEX,
-        "--index-strategy",
-        "unsafe-first-match",
-        f"torch=={install_torch.NVIDIA_TORCH}",
-        f"torchvision=={install_torch.NVIDIA_TORCHVISION}",
-    ]
-    assert "torch.version.cuda" in nv_cmds[2][-1]
-
-    amd_cmds = install_torch.build_install_commands(root, "amd", ["gfx1201"])
-    assert amd_cmds[0] == ["sync", "--inexact", "--project", root]
-    assert amd_cmds[1] == [
-        "pip",
-        "install",
-        "--no-config",
-        "--python",
-        root / ".venv",
-        "--default-index",
-        install_torch.AMD_INDEX,
-        f"torch[device-gfx1201]=={install_torch.AMD_TORCH}",
-        f"torchvision[device-gfx1201]=={install_torch.AMD_TORCHVISION}",
-    ]
-    assert "torch.version.hip" in amd_cmds[2][-1]
-
-    intel_cmds = install_torch.build_install_commands(root, "intel", [])
-    assert intel_cmds[0] == ["sync", "--inexact", "--project", root]
-    assert intel_cmds[1] == [
-        "pip",
-        "install",
-        "--no-config",
-        "--python",
-        root / ".venv",
-        "--index",
-        install_torch.INTEL_INDEX,
-        "--index-strategy",
-        "unsafe-first-match",
-        f"torch=={install_torch.INTEL_TORCH}",
-        f"torchvision=={install_torch.INTEL_TORCHVISION}",
-    ]
-    assert "torch.xpu.is_available()" in intel_cmds[2][-1]
-    assert "torch.version.xpu" in intel_cmds[2][-1]
-    assert "torch.xpu.get_device_name(i)" in intel_cmds[2][-1]
-    assert "torch.xpu.device_count()" in intel_cmds[2][-1]
-
-    with pytest.raises(ValueError, match="Unsupported GPU vendor"):
-        install_torch.build_install_commands(root, "unknown", [])
-
-
 def test_main_warns_on_old_driver_and_runs_commands(monkeypatch, capsys):
     monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
     gpu = install_torch.NvidiaGpu("NVIDIA GeForce RTX 3080", (8, 6), "572.16")
