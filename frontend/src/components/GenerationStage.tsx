@@ -76,7 +76,7 @@ export function GenerationStage({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
         {currentImage ? (
           <img
             src={imageUrl(currentImage.id)}
@@ -104,7 +104,7 @@ export function GenerationStage({
       </div>
 
       {busy && job && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
           <div className="pointer-events-auto flex w-72 flex-col gap-3 rounded-2xl border border-border/80 bg-background/90 p-5 shadow-xl backdrop-blur-md dark:bg-card/90">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium">{statusText}</span>

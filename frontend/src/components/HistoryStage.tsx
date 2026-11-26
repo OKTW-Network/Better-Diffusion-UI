@@ -64,7 +64,7 @@ export function HistoryStage({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
         <img
           src={imageUrl(selected.id)}
           alt={selected.prompt}
