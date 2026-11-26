@@ -3,6 +3,7 @@
 import asyncio
 import secrets
 import time
+import traceback
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -92,6 +93,7 @@ async def worker() -> None:
             if job.cancel:
                 job.status = "cancelled"
             else:
+                traceback.print_exc()
                 job.error = f"{type(e).__name__}: {e}"
                 job.status = "error"
         finally:
