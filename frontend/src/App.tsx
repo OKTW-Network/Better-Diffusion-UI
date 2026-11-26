@@ -120,14 +120,18 @@ export default function App() {
   const currentImage = activeImage
 
   const busy = job !== null && !FINAL.includes(job.status)
-  const progress = job && job.params.steps ? (job.step / job.params.steps) * 100 : 0
+  const totalSteps = job ? (job.total_steps ?? job.params.steps) : 0
+  const progress =
+    job && totalSteps > 0 ? Math.min(100, Math.max(0, (job.step / totalSteps) * 100)) : 0
   const statusText = !busy
     ? null
     : job.status === 'queued'
       ? 'Queued…'
-      : job.step === 0
-        ? (job.message ?? 'Loading model…')
-        : `Generating ${job.step} / ${job.params.steps}`
+      : job.message
+        ? job.message
+        : job.step === 0
+          ? 'Loading model…'
+          : `Generating ${job.step} / ${totalSteps}`
 
   // Track the current job over SSE; refetch the gallery when it finishes
   useEffect(() => {

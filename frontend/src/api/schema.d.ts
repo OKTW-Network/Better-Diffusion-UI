@@ -307,6 +307,8 @@ export interface components {
              * @default 0
              */
             step: number;
+            /** Total Steps */
+            total_steps?: number | null;
             /** Message */
             message?: string | null;
             image?: components["schemas"]["ImageMeta"] | null;

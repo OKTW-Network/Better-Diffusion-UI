@@ -18,6 +18,7 @@ class Job(BaseModel):
     params: engine.GenerateParams
     status: Status = "queued"
     step: int = 0
+    total_steps: int | None = None
     message: str | None = None
     image: store.ImageMeta | None = None
     error: str | None = None
@@ -33,7 +34,7 @@ _queue: asyncio.Queue[Job] = asyncio.Queue()
 def submit(params: engine.GenerateParams) -> Job:
     if params.seed is None:
         params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
-    job = Job(id=secrets.token_hex(8), params=params)
+    job = Job(id=secrets.token_hex(8), params=params, total_steps=params.steps)
     jobs[job.id] = job
     _queue.put_nowait(job)
     return job
@@ -52,30 +53,39 @@ async def worker() -> None:
             job.step = s
             job.message = None
 
+        def on_total_steps(total: int) -> None:
+            job.total_steps = total
+
         def on_status(msg: str) -> None:
             job.message = msg
 
         try:
             start = time.perf_counter()
             image, sampler = await asyncio.to_thread(
-                engine.generate, job.params, on_step, lambda: job.cancel, on_status
+                engine.generate,
+                job.params,
+                on_step,
+                lambda: job.cancel,
+                on_status,
+                on_total_steps,
             )
             if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
-                job.status = "cancelled"
                 job.message = None
+                job.status = "cancelled"
                 continue
+            job.message = "Saving image…"
             fields = job.params.model_dump() | {
                 "model": job.params.model_summary(),
                 "sampler": sampler,
                 "duration_sec": round(time.perf_counter() - start, 2),
             }
             job.image = await asyncio.to_thread(store.save, image, fields)
-            job.status = "done"
             job.message = None
+            job.status = "done"
         except Exception as e:  # one failed job must not kill the worker
+            job.message = None
             if job.cancel:
                 job.status = "cancelled"
             else:
                 job.error = f"{type(e).__name__}: {e}"
                 job.status = "error"
-            job.message = None

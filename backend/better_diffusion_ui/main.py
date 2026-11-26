@@ -80,15 +80,20 @@ async def job_events(job_id: str):
     async def stream():
         last = None
         while True:
+            final = job.status in jobs.FINAL
             data = job.model_dump_json()
             if data != last:
                 yield f"data: {data}\n\n"
                 last = data
-            if job.status in jobs.FINAL:
+            if final:
                 return
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.05)
 
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/images")

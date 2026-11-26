@@ -156,18 +156,30 @@ def generate(
     on_step: Callable[[int], None],
     cancelled: Callable[[], bool],
     on_status: Callable[[str], None] | None = None,
+    on_total_steps: Callable[[int], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
     pipe = _load(p, on_status=on_status, cancelled=cancelled)
     if cancelled():
         raise InterruptedError("cancelled")
+    if on_status:
+        on_status("Preparing…")
     if hasattr(pipe, "generate"):
-        return pipe.generate(p, on_step, cancelled)
+        return pipe.generate(
+            p, on_step, cancelled, on_status=on_status, on_total_steps=on_total_steps
+        )
+
+    device = _device()
+    tracker = model_loaders.StepTracker(
+        p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
+    )
 
     def callback(pipe, i, t, kwargs):
-        on_step(i + 1)
+        model_loaders.sync_device(device)
         if cancelled():
             pipe._interrupt = True  # diffusers' built-in interrupt flag
+            return kwargs
+        tracker.step_end(pipe.scheduler)
         return kwargs
 
     extra = {"negative_prompt": p.negative_prompt} if p.negative_prompt else {}
@@ -178,7 +190,7 @@ def generate(
             height=p.height,
             num_inference_steps=p.steps,
             guidance_scale=p.cfg,
-            generator=torch.Generator(_device()).manual_seed(p.seed),
+            generator=torch.Generator(device).manual_seed(p.seed),
             callback_on_step_end=callback,
             **extra,
         ).images[0]

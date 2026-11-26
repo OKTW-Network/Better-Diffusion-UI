@@ -387,20 +387,87 @@ def load_sdxl_split(
     return pipe
 
 
+def sync_device(device: str | torch.device | None) -> None:
+    """Block until queued GPU kernels on the target device have completed."""
+    if not device:
+        return
+    dev_type = torch.device(device).type
+    if dev_type == "cuda" and torch.cuda.is_available():
+        torch.cuda.synchronize()
+    elif dev_type == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
+        torch.xpu.synchronize()
+
+
+class StepTracker:
+    """Map scheduler step callbacks to normalized denoising steps and post-denoise status."""
+
+    def __init__(
+        self,
+        expected_steps: int,
+        on_step: Callable[[int], None],
+        on_status: Callable[[str], None] | None = None,
+        on_total_steps: Callable[[int], None] | None = None,
+    ) -> None:
+        self.expected_steps = expected_steps
+        self.on_step = on_step
+        self.on_status = on_status
+        self.on_total_steps = on_total_steps
+        self._calls = 0
+        self._completed = 0
+        self._reported_total: int | None = None
+
+    def step_end(self, scheduler: Any) -> None:
+        self._calls += 1
+        timesteps = getattr(scheduler, "timesteps", None)
+        order = max(1, int(getattr(scheduler, "order", 1) or 1))
+        num_timesteps = (
+            len(timesteps) if timesteps is not None and len(timesteps) > 0 else self.expected_steps * order
+        )
+        is_last = self._calls >= num_timesteps
+        if order == 1:
+            total = num_timesteps
+            step_done: int | None = min(self._calls, total)
+        else:
+            num_warmup = max(num_timesteps - self.expected_steps * order, 0)
+            total = self.expected_steps
+            if is_last or (self._calls > num_warmup and self._calls % order == 0):
+                self._completed = min(self._completed + 1, total)
+                step_done = self._completed
+            else:
+                step_done = None
+        if step_done is not None:
+            if self.on_total_steps is not None and total != self._reported_total:
+                self.on_total_steps(total)
+                self._reported_total = total
+            self.on_step(step_done)
+            if is_last and self.on_status is not None:
+                self.on_status("Decoding image…")
+
+
 @contextmanager
 def _track_scheduler_steps(
-    scheduler: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+    scheduler: Any,
+    on_step: Callable[[int], None],
+    cancelled: Callable[[], bool],
+    *,
+    device: str | torch.device | None = None,
+    expected_steps: int = 1,
+    on_status: Callable[[str], None] | None = None,
+    on_total_steps: Callable[[int], None] | None = None,
 ):
     orig_step = scheduler.step
-    step_num = 0
+    tracker = StepTracker(
+        expected_steps, on_step, on_status=on_status, on_total_steps=on_total_steps
+    )
 
     def step_wrapper(*args, **kwargs):
-        nonlocal step_num
         if cancelled():
             raise InterruptedError("cancelled")
         result = orig_step(*args, **kwargs)
-        step_num += 1
-        on_step(step_num)
+        sync_device(device)
+        if cancelled():
+            raise InterruptedError("cancelled")
+        tracker.step_end(scheduler)
         if cancelled():
             raise InterruptedError("cancelled")
         return result
@@ -421,11 +488,24 @@ class _AnimaRunner:
         self._offload_hooks = offload_hooks or []
 
     def generate(
-        self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+        self,
+        p: Any,
+        on_step: Callable[[int], None],
+        cancelled: Callable[[], bool],
+        on_status: Callable[[str], None] | None = None,
+        on_total_steps: Callable[[int], None] | None = None,
     ) -> tuple[Image.Image, str]:
         self.pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=p.cfg))
         try:
-            with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+            with _track_scheduler_steps(
+                self.pipe.scheduler,
+                on_step,
+                cancelled,
+                device=self.device,
+                expected_steps=p.steps,
+                on_status=on_status,
+                on_total_steps=on_total_steps,
+            ):
                 images = self.pipe(
                     prompt=p.prompt,
                     negative_prompt=p.negative_prompt or "",
@@ -548,10 +628,23 @@ class _MossImageRunner:
         self.device = device
 
     def generate(
-        self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
+        self,
+        p: Any,
+        on_step: Callable[[int], None],
+        cancelled: Callable[[], bool],
+        on_status: Callable[[str], None] | None = None,
+        on_total_steps: Callable[[int], None] | None = None,
     ) -> tuple[Image.Image, str]:
         try:
-            with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+            with _track_scheduler_steps(
+                self.pipe.scheduler,
+                on_step,
+                cancelled,
+                device=self.device,
+                expected_steps=p.steps,
+                on_status=on_status,
+                on_total_steps=on_total_steps,
+            ):
                 image = self.pipe(
                     prompt=p.prompt,
                     negative_prompt=p.negative_prompt,

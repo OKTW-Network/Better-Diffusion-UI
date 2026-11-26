@@ -1,7 +1,12 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 import torch
+from diffusers import EulerDiscreteScheduler, HeunDiscreteScheduler
+from PIL import Image
 
-from better_diffusion_ui import engine, model_downloads, model_loaders, settings
+from better_diffusion_ui import engine, jobs, main, model_downloads, model_loaders, settings, store
 
 
 def test_device_info_nvidia(monkeypatch):
@@ -309,3 +314,316 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     fourth = engine._load(params)
     assert fourth is not third
     assert loads == [("sdxl", "off"), ("sdxl", "model"), ("sdxl", "sequential")]
+
+
+def test_sync_device(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: calls.append("cuda"))
+    monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
+    monkeypatch.setattr(torch.xpu, "synchronize", lambda: calls.append("xpu"), raising=False)
+
+    model_loaders.sync_device(None)
+    model_loaders.sync_device("cpu")
+    model_loaders.sync_device(torch.device("cpu"))
+    assert calls == []
+
+    model_loaders.sync_device("cuda")
+    model_loaders.sync_device("cuda:0")
+    model_loaders.sync_device("xpu")
+    assert calls == ["cuda", "cuda", "xpu"]
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
+    model_loaders.sync_device("cuda")
+    model_loaders.sync_device("xpu")
+    assert calls == ["cuda", "cuda", "xpu"]
+
+
+def test_step_tracker_first_order_dedup_and_higher_order():
+    # Standard 1st-order scheduler
+    steps: list[int] = []
+    totals: list[int] = []
+    statuses: list[str] = []
+    tracker = model_loaders.StepTracker(
+        3, steps.append, on_status=statuses.append, on_total_steps=totals.append
+    )
+    sched = EulerDiscreteScheduler()
+    sched.set_timesteps(3)
+    for _ in sched.timesteps:
+        tracker.step_end(sched)
+    assert steps == [1, 2, 3]
+    assert totals == [3]
+    assert statuses == ["Decoding image…"]
+
+    # Deduplicated 1st-order scheduler (len(timesteps) < expected_steps, e.g. MOSSImageScheduler)
+    dedup_steps: list[int] = []
+    dedup_totals: list[int] = []
+    dedup_statuses: list[str] = []
+    dedup_tracker = model_loaders.StepTracker(
+        5, dedup_steps.append, on_status=dedup_statuses.append, on_total_steps=dedup_totals.append
+    )
+    dedup_sched = SimpleNamespace(timesteps=[999, 700, 300], order=1)
+    for _ in range(3):
+        dedup_tracker.step_end(dedup_sched)
+    assert dedup_steps == [1, 2, 3]
+    assert dedup_totals == [3]
+    assert dedup_statuses == ["Decoding image…"]
+
+    # 2nd-order scheduler (e.g. Heun: 5 callbacks for 3 requested steps)
+    ho_steps: list[int] = []
+    ho_totals: list[int] = []
+    ho_statuses: list[str] = []
+    ho_tracker = model_loaders.StepTracker(
+        3, ho_steps.append, on_status=ho_statuses.append, on_total_steps=ho_totals.append
+    )
+    ho_sched = HeunDiscreteScheduler()
+    ho_sched.set_timesteps(3)
+    for _ in ho_sched.timesteps:
+        ho_tracker.step_end(ho_sched)
+    assert ho_steps == [1, 2, 3]
+    assert ho_totals == [3]
+    assert ho_statuses == ["Decoding image…"]
+
+
+def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
+    events: list[tuple[str, object]] = []
+
+    class DummyScheduler:
+        order = 1
+        timesteps = [1000, 500, 100]
+
+    class DummySDXLPipe:
+        def __init__(self):
+            self.scheduler = DummyScheduler()
+            self._interrupt = False
+            self.completed_iters = 0
+
+        def __call__(self, **kwargs):
+            cb = kwargs["callback_on_step_end"]
+            for i, t in enumerate(self.scheduler.timesteps):
+                if self._interrupt:
+                    break
+                self.completed_iters += 1
+                cb(self, i, t, {"latents": None})
+            return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
+
+    pipe = DummySDXLPipe()
+    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: pipe)
+    monkeypatch.setattr(engine, "_device", lambda: "cpu")
+    monkeypatch.setattr(
+        model_loaders, "sync_device", lambda dev: events.append(("sync", dev))
+    )
+
+    params = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt="cat",
+        steps=3,
+        seed=1,
+    )
+    engine.generate(
+        params,
+        on_step=lambda s: events.append(("step", s)),
+        cancelled=lambda: False,
+        on_status=lambda m: events.append(("status", m)),
+        on_total_steps=lambda t: events.append(("total", t)),
+    )
+    assert events == [
+        ("status", "Preparing…"),
+        ("sync", "cpu"),
+        ("total", 3),
+        ("step", 1),
+        ("sync", "cpu"),
+        ("step", 2),
+        ("sync", "cpu"),
+        ("step", 3),
+        ("status", "Decoding image…"),
+    ]
+
+    # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
+    pipe2 = DummySDXLPipe()
+    cancel_events: list[tuple[str, object]] = []
+    cancel_flag = False
+
+    def on_step_cancel(s: int) -> None:
+        nonlocal cancel_flag
+        cancel_events.append(("step", s))
+        if s == 1:
+            cancel_flag = True
+
+    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: pipe2)
+    monkeypatch.setattr(
+        model_loaders, "sync_device", lambda dev: cancel_events.append(("sync", dev))
+    )
+    engine.generate(
+        params,
+        on_step=on_step_cancel,
+        cancelled=lambda: cancel_flag,
+        on_status=lambda m: cancel_events.append(("status", m)),
+    )
+    assert pipe2._interrupt is True
+    assert pipe2.completed_iters == 2
+    assert cancel_events == [
+        ("status", "Preparing…"),
+        ("sync", "cpu"),
+        ("step", 1),
+        ("sync", "cpu"),
+    ]
+
+
+def _run_sync(coro):
+    try:
+        coro.send(None)
+    except StopIteration as exc:
+        return exc.value
+    finally:
+        coro.close()
+    raise AssertionError("coroutine suspended unexpectedly")
+
+
+def test_job_events_emits_final_status_during_yield(monkeypatch):
+    params = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt="cat",
+        steps=3,
+        seed=1,
+    )
+    job = jobs.Job(id="sse-race-test", params=params, status="running", step=1, total_steps=3)
+    monkeypatch.setitem(jobs.jobs, job.id, job)
+
+    async def _noop(_):
+        return None
+
+    monkeypatch.setattr(main.asyncio, "sleep", _noop)
+
+    resp = _run_sync(main.job_events(job.id))
+    it = resp.body_iterator
+
+    first = _run_sync(it.__anext__())
+    first_payload = json.loads(first.removeprefix("data: ").strip())
+    assert first_payload["status"] == "running"
+    assert first_payload["step"] == 1
+
+    # Transition to a final status while stream() is suspended at `yield`
+    job.step = 3
+    job.message = None
+    job.status = "done"
+
+    second = _run_sync(it.__anext__())
+    second_payload = json.loads(second.removeprefix("data: ").strip())
+    assert second_payload["status"] == "done"
+    assert second_payload["step"] == 3
+
+    with pytest.raises(StopAsyncIteration):
+        _run_sync(it.__anext__())
+
+
+def test_jobs_submit_and_worker_lifecycle(monkeypatch):
+    class _StopWorker(BaseException):
+        pass
+
+    class _FakeQueue:
+        def __init__(self) -> None:
+            self.items: list[jobs.Job] = []
+
+        def put_nowait(self, item: jobs.Job) -> None:
+            self.items.append(item)
+
+        async def get(self) -> jobs.Job:
+            if not self.items:
+                raise _StopWorker
+            return self.items.pop(0)
+
+    monkeypatch.setattr(jobs, "jobs", {})
+    monkeypatch.setattr(jobs, "_queue", _FakeQueue())
+
+    async def _to_thread(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(jobs.asyncio, "to_thread", _to_thread)
+
+    orig_setattr = jobs.Job.__setattr__
+
+    def _spy_setattr(self: jobs.Job, name: str, value: object) -> None:
+        if name == "status" and value in jobs.FINAL:
+            assert self.message is None
+            if value == "done":
+                assert self.image is not None
+            elif value == "error":
+                assert self.error is not None
+        orig_setattr(self, name, value)
+
+    monkeypatch.setattr(jobs.Job, "__setattr__", _spy_setattr)
+
+    base_params = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt="cat",
+        steps=5,
+        seed=1,
+    )
+    job_ok = jobs.submit(base_params)
+    assert job_ok.status == "queued"
+    assert job_ok.total_steps == 5
+    assert jobs.jobs[job_ok.id] is job_ok
+
+    job_cancel = jobs.submit(base_params.model_copy(update={"seed": 2}))
+    job_err = jobs.submit(base_params.model_copy(update={"seed": 3}))
+
+    saved_meta: store.ImageMeta | None = None
+    save_calls: list[dict] = []
+
+    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps):
+        if p.seed == 1:
+            on_status("working…")
+            assert job_ok.message == "working…"
+            on_total_steps(3)
+            assert job_ok.total_steps == 3
+            on_step(3)
+            assert job_ok.step == 3
+            assert job_ok.message is None
+            return Image.new("RGB", (8, 8)), "FakeSampler"
+        if p.seed == 2:
+            on_status("Decoding image…")
+            job_cancel.cancel = True
+            return Image.new("RGB", (8, 8)), "FakeSampler"
+        on_status("working…")
+        raise RuntimeError("oom")
+
+    def _fake_save(image, fields):
+        nonlocal saved_meta
+        save_calls.append(fields)
+        assert job_ok.message == "Saving image…"
+        assert job_ok.status == "running"
+        assert fields["sampler"] == "FakeSampler"
+        assert fields["steps"] == 5
+        assert fields["model"] == "sdxl: sdxl.safetensors"
+        saved_meta = store.ImageMeta(
+            id="20261126-160000-abcd",
+            created_at="2026-11-26T16:00:00+08:00",
+            **fields,
+        )
+        return saved_meta
+
+    monkeypatch.setattr(jobs.engine, "generate", _fake_generate)
+    monkeypatch.setattr(jobs.store, "save", _fake_save)
+
+    with pytest.raises(_StopWorker):
+        _run_sync(jobs.worker())
+
+    assert len(save_calls) == 1
+    assert job_ok.status == "done"
+    assert job_ok.message is None
+    assert job_ok.image == saved_meta
+    assert job_ok.step == 3
+    assert job_ok.total_steps == 3
+
+    assert job_cancel.status == "cancelled"
+    assert job_cancel.message is None
+    assert job_cancel.image is None
+
+    assert job_err.status == "error"
+    assert job_err.message is None
+    assert job_err.error == "RuntimeError: oom"

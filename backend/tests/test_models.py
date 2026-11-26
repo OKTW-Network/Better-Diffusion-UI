@@ -398,43 +398,70 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         assert [n for n, p in loaded_g.named_parameters() if p.device.type == "meta"] == []
 
 
-def test_scheduler_tracked_runners_progress_cancel_and_restore():
-    class DummyScheduler:
-        def step(self, pred, t, latents, return_dict=False):
-            return (latents + 1,)
+class _DummyScheduler:
+    order = 1
 
-    orig_step_func = DummyScheduler.step
+    def __init__(self, actual_steps: int | None = None):
+        if actual_steps is not None:
+            self.timesteps = list(range(actual_steps))
 
-    class DummyMossPipe:
-        def __init__(self):
-            self.scheduler = DummyScheduler()
-            self.last_kwargs = None
+    def step(self, pred, t, latents, return_dict=False):
+        return (latents + 1,)
 
-        def __call__(self, **kwargs):
-            self.last_kwargs = kwargs
-            latents = torch.zeros(1)
-            for i in range(kwargs["num_inference_steps"]):
-                latents = self.scheduler.step(latents, i, latents, return_dict=False)[0]
-            return type("Out", (), {"images": [latents]})()
 
-    pipe = DummyMossPipe()
-    runner = model_loaders._MossImageRunner(pipe, "cpu")
-    params = engine.GenerateParams(
-        architecture="moss_image",
+class _DummyMossPipe:
+    def __init__(self, actual_steps: int | None = None):
+        self.scheduler = _DummyScheduler(actual_steps)
+        self.last_kwargs = None
+
+    def __call__(self, **kwargs):
+        self.last_kwargs = kwargs
+        latents = torch.zeros(1)
+        for t in getattr(self.scheduler, "timesteps", range(kwargs["num_inference_steps"])):
+            latents = self.scheduler.step(latents, t, latents, return_dict=False)[0]
+        return type("Out", (), {"images": [latents]})()
+
+
+class _DummyAnimaPipe:
+    def __init__(self, actual_steps: int | None = None):
+        self.scheduler = _DummyScheduler(actual_steps)
+        self.updated = None
+        self.last_kwargs = None
+
+    def update_components(self, **kwargs):
+        self.updated = kwargs
+
+    def __call__(self, **kwargs):
+        self.last_kwargs = kwargs
+        latents = torch.zeros(1)
+        for t in getattr(self.scheduler, "timesteps", range(kwargs["num_inference_steps"])):
+            latents = self.scheduler.step(latents, t, latents, return_dict=False)[0]
+        return [latents]
+
+
+def _runner_params(arch: str, **overrides) -> engine.GenerateParams:
+    return engine.GenerateParams(
+        architecture=arch,
         components={
             "diffusion_model": "a.safetensors",
             "text_encoder": "b.safetensors",
             "vae": "c.safetensors",
         },
         prompt="cat",
-        negative_prompt="blurry",
-        steps=3,
-        seed=42,
+        **overrides,
     )
+
+
+def test_scheduler_tracked_runners_progress_cancel_and_restore():
+    orig_step_func = _DummyScheduler.step
+
+    pipe = _DummyMossPipe()
+    runner = model_loaders._MossImageRunner(pipe, "cpu")
+    params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42)
     steps: list[int] = []
     _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
     assert steps == [1, 2, 3]
-    assert sampler == "DummyScheduler"
+    assert sampler == "_DummyScheduler"
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"
     assert pipe.scheduler.step.__func__ is orig_step_func
@@ -445,42 +472,15 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert cancel_steps == [1, 2]
     assert pipe.scheduler.step.__func__ is orig_step_func
 
-    class DummyAnimaPipe:
-        def __init__(self):
-            self.scheduler = DummyScheduler()
-            self.updated = None
-            self.last_kwargs = None
-
-        def update_components(self, **kwargs):
-            self.updated = kwargs
-
-        def __call__(self, **kwargs):
-            self.last_kwargs = kwargs
-            latents = torch.zeros(1)
-            for i in range(kwargs["num_inference_steps"]):
-                latents = self.scheduler.step(latents, i, latents, return_dict=False)[0]
-            return [latents]
-
-    anima_pipe = DummyAnimaPipe()
+    anima_pipe = _DummyAnimaPipe()
     anima_runner = model_loaders._AnimaRunner(anima_pipe, "cpu")
-    anima_params = engine.GenerateParams(
-        architecture="anima",
-        components={
-            "diffusion_model": "a.safetensors",
-            "text_encoder": "b.safetensors",
-            "vae": "c.safetensors",
-        },
-        prompt="cat",
-        steps=2,
-        cfg=4.5,
-        seed=7,
-    )
+    anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7)
     anima_steps: list[int] = []
     _, anima_sampler = anima_runner.generate(
         anima_params, on_step=anima_steps.append, cancelled=lambda: False
     )
     assert anima_steps == [1, 2]
-    assert anima_sampler == "DummyScheduler"
+    assert anima_sampler == "_DummyScheduler"
     assert anima_pipe.updated["guider"].guidance_scale == 4.5
     assert anima_pipe.last_kwargs["output"] == "images"
     assert anima_pipe.scheduler.step.__func__ is orig_step_func
@@ -499,3 +499,26 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     real_pipe = model_loaders.AnimaAutoBlocks().init_pipeline()
     real_pipe.update_components(guider=model_loaders.ClassifierFreeGuidance(guidance_scale=4.5))
     assert real_pipe.guider.guidance_scale == 4.5
+
+
+def test_scheduler_tracked_runners_sync_and_report_actual_total_steps(monkeypatch):
+    events: list[tuple[str, object]] = []
+    monkeypatch.setattr(model_loaders, "sync_device", lambda dev: events.append(("sync", dev)))
+
+    for runner, arch, requested, actual in (
+        (model_loaders._MossImageRunner(_DummyMossPipe(actual_steps=3), "cpu"), "moss_image", 5, 3),
+        (model_loaders._AnimaRunner(_DummyAnimaPipe(actual_steps=2), "cpu"), "anima", 4, 2),
+    ):
+        events.clear()
+        runner.generate(
+            _runner_params(arch, steps=requested, seed=42),
+            on_step=lambda s: events.append(("step", s)),
+            cancelled=lambda: False,
+            on_status=lambda m: events.append(("status", m)),
+            on_total_steps=lambda t: events.append(("total", t)),
+        )
+        expected: list[tuple[str, object]] = [("sync", "cpu"), ("total", actual), ("step", 1)]
+        for step in range(2, actual + 1):
+            expected.extend([("sync", "cpu"), ("step", step)])
+        expected.append(("status", "Decoding image…"))
+        assert events == expected
