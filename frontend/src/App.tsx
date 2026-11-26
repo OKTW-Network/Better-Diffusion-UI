@@ -71,7 +71,13 @@ export default function App() {
   const systemSettings: SystemSettings =
     settingsMutation.isPending && settingsMutation.variables
       ? settingsMutation.variables
-      : (settingsQuery.data ?? { cpu_offload: 'off', vae_tiling: true, vae_tile_size: 512 })
+      : (settingsQuery.data ?? {
+          cpu_offload: 'off',
+          vae_tiling: true,
+          vae_tile_size: 512,
+          torch_compile: false,
+          tunable_op: false,
+        })
 
   const [params, setParams] = useState<GenerateParams>(DEFAULTS)
   const [job, setJob] = useState<Job | null>(null)

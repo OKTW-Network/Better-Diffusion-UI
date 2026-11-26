@@ -600,6 +600,46 @@ export function SettingsSidebar({
               <p className="text-[11px] text-muted-foreground">
                 Decode the image in tiles to cut peak VRAM
               </p>
+            </section>
+
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-torch-compile`} className="text-xs text-muted-foreground">
+                  torch.compile
+                </Label>
+                <Switch
+                  id={`${id}-torch-compile`}
+                  checked={systemSettings.torch_compile}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, torch_compile: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Compile the model into optimized GPU code for faster generation. The first image at
+                each size is slower while it compiles
+              </p>
+            </section>
+
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-tunable-op`} className="text-xs text-muted-foreground">
+                  TunableOp
+                </Label>
+                <Switch
+                  id={`${id}-tunable-op`}
+                  checked={systemSettings.tunable_op}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, tunable_op: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Benchmark GPU matrix kernels and use the fastest for faster generation. The first image
+                at each size is slower while it benchmarks. NVIDIA/AMD only
+              </p>
               {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
             </section>
 

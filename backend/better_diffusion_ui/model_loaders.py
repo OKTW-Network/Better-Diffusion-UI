@@ -400,6 +400,17 @@ def set_vae_tiling(vae: Any, tile: int | None) -> None:
         vae.enable_tiling(tile, tile, tile * 3 // 4, tile * 3 // 4)
 
 
+def compile_denoiser(pipe: Any) -> None:
+    """torch.compile the UNet/transformer in place, so offload hooks and runner references stay valid.
+
+    Compilation is lazy: the first generation (and each new resolution) pays the compile time.
+    """
+    inner = getattr(pipe, "pipe", pipe)  # runners wrap .pipe
+    for name in ("unet", "transformer"):
+        if isinstance(mod := getattr(inner, name, None), torch.nn.Module):
+            mod.compile()
+
+
 def sync_device(device: str | torch.device | None) -> None:
     """Block until queued GPU kernels on the target device have completed."""
     if not device:

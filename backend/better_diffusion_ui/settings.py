@@ -15,6 +15,8 @@ class SystemSettings(BaseModel):
     cpu_offload: models.CpuOffloadMode = "off"
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
+    torch_compile: bool = False
+    tunable_op: bool = False
 
 
 def load() -> SystemSettings:

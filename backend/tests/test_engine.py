@@ -1,3 +1,4 @@
+import contextlib
 import json
 from types import SimpleNamespace
 
@@ -339,6 +340,52 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     fourth = engine._load(params)
     assert fourth is not third
     assert loads == [("sdxl", "off"), ("sdxl", "model"), ("sdxl", "sequential")]
+
+    compiled: list[object] = []
+    monkeypatch.setattr(model_loaders, "compile_denoiser", compiled.append)
+    settings.save(settings.SystemSettings(cpu_offload="sequential", torch_compile=True))
+    fifth = engine._load(params)
+    assert fifth is not fourth
+    assert compiled == [fifth]
+    assert engine._load(params) is fifth
+
+
+def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
+    calls: list[tuple[str, bool]] = []
+    tunable = torch.cuda.tunable
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
+        monkeypatch.setattr(tunable, name, lambda v, name=name: calls.append((name, v)))
+    monkeypatch.setattr(tunable, "set_filename", lambda *_a, **_k: None)
+    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: kw)
+    monkeypatch.setattr(engine, "_tuned", set())
+    monkeypatch.setattr(engine, "_loaded_key", ("sdxl",))
+
+    p = engine.GenerateParams(prompt="cat")
+    assert engine._tunable_op(True, p) == {"M": True}
+    assert ("tuning_enable", True) in calls
+    calls.clear()
+    engine._tunable_op(True, p.model_copy(update={"prompt": "a much longer prompt"}))
+    assert ("tuning_enable", False) in calls
+    calls.clear()
+    engine._tunable_op(True, p.model_copy(update={"width": 768}))
+    assert ("tuning_enable", True) in calls
+    calls.clear()
+    assert isinstance(engine._tunable_op(False, p), contextlib.nullcontext)
+    assert calls == [("enable", False)]
+
+
+def test_compile_denoiser():
+    class Runner:
+        def __init__(self):
+            self.pipe = type("Pipe", (), {})()
+            self.pipe.transformer = torch.nn.Linear(2, 2)
+            self.pipe.vae = torch.nn.Linear(2, 2)
+
+    runner = Runner()
+    model_loaders.compile_denoiser(runner)
+    assert runner.pipe.transformer._compiled_call_impl is not None
+    assert runner.pipe.vae._compiled_call_impl is None
 
 
 def test_sync_device(monkeypatch):

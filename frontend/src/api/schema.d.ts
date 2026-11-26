@@ -352,6 +352,16 @@ export interface components {
              * @default 512
              */
             vae_tile_size: number;
+            /**
+             * Torch Compile
+             * @default false
+             */
+            torch_compile: boolean;
+            /**
+             * Tunable Op
+             * @default false
+             */
+            tunable_op: boolean;
         };
         /** ValidationError */
         ValidationError: {
