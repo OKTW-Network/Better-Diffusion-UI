@@ -166,9 +166,9 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ),
     ("moss_image", "vae"): (
         DefaultWeightSource(
-            filename="flux2-vae.safetensors",
+            filename="flux2-vae_small.safetensors",
             repo_id="Comfy-Org/MOSS-Image",
-            repo_file="vae/flux2-vae.safetensors",
+            repo_file="vae/flux2-vae_small.safetensors",
         ),
     ),
 }
