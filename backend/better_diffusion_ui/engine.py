@@ -164,6 +164,9 @@ def generate(
     if cancelled():
         raise InterruptedError("cancelled")
     device = _device()
+    if (vae := getattr(getattr(pipe, "pipe", pipe), "vae", None)) is not None:  # runners wrap .pipe
+        s = settings.load()
+        model_loaders.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
     decode = preview.decoder(p.architecture, device, _dtype(), on_status) if on_preview else None
     if on_status:
         on_status("Preparing…")

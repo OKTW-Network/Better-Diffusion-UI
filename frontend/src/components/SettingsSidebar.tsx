@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
 import { clampDimension, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
 
@@ -558,6 +559,47 @@ export function SettingsSidebar({
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">{activeOffload.description}</p>
+            </section>
+
+            <section className="grid gap-1.5">
+              <Label htmlFor={`${id}-vae-tile-size`} className="text-xs text-muted-foreground">
+                VAE Tiling (px)
+              </Label>
+              <div className="flex items-center gap-2">
+                <Switch
+                  aria-label="Enable VAE tiling"
+                  checked={systemSettings.vae_tiling}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, vae_tiling: checked })
+                  }
+                />
+                <Input
+                  // remount on server value change so the uncontrolled field resyncs
+                  key={systemSettings.vae_tile_size}
+                  id={`${id}-vae-tile-size`}
+                  type="number"
+                  min={256}
+                  max={2048}
+                  step={64}
+                  defaultValue={systemSettings.vae_tile_size}
+                  disabled={settingsDisabled || !systemSettings.vae_tiling}
+                  onBlur={(e) => {
+                    const next = clampDimension(e.target.valueAsNumber, 64)
+                    e.target.value = String(next)
+                    if (next !== systemSettings.vae_tile_size) {
+                      onSystemSettingsChange({ ...systemSettings, vae_tile_size: next })
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                  className="tabular-nums"
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Decode the image in tiles to cut peak VRAM
+              </p>
               {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
             </section>
 

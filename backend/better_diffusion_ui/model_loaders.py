@@ -387,6 +387,19 @@ def load_sdxl_split(
     return pipe
 
 
+def set_vae_tiling(vae: Any, tile: int | None) -> None:
+    """Tile decoding at `tile` pixels; None disables. Overrides diffusers' default (1024 for SDXL/FLUX.2)."""
+    if not tile:
+        vae.disable_tiling()
+        return
+    if hasattr(vae, "tile_latent_min_size"):  # AutoencoderKL / Flux2, fixed 25% overlap
+        vae.enable_tiling()
+        vae.tile_sample_min_size = tile
+        vae.tile_latent_min_size = tile // 2 ** (len(vae.config.block_out_channels) - 1)
+    else:  # Qwen-Image; same 25% overlap as its 256/192 default
+        vae.enable_tiling(tile, tile, tile * 3 // 4, tile * 3 // 4)
+
+
 def sync_device(device: str | torch.device | None) -> None:
     """Block until queued GPU kernels on the target device have completed."""
     if not device:
@@ -760,7 +773,8 @@ def load_moss_image(
     vae = _load_into_empty_model(
         vae,
         adapt_flux2_vae_state_dict(load_safetensors(paths["vae"]), vae.config),
-        torch.float32,
+        # upstream uses fp32, doubling decode VRAM; bf16 decodes fine, fp16 may overflow so keep fp32 there
+        dtype if dtype == torch.bfloat16 else torch.float32,
         "MOSS-Image FLUX.2 VAE",
     )
 

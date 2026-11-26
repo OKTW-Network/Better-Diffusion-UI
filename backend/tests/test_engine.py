@@ -116,6 +116,31 @@ def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path.write_text('{"cpu_offload": "auto"}', encoding="utf-8")
     assert settings.load() == settings.SystemSettings(cpu_offload="off")
 
+    settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
+    assert settings.load().vae_tile_size == 512  # old settings files get the new default
+
+    settings.save(settings.SystemSettings(vae_tiling=False, vae_tile_size=256))
+    assert settings.load() == settings.SystemSettings(vae_tiling=False, vae_tile_size=256)
+
+
+def test_set_vae_tiling():
+    from diffusers import AutoencoderKL, AutoencoderKLQwenImage
+
+    vae = AutoencoderKL(block_out_channels=(8, 8, 8, 8), norm_num_groups=8, sample_size=1024)
+    model_loaders.set_vae_tiling(vae, 512)
+    assert vae.use_tiling
+    assert (vae.tile_sample_min_size, vae.tile_latent_min_size) == (512, 64)
+    model_loaders.set_vae_tiling(vae, None)
+    assert not vae.use_tiling
+
+    qwen = AutoencoderKLQwenImage(base_dim=8, z_dim=4, dim_mult=[1, 1, 1, 1], num_res_blocks=1)
+    model_loaders.set_vae_tiling(qwen, 512)
+    assert qwen.use_tiling
+    assert (qwen.tile_sample_min_height, qwen.tile_sample_stride_width) == (512, 384)
+
+    with pytest.raises(ValueError):
+        settings.SystemSettings(vae_tile_size=500)
+
 
 def test_anima_offload_and_runner_cleanup():
     class CompositeModule(torch.nn.Sequential):

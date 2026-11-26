@@ -341,6 +341,17 @@ export interface components {
              * @enum {string}
              */
             cpu_offload: "off" | "model" | "sequential";
+            /**
+             * Vae Tiling
+             * @default true
+             */
+            vae_tiling: boolean;
+            /**
+             * Vae Tile Size
+             * @description pixels
+             * @default 512
+             */
+            vae_tile_size: number;
         };
         /** ValidationError */
         ValidationError: {
