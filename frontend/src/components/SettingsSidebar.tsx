@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { Fragment, useId } from 'react'
 import {
   ArrowLeftRight,
   Dices,
@@ -240,7 +240,7 @@ export function SettingsSidebar({
         className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4"
       >
         {activeTab === 'generation' ? (
-          <>
+          <Fragment key="generation">
         <section className={cn('grid gap-3', hl('model'))}>
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
@@ -528,9 +528,9 @@ export function SettingsSidebar({
             className="font-mono text-xs tabular-nums"
           />
         </section>
-          </>
+          </Fragment>
         ) : (
-          <>
+          <Fragment key="system">
             <section className="grid gap-1.5">
               <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
                 CPU Offload
@@ -683,7 +683,7 @@ export function SettingsSidebar({
                 </div>
               </div>
             </section>
-          </>
+          </Fragment>
         )}
       </div>
     </aside>
