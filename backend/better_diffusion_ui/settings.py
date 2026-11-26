@@ -1,0 +1,37 @@
+"""Server-side system settings persisted in data/settings.json."""
+
+import os
+import threading
+
+from pydantic import BaseModel
+
+from . import DATA, models
+
+SETTINGS_PATH = DATA / "settings.json"
+_lock = threading.Lock()
+
+
+class SystemSettings(BaseModel):
+    cpu_offload: models.CpuOffloadMode = "off"
+
+
+def load() -> SystemSettings:
+    """Load persisted system settings from disk, returning defaults if missing or invalid."""
+    with _lock:
+        if not SETTINGS_PATH.is_file():
+            return SystemSettings()
+        try:
+            return SystemSettings.model_validate_json(SETTINGS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return SystemSettings()
+
+
+def save(new_settings: SystemSettings) -> SystemSettings:
+    """Atomically persist system settings to disk."""
+    payload = new_settings.model_dump_json(indent=2) + "\n"
+    with _lock:
+        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SETTINGS_PATH.with_suffix(".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, SETTINGS_PATH)
+    return new_settings

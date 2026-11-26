@@ -19,6 +19,7 @@ COMPONENT_FOLDERS: tuple[ComponentFolder, ...] = (
 )
 CONFIGS_DIR = MODELS / "configs"
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
+CpuOffloadMode = Literal["off", "model", "sequential"]
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 MOSS_PIPELINE_SHA256 = "1dac1aca9feb1bfdfc727a401e4b67d61a505d3190706d1b7d2d784f88678b31"

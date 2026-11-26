@@ -1,4 +1,5 @@
 export type PromptMode = 'collapsed' | 'default' | 'expanded'
+export type SettingsTab = 'generation' | 'system'
 
 export interface FloatingPromptBarProps {
   prompt: string

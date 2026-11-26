@@ -1,10 +1,27 @@
-import { ArrowLeftRight, Dices, Moon, RefreshCw, Sun } from 'lucide-react'
-import type { ArchitectureInfo, GenerateParams, ModelsCatalog } from '@/api/client'
+import { useId } from 'react'
+import {
+  ArrowLeftRight,
+  Dices,
+  Moon,
+  RefreshCw,
+  Settings,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react'
+import type {
+  ArchitectureInfo,
+  CpuOffloadMode,
+  DeviceInfo,
+  GenerateParams,
+  ModelsCatalog,
+  SystemSettings,
+} from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { clampDimension, cn } from '@/lib/utils'
+import type { SettingsTab } from '@/types'
 
 interface SettingsSidebarProps {
   params: GenerateParams
@@ -13,13 +30,21 @@ interface SettingsSidebarProps {
   catalog: ModelsCatalog | undefined
   onRefreshModels: () => void
   isRefreshingModels: boolean
+  onRefreshSystem: () => void
+  isRefreshingSystem: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
-  gpuName: string | null | undefined
+  deviceInfo: DeviceInfo | undefined
   healthError: boolean
+  systemSettings: SystemSettings
+  onSystemSettingsChange: (next: SystemSettings) => void
+  settingsDisabled?: boolean
+  settingsError?: string | null
   highlightedField: string | null
   darkMode: boolean
   onToggleDarkMode: () => void
+  activeTab: SettingsTab
+  onTabChange: (tab: SettingsTab) => void
   compact?: boolean
   className?: string
 }
@@ -36,6 +61,28 @@ const SIZE_PRESETS: Array<{ label: string; w: number; h: number }> = [
 const SELECT_CLS =
   'h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 [&>option]:bg-background [&>option]:text-foreground'
 
+const CPU_OFFLOAD_OPTIONS: Array<{
+  value: CpuOffloadMode
+  label: string
+  description: string
+}> = [
+  {
+    value: 'off',
+    label: 'Off (Full GPU)',
+    description: 'Keep entire model in VRAM (fastest)',
+  },
+  {
+    value: 'model',
+    label: 'Model CPU Offload',
+    description: 'Move one component to GPU at a time',
+  },
+  {
+    value: 'sequential',
+    label: 'Sequential CPU Offload',
+    description: 'Offload individual layers (lowest VRAM, slowest)',
+  },
+]
+
 const first = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
 
 export function SettingsSidebar({
@@ -45,28 +92,49 @@ export function SettingsSidebar({
   catalog,
   onRefreshModels,
   isRefreshingModels,
+  onRefreshSystem,
+  isRefreshingSystem,
   onArchitectureChange,
   onComponentChange,
-  gpuName,
+  deviceInfo,
   healthError,
+  systemSettings,
+  onSystemSettingsChange,
+  settingsDisabled = false,
+  settingsError = null,
   highlightedField,
   darkMode,
   onToggleDarkMode,
+  activeTab,
+  onTabChange,
   compact = false,
   className,
 }: SettingsSidebarProps) {
+  const id = useId()
   const hl = (field: string) =>
     highlightedField === field || highlightedField === 'all'
       ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-all'
       : 'transition-all'
 
+  const gpuName = deviceInfo?.gpu
+  const backendLabel = deviceInfo?.cuda
+    ? `CUDA ${deviceInfo.cuda}`
+    : deviceInfo?.hip
+      ? `ROCm ${deviceInfo.hip}`
+      : deviceInfo?.xpu
+        ? `XPU ${deviceInfo.xpu}`
+        : '—'
+
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
   const customConfigs = (catalog?.configs ?? []).filter((c) => c !== activeArch?.default_config)
+  const activeOffload =
+    CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
+    CPU_OFFLOAD_OPTIONS[0]
 
   return (
     <aside
-      aria-label="Generation settings"
+      aria-label="Settings"
       className={cn(
         'flex h-full min-h-0 shrink-0 flex-col border-l bg-card/50',
         compact ? 'w-64 xl:w-72' : 'w-72 xl:w-80',
@@ -105,10 +173,60 @@ export function SettingsSidebar({
         </Button>
       </header>
 
-      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
+      <div className="shrink-0 border-b px-3 py-2">
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+        >
+          <button
+            id={`${id}-tab-generation`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'generation'}
+            aria-controls={`${id}-panel-generation`}
+            onClick={() => onTabChange('generation')}
+            className={cn(
+              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-all',
+              activeTab === 'generation'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <SlidersHorizontal className="size-3.5" />
+            Generation
+          </button>
+          <button
+            id={`${id}-tab-system`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'system'}
+            aria-controls={`${id}-panel-system`}
+            onClick={() => onTabChange('system')}
+            className={cn(
+              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-all',
+              activeTab === 'system'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <Settings className="size-3.5" />
+            System
+          </button>
+        </div>
+      </div>
+
+      <div
+        id={`${id}-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`${id}-tab-${activeTab}`}
+        className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4"
+      >
+        {activeTab === 'generation' ? (
+          <>
         <section className={cn('grid gap-3', hl('model'))}>
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="settings-arch" className="text-xs text-muted-foreground">
+            <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
               Model Architecture
             </Label>
             <Button
@@ -125,7 +243,7 @@ export function SettingsSidebar({
           </div>
 
           <select
-            id="settings-arch"
+            id={`${id}-arch`}
             value={params.architecture}
             onChange={(e) => {
               const found = catalog?.architectures.find((a) => a.id === e.target.value)
@@ -157,14 +275,14 @@ export function SettingsSidebar({
             return (
               <div key={slot.key} className="grid gap-1">
                 <Label
-                  htmlFor={`settings-comp-${slot.key}`}
+                  htmlFor={`${id}-comp-${slot.key}`}
                   className="text-[11px] text-muted-foreground"
                 >
                   {slot.label}
                   {!slot.required && <span className="ml-1 opacity-70">(Optional)</span>}
                 </Label>
                 <select
-                  id={`settings-comp-${slot.key}`}
+                  id={`${id}-comp-${slot.key}`}
                   value={selected}
                   onChange={(e) => onComponentChange(slot.key, e.target.value)}
                   className={cn(SELECT_CLS, 'font-mono')}
@@ -186,11 +304,11 @@ export function SettingsSidebar({
           })}
 
           <div className="grid gap-1">
-            <Label htmlFor="settings-config" className="text-[11px] text-muted-foreground">
+            <Label htmlFor={`${id}-config`} className="text-[11px] text-muted-foreground">
               Config / Tokenizer
             </Label>
             <select
-              id="settings-config"
+              id={`${id}-config`}
               value={params.config ?? ''}
               onChange={(e) => onChange('config', e.target.value || null)}
               className={SELECT_CLS}
@@ -240,11 +358,11 @@ export function SettingsSidebar({
 
           <div className="flex items-end gap-1.5">
             <div className="grid flex-1 gap-1">
-              <Label htmlFor="settings-width" className="text-[11px] text-muted-foreground">
+              <Label htmlFor={`${id}-width`} className="text-[11px] text-muted-foreground">
                 Width
               </Label>
               <Input
-                id="settings-width"
+                id={`${id}-width`}
                 type="number"
                 min={256}
                 max={2048}
@@ -272,11 +390,11 @@ export function SettingsSidebar({
             </Button>
 
             <div className="grid flex-1 gap-1">
-              <Label htmlFor="settings-height" className="text-[11px] text-muted-foreground">
+              <Label htmlFor={`${id}-height`} className="text-[11px] text-muted-foreground">
                 Height
               </Label>
               <Input
-                id="settings-height"
+                id={`${id}-height`}
                 type="number"
                 min={256}
                 max={2048}
@@ -295,11 +413,11 @@ export function SettingsSidebar({
 
         <section className={cn('grid gap-2.5', hl('steps'))}>
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="settings-steps" className="text-xs text-muted-foreground">
+            <Label htmlFor={`${id}-steps`} className="text-xs text-muted-foreground">
               Steps
             </Label>
             <Input
-              id="settings-steps"
+              id={`${id}-steps`}
               type="number"
               min={1}
               max={150}
@@ -326,11 +444,11 @@ export function SettingsSidebar({
 
         <section className={cn('grid gap-2.5', hl('cfg'))}>
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="settings-cfg" className="text-xs text-muted-foreground">
+            <Label htmlFor={`${id}-cfg`} className="text-xs text-muted-foreground">
               CFG Scale
             </Label>
             <Input
-              id="settings-cfg"
+              id={`${id}-cfg`}
               type="number"
               min={0}
               max={30}
@@ -359,7 +477,7 @@ export function SettingsSidebar({
 
         <section className={cn('grid gap-2', hl('seed'))}>
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="settings-seed" className="text-xs text-muted-foreground">
+            <Label htmlFor={`${id}-seed`} className="text-xs text-muted-foreground">
               Seed
             </Label>
             <Button
@@ -374,7 +492,7 @@ export function SettingsSidebar({
             </Button>
           </div>
           <Input
-            id="settings-seed"
+            id={`${id}-seed`}
             type="number"
             min={0}
             max={4294967295}
@@ -393,6 +511,77 @@ export function SettingsSidebar({
             className="font-mono text-xs tabular-nums"
           />
         </section>
+          </>
+        ) : (
+          <>
+            <section className="grid gap-1.5">
+              <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
+                CPU Offload
+              </Label>
+              <select
+                id={`${id}-cpu-offload`}
+                value={systemSettings.cpu_offload}
+                disabled={settingsDisabled}
+                onChange={(e) =>
+                  onSystemSettingsChange({
+                    ...systemSettings,
+                    cpu_offload: e.target.value as CpuOffloadMode,
+                  })
+                }
+                className={SELECT_CLS}
+              >
+                {CPU_OFFLOAD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-muted-foreground">{activeOffload.description}</p>
+              {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
+            </section>
+
+            <section className="grid gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">System Info</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onRefreshSystem}
+                  disabled={isRefreshingSystem}
+                  title="Refresh system info"
+                  aria-label="Refresh system info"
+                >
+                  <RefreshCw className={cn('size-3', isRefreshingSystem && 'animate-spin')} />
+                </Button>
+              </div>
+              <div className="grid gap-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">GPU</span>
+                  <span className="truncate font-medium">
+                    {gpuName ?? (healthError ? 'Backend offline' : 'None')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">Backend</span>
+                  <span className="font-mono text-[11px]">{backendLabel}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">PyTorch</span>
+                  <span className="truncate font-mono text-[11px]">
+                    {deviceInfo?.torch ?? '—'}
+                  </span>
+                </div>
+                <div className="grid gap-1 border-t border-border/60 pt-2">
+                  <span className="text-muted-foreground">Models Folder</span>
+                  <span className="font-mono text-[11px] break-all text-foreground/80">
+                    {catalog?.models_dir ?? '—'}
+                  </span>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </div>
     </aside>
   )

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -8,13 +8,16 @@ import {
   getHealth,
   getImages,
   getModels,
+  getSettings,
   imageUrl,
   jobEventsUrl,
+  updateSettings,
   type ArchitectureInfo,
   type GenerateParams,
   type ImageMeta,
   type Job,
   type ModelsCatalog,
+  type SystemSettings,
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
@@ -23,7 +26,7 @@ import { HistoryStage } from '@/components/HistoryStage'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { Button } from '@/components/ui/button'
 import { clampDimension } from '@/lib/utils'
-import type { PromptMode } from '@/types'
+import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
 
@@ -57,8 +60,18 @@ type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
 export default function App() {
   const qc = useQueryClient()
   const health = useQuery({ queryKey: ['health'], queryFn: getHealth })
+  const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings })
   const models = useQuery({ queryKey: ['models'], queryFn: getModels })
   const images = useQuery({ queryKey: ['images'], queryFn: getImages })
+
+  const settingsMutation = useMutation({
+    mutationFn: updateSettings,
+    onSuccess: (saved) => qc.setQueryData(['settings'], saved),
+  })
+  const systemSettings: SystemSettings =
+    settingsMutation.isPending && settingsMutation.variables
+      ? settingsMutation.variables
+      : (settingsQuery.data ?? { cpu_offload: 'off' })
 
   const [params, setParams] = useState<GenerateParams>(DEFAULTS)
   const [job, setJob] = useState<Job | null>(null)
@@ -71,6 +84,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
   )
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('generation')
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
 
   const feedbackTimerRef = useRef<number | null>(null)
@@ -166,6 +180,9 @@ export default function App() {
   }, [isSplit, selectedHistory, imageList])
 
   function triggerFeedback(key: string) {
+    if (key !== 'prompt' && key !== 'negative_prompt') {
+      setSettingsTab('generation')
+    }
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current)
     }
@@ -234,7 +251,8 @@ export default function App() {
   }
 
   function applyAll(m: ImageMeta) {
-    setParams({
+    setParams((p) => ({
+      ...p,
       architecture: m.architecture,
       components: { ...m.components },
       config: m.config ?? null,
@@ -245,7 +263,7 @@ export default function App() {
       steps: m.steps,
       cfg: m.cfg,
       seed: m.seed,
-    })
+    }))
     if (m.negative_prompt.trim()) {
       setShowNegative(true)
     }
@@ -309,6 +327,39 @@ export default function App() {
 
   const displayError =
     submitError ?? (job?.status === 'error' ? (job.error ?? 'Generation failed') : null)
+
+  const settingsSidebarProps = {
+    params: effectiveParams,
+    onChange: set,
+    onSizeChange: (width: number, height: number) => setParams((p) => ({ ...p, width, height })),
+    catalog: models.data,
+    onRefreshModels: () => void models.refetch(),
+    isRefreshingModels: models.isFetching,
+    onRefreshSystem: () => {
+      void health.refetch()
+      void settingsQuery.refetch()
+      void models.refetch()
+    },
+    isRefreshingSystem: health.isFetching || settingsQuery.isFetching || models.isFetching,
+    onArchitectureChange: handleArchitectureChange,
+    onComponentChange: handleComponentChange,
+    deviceInfo: health.data,
+    healthError: health.isError,
+    systemSettings,
+    onSystemSettingsChange: (next: SystemSettings) => settingsMutation.mutate(next),
+    settingsDisabled:
+      settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending,
+    settingsError: settingsMutation.isError
+      ? String(settingsMutation.error)
+      : settingsQuery.isError
+        ? String(settingsQuery.error)
+        : null,
+    highlightedField: recentlyApplied,
+    darkMode,
+    onToggleDarkMode: toggleDarkMode,
+    activeTab: settingsTab,
+    onTabChange: setSettingsTab,
+  }
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground md:flex-row">
@@ -378,23 +429,7 @@ export default function App() {
       />
 
       <div className="hidden h-full min-h-0 md:flex">
-        <SettingsSidebar
-          key="settings"
-          params={effectiveParams}
-          onChange={set}
-          onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
-          catalog={models.data}
-          onRefreshModels={() => void models.refetch()}
-          isRefreshingModels={models.isFetching}
-          onArchitectureChange={handleArchitectureChange}
-          onComponentChange={handleComponentChange}
-          gpuName={health.data?.gpu}
-          healthError={health.isError}
-          highlightedField={recentlyApplied}
-          darkMode={darkMode}
-          onToggleDarkMode={toggleDarkMode}
-          compact={isSplit}
-        />
+        <SettingsSidebar key="settings" {...settingsSidebarProps} compact={isSplit} />
       </div>
 
       {mobilePanel !== 'none' && (
@@ -465,22 +500,7 @@ export default function App() {
 
           {mobilePanel === 'settings' && (
             <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
-              <SettingsSidebar
-                params={effectiveParams}
-                onChange={set}
-                onSizeChange={(width, height) => setParams((p) => ({ ...p, width, height }))}
-                catalog={models.data}
-                onRefreshModels={() => void models.refetch()}
-                isRefreshingModels={models.isFetching}
-                onArchitectureChange={handleArchitectureChange}
-                onComponentChange={handleComponentChange}
-                gpuName={health.data?.gpu}
-                healthError={health.isError}
-                highlightedField={recentlyApplied}
-                darkMode={darkMode}
-                onToggleDarkMode={toggleDarkMode}
-                className="w-full border-l-0"
-              />
+              <SettingsSidebar {...settingsSidebarProps} className="w-full border-l-0" />
             </div>
           )}
         </div>

@@ -12,7 +12,7 @@ from typing import Any
 
 import torch
 import transformers
-from accelerate import init_empty_weights
+from accelerate import cpu_offload, cpu_offload_with_hook, init_empty_weights
 from diffusers import (
     AutoencoderKL,
     AutoencoderKLFlux2,
@@ -340,7 +340,11 @@ def _load_sdxl_unet(path: Path, unet_config_dir: Path, dtype: torch.dtype) -> UN
 
 
 def load_sdxl(
-    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+    offload: models.CpuOffloadMode = "off",
 ) -> StableDiffusionXLPipeline:
     vae = _load_sdxl_vae(paths["vae"], config_dir / "vae", dtype) if "vae" in paths else None
     extra = {"vae": vae} if vae is not None else {}
@@ -351,11 +355,16 @@ def load_sdxl(
         dtype=dtype,
         **extra,
     )
-    return pipe.to(device)
+    _apply_diffusion_pipeline_offload(pipe, device, offload)
+    return pipe
 
 
 def load_sdxl_split(
-    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+    offload: models.CpuOffloadMode = "off",
 ) -> StableDiffusionXLPipeline:
     unet = _load_sdxl_unet(paths["diffusion_model"], config_dir / "unet", dtype)
     text_encoder = _load_sdxl_clip_l(paths["text_encoder"], config_dir / "text_encoder", dtype)
@@ -374,7 +383,8 @@ def load_sdxl_split(
         unet=unet,
         scheduler=scheduler,
     )
-    return pipe.to(device)
+    _apply_diffusion_pipeline_offload(pipe, device, offload)
+    return pipe
 
 
 @contextmanager
@@ -405,29 +415,38 @@ def _track_scheduler_steps(
 class _AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
-    def __init__(self, pipe: Any, device: str) -> None:
+    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any] | None = None) -> None:
         self.pipe = pipe
         self.device = device
+        self._offload_hooks = offload_hooks or []
 
     def generate(
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
     ) -> tuple[Image.Image, str]:
         self.pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=p.cfg))
-        with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
-            images = self.pipe(
-                prompt=p.prompt,
-                negative_prompt=p.negative_prompt or "",
-                width=p.width,
-                height=p.height,
-                num_inference_steps=p.steps,
-                generator=torch.Generator(self.device).manual_seed(p.seed),
-                output="images",
-            )
+        try:
+            with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+                images = self.pipe(
+                    prompt=p.prompt,
+                    negative_prompt=p.negative_prompt or "",
+                    width=p.width,
+                    height=p.height,
+                    num_inference_steps=p.steps,
+                    generator=torch.Generator(self.device).manual_seed(p.seed),
+                    output="images",
+                )
+        finally:
+            for hook in self._offload_hooks:
+                hook.offload()
         return images[0], type(self.pipe.scheduler).__name__
 
 
 def load_anima(
-    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+    offload: models.CpuOffloadMode = "off",
 ) -> _AnimaRunner:
     transformer_sd, conditioner_sd = split_anima_diffusion_state_dict(
         load_safetensors(paths["diffusion_model"])
@@ -476,8 +495,8 @@ def load_anima(
         vae=vae,
         scheduler=scheduler,
     )
-    pipe.to(device)
-    return _AnimaRunner(pipe, device)
+    hooks = _apply_anima_offload(pipe, device, offload)
+    return _AnimaRunner(pipe, device, offload_hooks=hooks)
 
 
 def _import_moss_module(config_dir: Path):
@@ -531,29 +550,76 @@ class _MossImageRunner:
     def generate(
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool]
     ) -> tuple[Image.Image, str]:
-        with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
-            image = self.pipe(
-                prompt=p.prompt,
-                negative_prompt=p.negative_prompt,
-                width=p.width,
-                height=p.height,
-                num_inference_steps=p.steps,
-                guidance_scale=p.cfg,
-                generator=torch.Generator(self.device).manual_seed(p.seed),
-            ).images[0]
+        try:
+            with _track_scheduler_steps(self.pipe.scheduler, on_step, cancelled):
+                image = self.pipe(
+                    prompt=p.prompt,
+                    negative_prompt=p.negative_prompt,
+                    width=p.width,
+                    height=p.height,
+                    num_inference_steps=p.steps,
+                    guidance_scale=p.cfg,
+                    generator=torch.Generator(self.device).manual_seed(p.seed),
+                ).images[0]
+        finally:
+            if hasattr(self.pipe, "maybe_free_model_hooks"):
+                self.pipe.maybe_free_model_hooks()
         return image, type(self.pipe.scheduler).__name__
 
 
-def _device_vram_gb(device: str) -> float | None:
-    if device == "cuda" and torch.cuda.is_available():
-        return torch.cuda.get_device_properties(0).total_memory / (1024**3)
-    if device == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
-        return torch.xpu.get_device_properties(0).total_memory / (1024**3)
-    return None
+_ANIMA_OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
+
+
+def _normalize_offload_device(device: str) -> torch.device:
+    dev = torch.device(device)
+    if dev.type != "cpu" and dev.index is None:
+        return torch.device(f"{dev.type}:0")
+    return dev
+
+
+def _apply_diffusion_pipeline_offload(
+    pipe: Any, device: str, offload: models.CpuOffloadMode
+) -> None:
+    if offload == "model" and hasattr(pipe, "enable_model_cpu_offload"):
+        pipe.enable_model_cpu_offload(device=device)
+    elif offload == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
+        pipe.enable_sequential_cpu_offload(device=device)
+    else:
+        pipe.to(device)
+
+
+def _apply_anima_offload(
+    pipe: Any, device: str, offload: models.CpuOffloadMode
+) -> list[Any]:
+    if offload == "off":
+        pipe.to(device)
+        return []
+
+    exec_device = _normalize_offload_device(device)
+    if offload == "model":
+        hooks: list[Any] = []
+        prev_hook = None
+        for name in _ANIMA_OFFLOAD_ORDER:
+            mod = getattr(pipe, name, None)
+            if not isinstance(mod, torch.nn.Module):
+                continue
+            _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
+            hooks.append(prev_hook)
+        return hooks
+
+    for name in _ANIMA_OFFLOAD_ORDER:
+        mod = getattr(pipe, name, None)
+        if isinstance(mod, torch.nn.Module):
+            cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
+    return []
 
 
 def load_moss_image(
-    paths: dict[str, Path], config_dir: Path, dtype: torch.dtype, device: str
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+    offload: models.CpuOffloadMode = "off",
 ) -> _MossImageRunner:
     moss_mod = _import_moss_module(config_dir)
 
@@ -611,11 +677,7 @@ def load_moss_image(
         vae=vae,
     )
 
-    total_vram_gb = _device_vram_gb(device)
-    if total_vram_gb is not None and total_vram_gb < 36 and hasattr(pipe, "enable_model_cpu_offload"):
-        pipe.enable_model_cpu_offload(device=device)
-    else:
-        pipe.to(device)
+    _apply_diffusion_pipeline_offload(pipe, device, offload)
 
     return _MossImageRunner(pipe, device)
 
@@ -626,11 +688,15 @@ def load_pipeline(
     config_dir: Path,
     dtype: torch.dtype,
     device: str,
+    cpu_offload: models.CpuOffloadMode = "off",
 ) -> Any:
-    loaders: dict[models.ArchitectureId, Callable[[dict[str, Path], Path, torch.dtype, str], Any]] = {
+    loaders: dict[
+        models.ArchitectureId,
+        Callable[[dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode], Any],
+    ] = {
         "sdxl": load_sdxl,
         "sdxl_split": load_sdxl_split,
         "anima": load_anima,
         "moss_image": load_moss_image,
     }
-    return loaders[architecture](paths, config_dir, dtype, device)
+    return loaders[architecture](paths, config_dir, dtype, device, cpu_offload)

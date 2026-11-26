@@ -2,6 +2,8 @@
 import type { components } from './schema'
 
 export type ArchitectureInfo = components['schemas']['ArchitectureInfo']
+export type SystemSettings = components['schemas']['SystemSettings']
+export type CpuOffloadMode = SystemSettings['cpu_offload']
 export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
 export type Job = components['schemas']['Job']
@@ -17,6 +19,13 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getHealth = () => api<DeviceInfo>('/health')
+export const getSettings = () => api<SystemSettings>('/settings')
+export const updateSettings = (s: SystemSettings) =>
+  api<SystemSettings>('/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(s),
+  })
 export const getModels = () => api<ModelsCatalog>('/models')
 export const getImages = () => api<ImageMeta[]>('/images')
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })

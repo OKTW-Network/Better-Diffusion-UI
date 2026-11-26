@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import engine, jobs, models, store
+from . import engine, jobs, models, settings, store
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -33,6 +33,16 @@ def _job(job_id: str) -> jobs.Job:
 @app.get("/api/health")
 def health() -> engine.DeviceInfo:
     return engine.device_info()
+
+
+@app.get("/api/settings")
+def get_settings() -> settings.SystemSettings:
+    return settings.load()
+
+
+@app.put("/api/settings")
+def update_settings(body: settings.SystemSettings) -> settings.SystemSettings:
+    return settings.save(body)
 
 
 @app.get("/api/models")

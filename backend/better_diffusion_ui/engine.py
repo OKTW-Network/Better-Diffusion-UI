@@ -1,12 +1,13 @@
 """diffusers inference: one model loaded at a time (single GPU)."""
 
+import gc
 from collections.abc import Callable
 
 import torch
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import model_downloads, model_loaders, models
+from . import model_downloads, model_loaders, models, settings
 
 def _xpu_available() -> bool:
     return hasattr(torch, "xpu") and torch.xpu.is_available()
@@ -85,7 +86,7 @@ class DeviceInfo(BaseModel):
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], str] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, str] | None = None
 
 
 def device_info() -> DeviceInfo:
@@ -119,23 +120,33 @@ def _load(
     config_dir = model_downloads.ensure_config(
         arch, p.config, on_status=on_status, cancelled=cancelled
     )
-    cache_key = (p.architecture, tuple(sorted((k, str(v)) for k, v in paths.items())), str(config_dir))
+    device = _device()
+    offload = settings.load().cpu_offload
+    cache_key = (
+        p.architecture,
+        tuple(sorted((k, str(v)) for k, v in paths.items())),
+        str(config_dir),
+        offload,
+    )
     if _loaded_key == cache_key and _pipe is not None:
         return _pipe
 
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
-    device = _device()
     _pipe = _loaded_key = None
+    gc.collect()
     if device == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
     elif device == "xpu" and _xpu_available():
         torch.xpu.empty_cache()
 
     if on_status:
-        on_status(f"Loading {arch.label}…")
-    pipe = model_loaders.load_pipeline(p.architecture, paths, config_dir, _dtype(), device)
+        suffix = f" (CPU offload: {offload})" if offload != "off" else ""
+        on_status(f"Loading {arch.label}{suffix}…")
+    pipe = model_loaders.load_pipeline(
+        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
+    )
     _pipe, _loaded_key = pipe, cache_key
     return _pipe
 
@@ -160,14 +171,19 @@ def generate(
         return kwargs
 
     extra = {"negative_prompt": p.negative_prompt} if p.negative_prompt else {}
-    image = pipe(
-        prompt=p.prompt,
-        width=p.width,
-        height=p.height,
-        num_inference_steps=p.steps,
-        guidance_scale=p.cfg,
-        generator=torch.Generator(_device()).manual_seed(p.seed),
-        callback_on_step_end=callback,
-        **extra,
-    ).images[0]
+    try:
+        image = pipe(
+            prompt=p.prompt,
+            width=p.width,
+            height=p.height,
+            num_inference_steps=p.steps,
+            guidance_scale=p.cfg,
+            generator=torch.Generator(_device()).manual_seed(p.seed),
+            callback_on_step_end=callback,
+            **extra,
+        ).images[0]
+    except BaseException:
+        if hasattr(pipe, "maybe_free_model_hooks"):
+            pipe.maybe_free_model_hooks()
+        raise
     return image, type(pipe.scheduler).__name__
