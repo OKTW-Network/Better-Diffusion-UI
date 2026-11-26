@@ -59,3 +59,13 @@ cd backend
 uv run pytest                     # 單元測試
 uv run python tests/smoke_api.py  # 對執行中的後端做端到端測試（用 GPU，需先放 SDXL .safetensors 至 data/models/checkpoints/）
 ```
+
+## 打包
+
+產生 Windows x64 免安裝版（會自動建置 `frontend/dist` 並輸出至 `build/`）：
+
+```sh
+uv run --no-project scripts/package.py
+```
+
+輸出檔案在 `build/better-diffusion-ui-<version>-windows-x64.zip`（以及 `build/Better Diffusion UI/` 資料夾）。所有程式內容都放在 `app/` 內（包含 `app/backend/.venv/`），與使用者的 `data/` 和 `runtime/`（Python 3.14 與套件快取）分離，更新時只要替換 `app/`（以及有變動的根目錄 `.bat` 檔）即可保留模型與圖片。解壓縮後執行 `start.bat`（或 `start-lan.bat` 開放區網手機連線）即可啟動；首次執行會透過內附的 `app/bin/uv.exe` 自動偵測顯示卡，將 Python 3.14、套件與對應的 PyTorch 安裝到 `runtime/` 與 `app/backend/.venv/`，並啟動後端伺服器。
