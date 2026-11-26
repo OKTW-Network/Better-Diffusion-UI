@@ -19,6 +19,13 @@ import type {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { clampDimension, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
@@ -57,9 +64,6 @@ const SIZE_PRESETS: Array<{ label: string; w: number; h: number }> = [
   { label: '16:9', w: 1024, h: 576 },
   { label: '512²', w: 512, h: 512 },
 ]
-
-const SELECT_CLS =
-  'h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 py-1 text-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 [&>option]:bg-background [&>option]:text-foreground'
 
 const CPU_OFFLOAD_OPTIONS: Array<{
   value: CpuOffloadMode
@@ -128,6 +132,18 @@ export function SettingsSidebar({
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
   const customConfigs = (catalog?.configs ?? []).filter((c) => c !== activeArch?.default_config)
+  const archItems = catalog?.architectures.length
+    ? catalog.architectures.map((arch) => ({ value: arch.id, label: arch.label }))
+    : [{ value: params.architecture, label: params.architecture }]
+  const configItems = [
+    { value: '', label: `Default (${activeArch?.default_config ?? params.architecture})` },
+    ...(params.config &&
+    params.config !== activeArch?.default_config &&
+    !customConfigs.includes(params.config)
+      ? [{ value: params.config, label: `${params.config} (missing)` }]
+      : []),
+    ...customConfigs.map((cfg) => ({ value: cfg, label: cfg })),
+  ]
   const activeOffload =
     CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
     CPU_OFFLOAD_OPTIONS[0]
@@ -242,25 +258,26 @@ export function SettingsSidebar({
             </Button>
           </div>
 
-          <select
-            id={`${id}-arch`}
+          <Select
             value={params.architecture}
-            onChange={(e) => {
-              const found = catalog?.architectures.find((a) => a.id === e.target.value)
+            items={archItems}
+            onValueChange={(v) => {
+              if (!v) return
+              const found = catalog?.architectures.find((a) => a.id === v)
               if (found) onArchitectureChange(found)
             }}
-            className={SELECT_CLS}
           >
-            {catalog?.architectures.length ? (
-              catalog.architectures.map((arch) => (
-                <option key={arch.id} value={arch.id}>
-                  {arch.label}
-                </option>
-              ))
-            ) : (
-              <option value={params.architecture}>{params.architecture}</option>
-            )}
-          </select>
+            <SelectTrigger id={`${id}-arch`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {archItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {activeArch?.slots.map((slot) => {
             const folderFiles = catalog?.files[slot.folder] ?? []
@@ -271,6 +288,11 @@ export function SettingsSidebar({
             ]
             const selected = params.components?.[slot.key] ?? ''
             const isMissingCustom = Boolean(selected) && !options.includes(selected)
+            const slotItems = [
+              { value: '', label: slot.required ? 'Select .safetensors…' : 'Built-in / None' },
+              ...(isMissingCustom ? [{ value: selected, label: `${selected} (missing)` }] : []),
+              ...options.map((file) => ({ value: file, label: file })),
+            ]
 
             return (
               <div key={slot.key} className="grid gap-1">
@@ -281,24 +303,22 @@ export function SettingsSidebar({
                   {slot.label}
                   {!slot.required && <span className="ml-1 opacity-70">(Optional)</span>}
                 </Label>
-                <select
-                  id={`${id}-comp-${slot.key}`}
+                <Select
                   value={selected}
-                  onChange={(e) => onComponentChange(slot.key, e.target.value)}
-                  className={cn(SELECT_CLS, 'font-mono')}
+                  items={slotItems}
+                  onValueChange={(v) => onComponentChange(slot.key, v ?? '')}
                 >
-                  <option value="">
-                    {slot.required ? 'Select .safetensors…' : 'Built-in / None'}
-                  </option>
-                  {isMissingCustom && (
-                    <option value={selected}>{selected} (missing)</option>
-                  )}
-                  {options.map((file) => (
-                    <option key={file} value={file}>
-                      {file}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id={`${id}-comp-${slot.key}`} className="font-mono">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="font-mono">
+                    {slotItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value} title={item.label}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )
           })}
@@ -307,26 +327,22 @@ export function SettingsSidebar({
             <Label htmlFor={`${id}-config`} className="text-[11px] text-muted-foreground">
               Config / Tokenizer
             </Label>
-            <select
-              id={`${id}-config`}
+            <Select
               value={params.config ?? ''}
-              onChange={(e) => onChange('config', e.target.value || null)}
-              className={SELECT_CLS}
+              items={configItems}
+              onValueChange={(v) => onChange('config', v || null)}
             >
-              <option value="">
-                Default ({activeArch?.default_config ?? params.architecture})
-              </option>
-              {params.config &&
-                params.config !== activeArch?.default_config &&
-                !customConfigs.includes(params.config) && (
-                  <option value={params.config}>{params.config} (missing)</option>
-                )}
-              {customConfigs.map((cfg) => (
-                <option key={cfg} value={cfg}>
-                  {cfg}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${id}-config`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {configItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value} title={item.label}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </section>
 
@@ -518,24 +534,29 @@ export function SettingsSidebar({
               <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
                 CPU Offload
               </Label>
-              <select
-                id={`${id}-cpu-offload`}
+              <Select
                 value={systemSettings.cpu_offload}
+                items={CPU_OFFLOAD_OPTIONS}
                 disabled={settingsDisabled}
-                onChange={(e) =>
+                onValueChange={(v) => {
+                  if (!v) return
                   onSystemSettingsChange({
                     ...systemSettings,
-                    cpu_offload: e.target.value as CpuOffloadMode,
+                    cpu_offload: v as CpuOffloadMode,
                   })
-                }
-                className={SELECT_CLS}
+                }}
               >
-                {CPU_OFFLOAD_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={`${id}-cpu-offload`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CPU_OFFLOAD_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <p className="text-[11px] text-muted-foreground">{activeOffload.description}</p>
               {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
             </section>
