@@ -7,7 +7,8 @@ import torch
 from diffusers import EulerDiscreteScheduler, HeunDiscreteScheduler
 from PIL import Image
 
-from better_diffusion_ui import engine, jobs, main, model_downloads, model_loaders, settings, store
+from better_diffusion_ui import engine, jobs, main, model_downloads, pipelines, settings, store
+from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
 def test_device_info_gpu_name_source(monkeypatch):
@@ -83,14 +84,14 @@ def test_set_vae_tiling():
     from diffusers import AutoencoderKL, AutoencoderKLQwenImage
 
     vae = AutoencoderKL(block_out_channels=(8, 8, 8, 8), norm_num_groups=8, sample_size=1024)
-    model_loaders.set_vae_tiling(vae, 512)
+    pipelines.set_vae_tiling(vae, 512)
     assert vae.use_tiling
     assert (vae.tile_sample_min_size, vae.tile_latent_min_size) == (512, 64)
-    model_loaders.set_vae_tiling(vae, None)
+    pipelines.set_vae_tiling(vae, None)
     assert not vae.use_tiling
 
     qwen = AutoencoderKLQwenImage(base_dim=8, z_dim=4, dim_mult=[1, 1, 1, 1], num_res_blocks=1)
-    model_loaders.set_vae_tiling(qwen, 512)
+    pipelines.set_vae_tiling(qwen, 512)
     assert qwen.use_tiling
     assert (qwen.tile_sample_min_height, qwen.tile_sample_stride_width) == (512, 384)
 
@@ -105,7 +106,7 @@ def test_anima_offload_and_runner_cleanup():
             return next(self.parameters()).dtype
 
     def make_pipe():
-        pipe = model_loaders.AnimaAutoBlocks().init_pipeline()
+        pipe = anima.AnimaAutoBlocks().init_pipeline()
         pipe.update_components(
             text_encoder=CompositeModule(torch.nn.Linear(2, 2)),
             text_conditioner=CompositeModule(torch.nn.Linear(2, 2)),
@@ -115,17 +116,17 @@ def test_anima_offload_and_runner_cleanup():
         return pipe
 
     model_pipe = make_pipe()
-    hooks = model_loaders._apply_anima_offload(model_pipe, "cuda", "model")
+    hooks = anima._apply_offload(model_pipe, "cuda", "model")
     assert len(hooks) == 4
     assert model_pipe._execution_device == torch.device("cuda:0")
 
     seq_pipe = make_pipe()
-    seq_hooks = model_loaders._apply_anima_offload(seq_pipe, "cuda", "sequential")
+    seq_hooks = anima._apply_offload(seq_pipe, "cuda", "sequential")
     assert seq_hooks == []
     assert seq_pipe._execution_device == torch.device("cuda:0")
 
     off_pipe = make_pipe()
-    off_hooks = model_loaders._apply_anima_offload(off_pipe, "cpu", "off")
+    off_hooks = anima._apply_offload(off_pipe, "cpu", "off")
     assert off_hooks == []
 
     class DummyScheduler:
@@ -153,7 +154,7 @@ def test_anima_offload_and_runner_cleanup():
             self.offloads += 1
 
     fake_hooks = [FakeHook(), FakeHook()]
-    runner = model_loaders._AnimaRunner(DummyAnimaPipe(), "cpu", offload_hooks=fake_hooks)
+    runner = anima.AnimaRunner(DummyAnimaPipe(), "cpu", offload_hooks=fake_hooks)
     params = engine.GenerateParams(
         architecture="anima",
         components={
@@ -191,7 +192,7 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
             return type("Out", (), {"images": [object()]})()
 
     moss_pipe = DummyMossPipe()
-    moss_runner = model_loaders._MossImageRunner(moss_pipe, "cpu")
+    moss_runner = moss_image.MossImageRunner(moss_pipe, "cpu")
     moss_params = engine.GenerateParams(
         architecture="moss_image",
         components={
@@ -225,7 +226,7 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
             return type("Out", (), {"images": [object()]})()
 
     sdxl_pipe = DummyDiffusersPipe()
-    monkeypatch.setattr(engine, "_load", lambda *_args, **_kwargs: sdxl_pipe)
+    monkeypatch.setattr(engine, "_load", lambda *_args, **_kwargs: sdxl.SDXLRunner(sdxl_pipe, "cpu"))
     monkeypatch.setattr(engine, "_device", lambda: "cpu")
 
     sdxl_params = engine.GenerateParams(
@@ -272,7 +273,7 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
         loads.append((arch, cpu_offload))
         return object()
 
-    monkeypatch.setattr(model_loaders, "load_pipeline", fake_load_pipeline)
+    monkeypatch.setattr(pipelines, "load_pipeline", fake_load_pipeline)
 
     params = engine.GenerateParams(
         architecture="sdxl",
@@ -297,7 +298,7 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     assert loads == [("sdxl", "off"), ("sdxl", "model"), ("sdxl", "sequential")]
 
     compiled: list[object] = []
-    monkeypatch.setattr(model_loaders, "compile_denoiser", compiled.append)
+    monkeypatch.setattr(pipelines, "compile_denoiser", compiled.append)
     settings.save(settings.SystemSettings(cpu_offload="sequential", torch_compile=True))
     fifth = engine._load(params)
     assert fifth is not fourth
@@ -338,7 +339,7 @@ def test_compile_denoiser():
             self.pipe.vae = torch.nn.Linear(2, 2)
 
     runner = Runner()
-    model_loaders.compile_denoiser(runner)
+    pipelines.compile_denoiser(runner)
     assert runner.pipe.transformer._compiled_call_impl is not None
     assert runner.pipe.vae._compiled_call_impl is None
 
@@ -350,20 +351,20 @@ def test_sync_device(monkeypatch):
     monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
     monkeypatch.setattr(torch.xpu, "synchronize", lambda: calls.append("xpu"), raising=False)
 
-    model_loaders.sync_device(None)
-    model_loaders.sync_device("cpu")
-    model_loaders.sync_device(torch.device("cpu"))
+    common.sync_device(None)
+    common.sync_device("cpu")
+    common.sync_device(torch.device("cpu"))
     assert calls == []
 
-    model_loaders.sync_device("cuda")
-    model_loaders.sync_device("cuda:0")
-    model_loaders.sync_device("xpu")
+    common.sync_device("cuda")
+    common.sync_device("cuda:0")
+    common.sync_device("xpu")
     assert calls == ["cuda", "cuda", "xpu"]
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    model_loaders.sync_device("cuda")
-    model_loaders.sync_device("xpu")
+    common.sync_device("cuda")
+    common.sync_device("xpu")
     assert calls == ["cuda", "cuda", "xpu"]
 
 
@@ -372,7 +373,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     steps: list[int] = []
     totals: list[int] = []
     statuses: list[str] = []
-    tracker = model_loaders.StepTracker(
+    tracker = common.StepTracker(
         3, steps.append, on_status=statuses.append, on_total_steps=totals.append
     )
     sched = EulerDiscreteScheduler()
@@ -387,7 +388,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     dedup_steps: list[int] = []
     dedup_totals: list[int] = []
     dedup_statuses: list[str] = []
-    dedup_tracker = model_loaders.StepTracker(
+    dedup_tracker = common.StepTracker(
         5, dedup_steps.append, on_status=dedup_statuses.append, on_total_steps=dedup_totals.append
     )
     dedup_sched = SimpleNamespace(timesteps=[999, 700, 300], order=1)
@@ -401,7 +402,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     ho_steps: list[int] = []
     ho_totals: list[int] = []
     ho_statuses: list[str] = []
-    ho_tracker = model_loaders.StepTracker(
+    ho_tracker = common.StepTracker(
         3, ho_steps.append, on_status=ho_statuses.append, on_total_steps=ho_totals.append
     )
     ho_sched = HeunDiscreteScheduler()
@@ -436,10 +437,10 @@ def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
             return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
 
     pipe = DummySDXLPipe()
-    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: pipe)
+    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: sdxl.SDXLRunner(pipe, "cpu"))
     monkeypatch.setattr(engine, "_device", lambda: "cpu")
     monkeypatch.setattr(
-        model_loaders, "sync_device", lambda dev: events.append(("sync", dev))
+        common, "sync_device", lambda dev: events.append(("sync", dev))
     )
 
     params = engine.GenerateParams(
@@ -479,9 +480,9 @@ def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
         if s == 1:
             cancel_flag = True
 
-    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: pipe2)
+    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: sdxl.SDXLRunner(pipe2, "cpu"))
     monkeypatch.setattr(
-        model_loaders, "sync_device", lambda dev: cancel_events.append(("sync", dev))
+        common, "sync_device", lambda dev: cancel_events.append(("sync", dev))
     )
     engine.generate(
         params,

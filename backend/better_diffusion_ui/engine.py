@@ -8,7 +8,7 @@ import torch
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from . import DATA, model_downloads, model_loaders, models, preview, settings
+from . import DATA, model_downloads, models, pipelines, preview, settings
 
 def _xpu_available() -> bool:
     return hasattr(torch, "xpu") and torch.xpu.is_available()
@@ -141,11 +141,11 @@ def _load(
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""
         suffix += " (torch.compile)" if s.torch_compile else ""
         on_status(f"Loading {arch.label}{suffix}…")
-    pipe = model_loaders.load_pipeline(
+    pipe = pipelines.load_pipeline(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
     )
     if s.torch_compile:
-        model_loaders.compile_denoiser(pipe)
+        pipelines.compile_denoiser(pipe)
     _pipe, _loaded_key = pipe, cache_key
     return _pipe
 
@@ -165,7 +165,7 @@ def generate(
     device = _device()
     s = settings.load()
     if (vae := getattr(getattr(pipe, "pipe", pipe), "vae", None)) is not None:  # runners wrap .pipe
-        model_loaders.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
+        pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
     decode = preview.decoder(p.architecture, device, _dtype(), on_status) if on_preview else None
     if on_status:
         on_status("Preparing…")
@@ -175,46 +175,14 @@ def generate(
             on_preview(preview.to_data_url(decode(latents)))
 
     with _tunable_op(s.tunable_op and device == "cuda" and torch.cuda.is_available(), p):
-        if hasattr(pipe, "generate"):
-            return pipe.generate(
-                p,
-                on_step,
-                cancelled,
-                on_status=on_status,
-                on_total_steps=on_total_steps,
-                on_latents=on_latents,
-            )
-
-        tracker = model_loaders.StepTracker(
-            p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
+        return pipe.generate(
+            p,
+            on_step,
+            cancelled,
+            on_status=on_status,
+            on_total_steps=on_total_steps,
+            on_latents=on_latents,
         )
-
-        def callback(pipe, i, t, kwargs):
-            model_loaders.sync_device(device)
-            if cancelled():
-                pipe._interrupt = True  # diffusers' built-in interrupt flag
-                return kwargs
-            tracker.step_end(pipe.scheduler)
-            on_latents(kwargs.get("latents"))
-            return kwargs
-
-        extra = {"negative_prompt": p.negative_prompt} if p.negative_prompt else {}
-        try:
-            image = pipe(
-                prompt=p.prompt,
-                width=p.width,
-                height=p.height,
-                num_inference_steps=p.steps,
-                guidance_scale=p.cfg,
-                generator=torch.Generator(device).manual_seed(p.seed),
-                callback_on_step_end=callback,
-                **extra,
-            ).images[0]
-        except BaseException:
-            if hasattr(pipe, "maybe_free_model_hooks"):
-                pipe.maybe_free_model_hooks()
-            raise
-        return image, type(pipe.scheduler).__name__
 
 
 _tuned: set[tuple] = set()

@@ -8,7 +8,8 @@ from fastapi import HTTPException
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import engine, main, model_downloads, model_loaders, models
+from better_diffusion_ui import engine, main, model_downloads, models, pipelines
+from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
 @pytest.fixture
@@ -293,7 +294,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     shard_folder = model_root / "moss_image" / "transformer" / "moss_image_sft_bf16"
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
-    loaded = model_loaders.load_safetensors(paths["diffusion_model"])
+    loaded = common.load_safetensors(paths["diffusion_model"])
     expected = {k: v for shard in shards for k, v in shard.items()}
     assert loaded.keys() == expected.keys()
     assert all(torch.equal(loaded[k], v) for k, v in expected.items())
@@ -321,14 +322,14 @@ def test_state_dict_adapters():
         "model.diffusion_model.x_embedder.proj.1.weight": torch.zeros(2, 2),
         "model.diffusion_model.pos_embedder.seq": torch.zeros(2),
     }
-    tx_sd, cond_sd = model_loaders.split_anima_diffusion_state_dict(raw_anima)
+    tx_sd, cond_sd = anima.split_diffusion_state_dict(raw_anima)
     assert "embed.weight" in cond_sd
     assert "transformer_blocks.0.attn1.to_q.weight" in tx_sd
     assert "patch_embed.proj.weight" in tx_sd
     assert "pos_embedder.seq" not in tx_sd
 
     with pytest.raises(ValueError, match="llm_adapter"):
-        model_loaders.split_anima_diffusion_state_dict(
+        anima.split_diffusion_state_dict(
             {"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)}
         )
 
@@ -345,7 +346,7 @@ def test_state_dict_adapters():
         "first_stage_model.bn.running_var": torch.full((16,), 2.0),
         "first_stage_model.bn.num_batches_tracked": torch.tensor(5),
     }
-    flux_sd = model_loaders.adapt_flux2_vae_state_dict(raw_ldm, flux_cfg)
+    flux_sd = moss_image.adapt_flux2_vae_state_dict(raw_ldm, flux_cfg)
     assert "encoder.conv_in.weight" in flux_sd
     assert torch.equal(flux_sd["bn.running_mean"], torch.ones(16))
     assert torch.equal(flux_sd["bn.running_var"], torch.full((16,), 2.0))
@@ -361,11 +362,11 @@ def test_state_dict_adapters():
         "layers.0.proj.v.weight",
         "layers.0.proj.out.weight",
     }
-    split_sd = model_loaders.adapt_moss_transformer_state_dict(fused_sd, split_expected)
+    split_sd = moss_image.adapt_transformer_state_dict(fused_sd, split_expected)
     assert set(split_sd) == split_expected
     assert torch.equal(split_sd["layers.0.proj.k.weight"], fused_sd["diffusion_model.layers.0.proj.qkv.weight"][2:4])
 
-    refused = model_loaders.adapt_moss_transformer_state_dict(
+    refused = moss_image.adapt_transformer_state_dict(
         split_sd, {"layers.0.proj.qkv.weight", "layers.0.proj.out.weight"}
     )
     assert torch.equal(refused["layers.0.proj.qkv.weight"], fused_sd["diffusion_model.layers.0.proj.qkv.weight"])
@@ -375,7 +376,7 @@ def test_clear_unused_vlm_heads_drops_vision_tower_even_when_checkpoint_has_it()
     model = torch.nn.Module()
     model.visual = torch.nn.Linear(2, 2)
     model.language_model = torch.nn.Linear(2, 2)
-    model_loaders._clear_unused_vlm_heads(model, {"model.visual.weight": torch.zeros(2, 2)})
+    moss_image._clear_unused_vlm_heads(model, {"model.visual.weight": torch.zeros(2, 2)})
     assert list(model.visual.parameters()) == []
     assert len(list(model.language_model.parameters())) == 2
 
@@ -402,10 +403,10 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
 
     clip_l_ref = CLIPTextModel(cfg).state_dict()
     clip_l_sd = {f"cond_stage_model.transformer.text_model.{k}": v for k, v in clip_l_ref.items()}
-    assert holds(model_loaders._load_sdxl_clip_l(clip_l_sd, cfg_dir, torch.float32), clip_l_ref)
+    assert holds(sdxl._load_clip_l(clip_l_sd, cfg_dir, torch.float32), clip_l_ref)
 
     with pytest.raises(ValueError, match="missing"):
-        model_loaders._instantiate_and_load(
+        common.instantiate_and_load(
             lambda: CLIPTextModel(cfg),
             {"embeddings.token_embedding.weight": clip_l_ref["embeddings.token_embedding.weight"]},
             torch.float32,
@@ -417,7 +418,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         {f"text_encoder_2.{k}": v for k, v in clip_g_ref.items()},
         {k.removeprefix("text_model."): v for k, v in clip_g_ref.items()},
     ):
-        assert holds(model_loaders._load_sdxl_clip_g(sd, cfg_dir, torch.float32), clip_g_ref)
+        assert holds(sdxl._load_clip_g(sd, cfg_dir, torch.float32), clip_g_ref)
 
     shapes = {
         "token_embedding.weight": (32, 16),
@@ -446,7 +447,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         "text_model.encoder.layers.0.self_attn.v_proj.weight": in_proj[32:],
         "text_projection.weight": openclip["text_projection"].T,
     }
-    clip_g = model_loaders._load_sdxl_clip_g({f"clip_g.{k}": v for k, v in openclip.items()}, cfg_dir, torch.float32)
+    clip_g = sdxl._load_clip_g({f"clip_g.{k}": v for k, v in openclip.items()}, cfg_dir, torch.float32)
     assert holds(clip_g, openclip_expected)
     assert [n for n, p in clip_g.named_parameters() if p.device.type == "meta"] == []
 
@@ -456,8 +457,8 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         "model.diffusion_model.input_blocks.0.0.weight": torch.zeros(1),
         "first_stage_model.encoder.conv_in.weight": torch.zeros(1),
     }
-    assert holds(model_loaders._load_sdxl_clip_l(full_checkpoint, cfg_dir, torch.float32), clip_l_ref)
-    assert holds(model_loaders._load_sdxl_clip_g(full_checkpoint, cfg_dir, torch.float32), openclip_expected)
+    assert holds(sdxl._load_clip_l(full_checkpoint, cfg_dir, torch.float32), clip_l_ref)
+    assert holds(sdxl._load_clip_g(full_checkpoint, cfg_dir, torch.float32), openclip_expected)
 
 
 class _DummyScheduler:
@@ -518,7 +519,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     orig_step_func = _DummyScheduler.step
 
     pipe = _DummyMossPipe()
-    runner = model_loaders._MossImageRunner(pipe, "cpu")
+    runner = moss_image.MossImageRunner(pipe, "cpu")
     params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42)
     steps: list[int] = []
     _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
@@ -535,7 +536,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert pipe.scheduler.step.__func__ is orig_step_func
 
     anima_pipe = _DummyAnimaPipe()
-    anima_runner = model_loaders._AnimaRunner(anima_pipe, "cpu")
+    anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
     anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7)
     anima_steps: list[int] = []
     _, anima_sampler = anima_runner.generate(
@@ -558,18 +559,18 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert anima_pipe.scheduler.step.__func__ is orig_step_func
 
     # Confirm real diffusers AnimaAutoBlocks accepts update_components(guider=...)
-    real_pipe = model_loaders.AnimaAutoBlocks().init_pipeline()
-    real_pipe.update_components(guider=model_loaders.ClassifierFreeGuidance(guidance_scale=4.5))
+    real_pipe = anima.AnimaAutoBlocks().init_pipeline()
+    real_pipe.update_components(guider=anima.ClassifierFreeGuidance(guidance_scale=4.5))
     assert real_pipe.guider.guidance_scale == 4.5
 
 
 def test_scheduler_tracked_runners_sync_and_report_actual_total_steps(monkeypatch):
     events: list[tuple[str, object]] = []
-    monkeypatch.setattr(model_loaders, "sync_device", lambda dev: events.append(("sync", dev)))
+    monkeypatch.setattr(common, "sync_device", lambda dev: events.append(("sync", dev)))
 
     for runner, arch, requested, actual in (
-        (model_loaders._MossImageRunner(_DummyMossPipe(actual_steps=3), "cpu"), "moss_image", 5, 3),
-        (model_loaders._AnimaRunner(_DummyAnimaPipe(actual_steps=2), "cpu"), "anima", 4, 2),
+        (moss_image.MossImageRunner(_DummyMossPipe(actual_steps=3), "cpu"), "moss_image", 5, 3),
+        (anima.AnimaRunner(_DummyAnimaPipe(actual_steps=2), "cpu"), "anima", 4, 2),
     ):
         events.clear()
         runner.generate(
@@ -584,3 +585,7 @@ def test_scheduler_tracked_runners_sync_and_report_actual_total_steps(monkeypatc
             expected.extend([("sync", "cpu"), ("step", step)])
         expected.append(("status", "Decoding image…"))
         assert events == expected
+
+
+def test_pipeline_registry_matches_architectures():
+    assert set(pipelines._LOADERS) == set(models.ARCHITECTURES)
