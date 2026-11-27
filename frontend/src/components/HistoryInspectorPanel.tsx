@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 interface HistoryInspectorPanelProps {
   image: ImageMeta
   recentlyApplied: string | null
+  applicableSampler?: string | null
   onApplyField: <K extends keyof GenerateParams>(
     key: K,
     value: GenerateParams[K],
@@ -62,6 +63,7 @@ function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
 export function HistoryInspectorPanel({
   image,
   recentlyApplied,
+  applicableSampler = null,
   onApplyField,
   onApplyModel,
   onApplySize,
@@ -174,6 +176,16 @@ export function HistoryInspectorPanel({
           </p>
         </ParamCard>
 
+        {applicableSampler && (
+          <ParamCard
+            label="Sampler"
+            applied={isApplied('sampler')}
+            onApply={() => onApplyField('sampler', applicableSampler, 'sampler')}
+          >
+            <p className="text-xs font-medium">{image.sampler}</p>
+          </ParamCard>
+        )}
+
         <ParamCard
           label="Steps"
           applied={isApplied('steps')}
@@ -199,12 +211,14 @@ export function HistoryInspectorPanel({
         </ParamCard>
 
         <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
-          <div className="flex items-center justify-between gap-2">
-            <span>Sampler</span>
-            <span className="truncate font-mono text-[11px] text-foreground/80">
-              {image.sampler}
-            </span>
-          </div>
+          {!applicableSampler && (
+            <div className="flex items-center justify-between gap-2">
+              <span>Sampler</span>
+              <span className="truncate font-mono text-[11px] text-foreground/80">
+                {image.sampler}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <span>Duration</span>
             <span className="tabular-nums text-foreground/80">{image.duration_sec}s</span>

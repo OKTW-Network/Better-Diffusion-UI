@@ -46,6 +46,7 @@ class GenerateParams(BaseModel):
     height: int = Field(1024, ge=256, le=2048, multiple_of=8)
     steps: int = Field(25, ge=1, le=150)
     cfg: float = Field(7.0, ge=0, le=30)
+    sampler: str | None = None
     seed: int | None = Field(None, ge=0, lt=2**32, description="random if omitted")
 
     @model_validator(mode="after")
@@ -56,7 +57,20 @@ class GenerateParams(BaseModel):
             if v.strip()
         }
 
+        if self.sampler is not None:
+            stripped = self.sampler.strip()
+            self.sampler = stripped or None
+
         arch = models.ARCHITECTURES[self.architecture]
+        if self.sampler is not None:
+            if arch.samplers:
+                if self.sampler not in arch.samplers:
+                    raise ValueError(
+                        f"{arch.label} does not support sampler '{self.sampler}'; choose one of: {', '.join(arch.samplers)}"
+                    )
+            else:
+                raise ValueError(f"{arch.label} does not support custom samplers")
+
         mult = arch.dimension_multiple
         if self.width % mult != 0 or self.height % mult != 0:
             raise ValueError(

@@ -13,6 +13,8 @@ from . import MODELS
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "sequential"]
+SDXL_SAMPLERS: tuple[str, ...] = ("Euler a", "Euler", "DPM++ 2M Karras")
+DEFAULT_SDXL_SAMPLER = "Euler a"
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
@@ -49,6 +51,8 @@ class ArchitectureInfo(BaseModel):
     default_cfg: float
     dimension_multiple: int
     slots: list[ComponentSlot]
+    samplers: list[str] = Field(default_factory=list)
+    default_sampler: str | None = None
 
 
 class ModelsCatalog(BaseModel):
@@ -230,6 +234,8 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("sdxl", "checkpoint", "Checkpoint", "sdxl/checkpoint"),
             _slot("sdxl", "vae", "VAE", "sdxl/vae", required=False),
         ],
+        samplers=list(SDXL_SAMPLERS),
+        default_sampler=DEFAULT_SDXL_SAMPLER,
     ),
     "sdxl_split": ArchitectureInfo(
         id="sdxl_split",
@@ -244,6 +250,8 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("sdxl_split", "text_encoder_2", "Text Encoder 2 (CLIP-G)", "sdxl/text_encoder_2"),
             _slot("sdxl_split", "vae", "VAE", "sdxl/vae"),
         ],
+        samplers=list(SDXL_SAMPLERS),
+        default_sampler=DEFAULT_SDXL_SAMPLER,
     ),
     "anima": ArchitectureInfo(
         id="anima",

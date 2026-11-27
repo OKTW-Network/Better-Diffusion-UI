@@ -4,7 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from diffusers import EulerDiscreteScheduler, HeunDiscreteScheduler
+from diffusers import (
+    DPMSolverMultistepScheduler,
+    EulerAncestralDiscreteScheduler,
+    EulerDiscreteScheduler,
+    HeunDiscreteScheduler,
+)
 from PIL import Image
 
 from better_diffusion_ui import engine, jobs, main, model_downloads, pipelines, settings, store
@@ -604,6 +609,70 @@ def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
     assert "negative_prompt" not in pipe.last_kwargs
     assert "negative_prompt_embeds" not in pipe.last_kwargs
     assert "negative_pooled_prompt_embeds" not in pipe.last_kwargs
+
+
+def test_sdxl_sampler_selection_and_switching(monkeypatch):
+    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
+
+    assert isinstance(sdxl._make_scheduler("Euler a"), EulerAncestralDiscreteScheduler)
+    assert isinstance(sdxl._make_scheduler("Euler"), EulerDiscreteScheduler)
+    dpm = sdxl._make_scheduler("DPM++ 2M Karras")
+    assert isinstance(dpm, DPMSolverMultistepScheduler)
+    assert dpm.config.algorithm_type == "dpmsolver++"
+    assert dpm.config.solver_order == 2
+    assert dpm.config.use_karras_sigmas is True
+    with pytest.raises(ValueError, match="Unsupported SDXL sampler"):
+        sdxl._make_scheduler("DDIM")
+
+    initial_scheduler = sdxl._make_scheduler("Euler a")
+
+    class _DummyPipe:
+        def __init__(self) -> None:
+            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None))
+            self.scheduler = initial_scheduler
+
+        def __call__(self, **kwargs):
+            return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
+
+    pipe = _DummyPipe()
+    runner = sdxl.SDXLRunner(pipe, "cpu")
+    base = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt="cat",
+        steps=2,
+        seed=1,
+    )
+
+    _, used = runner.generate(base, on_step=lambda _: None, cancelled=lambda: False)
+    assert used == "Euler a"
+    assert pipe.scheduler is initial_scheduler
+
+    _, used = runner.generate(
+        base.model_copy(update={"sampler": "Euler"}), on_step=lambda _: None, cancelled=lambda: False
+    )
+    assert used == "Euler"
+    euler_sched = pipe.scheduler
+    assert isinstance(euler_sched, EulerDiscreteScheduler)
+
+    _, used = runner.generate(
+        base.model_copy(update={"sampler": "Euler"}), on_step=lambda _: None, cancelled=lambda: False
+    )
+    assert used == "Euler"
+    assert pipe.scheduler is euler_sched
+
+    _, used = runner.generate(
+        base.model_copy(update={"sampler": "DPM++ 2M Karras"}),
+        on_step=lambda _: None,
+        cancelled=lambda: False,
+    )
+    assert used == "DPM++ 2M Karras"
+    assert isinstance(pipe.scheduler, DPMSolverMultistepScheduler)
+    assert pipe.scheduler.config.use_karras_sigmas is True
+
+    _, used = runner.generate(base, on_step=lambda _: None, cancelled=lambda: False)
+    assert used == "Euler a"
+    assert isinstance(pipe.scheduler, EulerAncestralDiscreteScheduler)
 
 
 def _run_sync(coro):

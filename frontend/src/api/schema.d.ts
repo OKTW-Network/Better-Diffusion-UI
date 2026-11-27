@@ -168,6 +168,10 @@ export interface components {
             dimension_multiple: number;
             /** Slots */
             slots: components["schemas"]["ComponentSlot"][];
+            /** Samplers */
+            samplers?: string[];
+            /** Default Sampler */
+            default_sampler?: string | null;
         };
         /** ComponentSlot */
         ComponentSlot: {
@@ -237,6 +241,8 @@ export interface components {
              * @default 7
              */
             cfg: number;
+            /** Sampler */
+            sampler?: string | null;
             /**
              * Seed
              * @description random if omitted

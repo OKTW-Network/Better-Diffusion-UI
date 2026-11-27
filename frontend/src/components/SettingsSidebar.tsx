@@ -59,11 +59,11 @@ interface SettingsSidebarProps {
 
 const SIZE_PRESETS: Array<{ label: string; w: number; h: number }> = [
   { label: '1:1', w: 1024, h: 1024 },
-  { label: '3:4', w: 768, h: 1024 },
-  { label: '4:3', w: 1024, h: 768 },
-  { label: '9:16', w: 576, h: 1024 },
-  { label: '16:9', w: 1024, h: 576 },
-  { label: '512²', w: 512, h: 512 },
+  { label: '2:3', w: 832, h: 1216 },
+  { label: '3:2', w: 1216, h: 832 },
+  { label: '3:4', w: 896, h: 1152 },
+  { label: '9:16', w: 768, h: 1344 },
+  { label: '16:9', w: 1344, h: 768 },
 ]
 
 const CPU_OFFLOAD_OPTIONS: Array<{
@@ -332,6 +332,7 @@ export function SettingsSidebar({
                   type="button"
                   variant={active ? 'secondary' : 'outline'}
                   size="xs"
+                  title={`${preset.w} × ${preset.h}`}
                   onClick={() => onSizeChange(preset.w, preset.h)}
                   className={cn('tabular-nums', active && 'border-primary/50 font-semibold')}
                 >
@@ -395,6 +396,32 @@ export function SettingsSidebar({
             </div>
           </div>
         </section>
+
+        {activeArch?.samplers && activeArch.samplers.length > 0 && (
+          <section className={cn('grid gap-1.5', hl('sampler'))}>
+            <Label htmlFor={`${id}-sampler`} className="text-xs text-muted-foreground">
+              Sampler
+            </Label>
+            <Select
+              value={params.sampler ?? activeArch.default_sampler ?? activeArch.samplers[0]}
+              items={activeArch.samplers.map((s) => ({ value: s, label: s }))}
+              onValueChange={(v) => {
+                if (v) onChange('sampler', v)
+              }}
+            >
+              <SelectTrigger id={`${id}-sampler`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {activeArch.samplers.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </section>
+        )}
 
         <section className={cn('grid gap-2.5', hl('steps'))}>
           <div className="flex items-center justify-between gap-2">

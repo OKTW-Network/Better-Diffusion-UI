@@ -39,7 +39,32 @@ const DEFAULTS: GenerateParams = {
   height: 1024,
   steps: 25,
   cfg: 7,
+  sampler: 'Euler a',
   seed: null,
+}
+
+const LEGACY_SAMPLER_NAMES: Record<string, string> = {
+  EulerDiscreteScheduler: 'Euler',
+}
+
+function matchHistorySampler(
+  sampler: string | null | undefined,
+  arch: ArchitectureInfo | undefined,
+): string | null {
+  const samplers = arch?.samplers ?? []
+  if (!sampler || samplers.length === 0) return null
+  const normalized = LEGACY_SAMPLER_NAMES[sampler] ?? sampler
+  return samplers.includes(normalized) ? normalized : null
+}
+
+function resolveSamplerForArch(
+  sampler: string | null | undefined,
+  arch: ArchitectureInfo | undefined,
+): string | null {
+  if (!arch) return sampler ?? null
+  const samplers = arch.samplers ?? []
+  if (samplers.length === 0) return null
+  return matchHistorySampler(sampler, arch) ?? arch.default_sampler ?? samplers[0]
 }
 
 function defaultComponentForSlot(
@@ -112,7 +137,12 @@ export default function App() {
       }
     }
   }
-  const effectiveParams: GenerateParams = { ...params, components: effectiveComponents }
+  const effectiveSampler = resolveSamplerForArch(params.sampler, activeArch)
+  const effectiveParams: GenerateParams = {
+    ...params,
+    components: effectiveComponents,
+    sampler: effectiveSampler,
+  }
 
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
     setParams((p) => ({ ...p, [k]: v }))
@@ -218,6 +248,7 @@ export default function App() {
         components: nextComponents,
         steps: arch.default_steps,
         cfg: arch.default_cfg,
+        sampler: arch.default_sampler ?? null,
         width: clampDimension(p.width, arch.dimension_multiple),
         height: clampDimension(p.height, arch.dimension_multiple),
       }
@@ -244,10 +275,12 @@ export default function App() {
   }
 
   function applyModel(m: ImageMeta) {
+    const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     setParams((p) => ({
       ...p,
       architecture: m.architecture,
       components: { ...m.components },
+      sampler: resolveSamplerForArch(p.sampler, targetArch),
     }))
     triggerFeedback('model')
   }
@@ -258,6 +291,7 @@ export default function App() {
   }
 
   function applyAll(m: ImageMeta) {
+    const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     setParams((p) => ({
       ...p,
       architecture: m.architecture,
@@ -268,6 +302,7 @@ export default function App() {
       height: m.height,
       steps: m.steps,
       cfg: m.cfg,
+      sampler: resolveSamplerForArch(m.sampler, targetArch),
       seed: m.seed,
     }))
     if (m.negative_prompt.trim()) {
@@ -375,6 +410,7 @@ export default function App() {
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
+                applicableSampler={matchHistorySampler(selectedHistory.sampler, activeArch)}
                 onApplyField={applyField}
                 onApplyModel={applyModel}
                 onApplySize={applySize}
@@ -491,6 +527,7 @@ export default function App() {
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
+                applicableSampler={matchHistorySampler(selectedHistory.sampler, activeArch)}
                 onApplyField={applyField}
                 onApplyModel={applyModel}
                 onApplySize={applySize}

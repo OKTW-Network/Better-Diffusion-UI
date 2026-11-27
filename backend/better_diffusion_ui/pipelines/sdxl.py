@@ -9,6 +9,8 @@ from typing import Any
 import torch
 from diffusers import (
     AutoencoderKL,
+    DPMSolverMultistepScheduler,
+    EulerAncestralDiscreteScheduler,
     EulerDiscreteScheduler,
     StableDiffusionXLPipeline,
     UNet2DConditionModel,
@@ -236,12 +238,37 @@ def _encode_chunked_prompts(
     return result
 
 
+_BASE_SCHEDULER_CONFIG = {
+    "beta_start": 0.00085,
+    "beta_end": 0.012,
+    "beta_schedule": "scaled_linear",
+    "timestep_spacing": "leading",
+    "steps_offset": 1,
+}
+
+
+def _make_scheduler(name: str):
+    if name == "Euler a":
+        return EulerAncestralDiscreteScheduler(**_BASE_SCHEDULER_CONFIG)
+    if name == "Euler":
+        return EulerDiscreteScheduler(**_BASE_SCHEDULER_CONFIG)
+    if name == "DPM++ 2M Karras":
+        return DPMSolverMultistepScheduler(
+            **_BASE_SCHEDULER_CONFIG,
+            algorithm_type="dpmsolver++",
+            solver_order=2,
+            use_karras_sigmas=True,
+        )
+    raise ValueError(f"Unsupported SDXL sampler: {name}")
+
+
 class SDXLRunner:
     """Adapter around StableDiffusionXLPipeline adding step tracking, cancellation, and cleanup."""
 
     def __init__(self, pipe: Any, device: str) -> None:
         self.pipe = pipe
         self.device = device
+        self._active_sampler = models.DEFAULT_SDXL_SAMPLER
 
     def generate(
         self,
@@ -252,6 +279,11 @@ class SDXLRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
+        target = p.sampler or models.DEFAULT_SDXL_SAMPLER
+        if target != self._active_sampler:
+            self.pipe.scheduler = _make_scheduler(target)
+            self._active_sampler = target
+
         tracker = common.StepTracker(
             p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
         )
@@ -285,7 +317,7 @@ class SDXLRunner:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise
-        return image, type(self.pipe.scheduler).__name__
+        return image, target
 
 
 def _build_pipeline(
@@ -304,13 +336,7 @@ def _build_pipeline(
         tokenizer=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True),
         tokenizer_2=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder_2"), local_files_only=True),
         unet=unet,
-        scheduler=EulerDiscreteScheduler(
-            beta_start=0.00085,
-            beta_end=0.012,
-            beta_schedule="scaled_linear",
-            timestep_spacing="leading",
-            steps_offset=1,
-        ),
+        scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
     )
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
     return SDXLRunner(pipe, device)
