@@ -132,19 +132,9 @@ export function SettingsSidebar({
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
-  const customConfigs = (catalog?.configs ?? []).filter((c) => c !== activeArch?.default_config)
   const archItems = catalog?.architectures.length
     ? catalog.architectures.map((arch) => ({ value: arch.id, label: arch.label }))
     : [{ value: params.architecture, label: params.architecture }]
-  const configItems = [
-    { value: '', label: `Default (${activeArch?.default_config ?? params.architecture})` },
-    ...(params.config &&
-    params.config !== activeArch?.default_config &&
-    !customConfigs.includes(params.config)
-      ? [{ value: params.config, label: `${params.config} (missing)` }]
-      : []),
-    ...customConfigs.map((cfg) => ({ value: cfg, label: cfg })),
-  ]
   const activeOffload =
     CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
     CPU_OFFLOAD_OPTIONS[0]
@@ -323,28 +313,6 @@ export function SettingsSidebar({
               </div>
             )
           })}
-
-          <div className="grid gap-1">
-            <Label htmlFor={`${id}-config`} className="text-[11px] text-muted-foreground">
-              Config / Tokenizer
-            </Label>
-            <Select
-              value={params.config ?? ''}
-              items={configItems}
-              onValueChange={(v) => onChange('config', v || null)}
-            >
-              <SelectTrigger id={`${id}-config`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {configItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value} title={item.label}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         </section>
 
         <section className={cn('grid gap-2.5', hl('size'))}>

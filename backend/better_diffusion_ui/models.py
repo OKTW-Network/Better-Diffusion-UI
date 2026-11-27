@@ -1,7 +1,8 @@
-"""Local model catalog, ComfyUI-style directory layout, and path validation."""
+"""Local model catalog, per-architecture directory layout, and path validation."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -10,19 +11,11 @@ from pydantic import BaseModel, Field
 
 from . import MODELS
 
-ComponentFolder = Literal["checkpoints", "diffusion_models", "text_encoders", "vae"]
-COMPONENT_FOLDERS: tuple[ComponentFolder, ...] = (
-    "checkpoints",
-    "diffusion_models",
-    "text_encoders",
-    "vae",
-)
-CONFIGS_DIR = MODELS / "configs"
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "sequential"]
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
-MOSS_PIPELINE_SHA256 = "1dac1aca9feb1bfdfc727a401e4b67d61a505d3190706d1b7d2d784f88678b31"
+_SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -34,15 +27,16 @@ class DefaultWeightSource:
 
 
 @dataclass(frozen=True)
-class ConfigRepoSource:
+class ConfigSource:
     repo_id: str
+    files: dict[str, str]
     revision: str | None = None
 
 
 class ComponentSlot(BaseModel):
     key: str
     label: str
-    folder: ComponentFolder
+    folder: str
     required: bool = True
     default_files: list[str] = Field(default_factory=list)
 
@@ -50,7 +44,7 @@ class ComponentSlot(BaseModel):
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str
-    default_config: str
+    folder: str
     default_steps: int
     default_cfg: float
     dimension_multiple: int
@@ -60,15 +54,47 @@ class ArchitectureInfo(BaseModel):
 class ModelsCatalog(BaseModel):
     models_dir: str
     architectures: list[ArchitectureInfo]
-    files: dict[ComponentFolder, list[str]]
-    configs: list[str]
+    files: dict[str, list[str]]
 
 
-DEFAULT_CONFIG_REPOS: dict[ArchitectureId, ConfigRepoSource] = {
-    "sdxl": ConfigRepoSource("stabilityai/stable-diffusion-xl-base-1.0"),
-    "sdxl_split": ConfigRepoSource("stabilityai/stable-diffusion-xl-base-1.0"),
-    "anima": ConfigRepoSource("circlestone-labs/Anima-Base-v1.0-Diffusers"),
-    "moss_image": ConfigRepoSource("OpenMOSS-Team/MOSS-Image-SFT", revision=MOSS_CONFIG_REVISION),
+_CLIP_TOKENIZER_FILES = ("merges.txt", "special_tokens_map.json", "tokenizer_config.json", "vocab.json")
+
+CONFIG_SOURCES: dict[str, ConfigSource] = {
+    "sdxl": ConfigSource(
+        "stabilityai/stable-diffusion-xl-base-1.0",
+        {
+            "unet/config.json": "unet/config.json",
+            "text_encoder/config.json": "text_encoder/config.json",
+            **{f"text_encoder/{n}": f"tokenizer/{n}" for n in _CLIP_TOKENIZER_FILES},
+            "text_encoder_2/config.json": "text_encoder_2/config.json",
+            **{f"text_encoder_2/{n}": f"tokenizer_2/{n}" for n in _CLIP_TOKENIZER_FILES},
+            "vae/config.json": "vae/config.json",
+        },
+    ),
+    "anima": ConfigSource(
+        "circlestone-labs/Anima-Base-v1.0-Diffusers",
+        {
+            "transformer/config.json": "transformer/config.json",
+            "text_encoder/config.json": "text_encoder/config.json",
+            "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
+            "text_encoder/tokenizer_config.json": "tokenizer/tokenizer_config.json",
+            "text_encoder/t5_tokenizer/tokenizer.json": "t5_tokenizer/tokenizer.json",
+            "text_encoder/t5_tokenizer/tokenizer_config.json": "t5_tokenizer/tokenizer_config.json",
+            "vae/config.json": "vae/config.json",
+        },
+    ),
+    "moss_image": ConfigSource(
+        "OpenMOSS-Team/MOSS-Image-SFT",
+        {
+            "transformer/config.json": "transformer/config.json",
+            "text_encoder/config.json": "text_encoder/config.json",
+            "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
+            "text_encoder/tokenizer_config.json": "tokenizer/tokenizer_config.json",
+            "text_encoder/chat_template.jinja": "tokenizer/chat_template.jinja",
+            "vae/config.json": "vae/config.json",
+        },
+        revision=MOSS_CONFIG_REVISION,
+    ),
 }
 
 DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSource, ...]] = {
@@ -147,28 +173,28 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ),
     ("moss_image", "diffusion_model"): (
         DefaultWeightSource(
-            filename="moss_image_sft_bf16.safetensors",
-            repo_id="Comfy-Org/MOSS-Image",
-            repo_file="diffusion_models/moss_image_sft_bf16.safetensors",
+            filename="moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+            repo_id="OpenMOSS-Team/MOSS-Image-SFT",
+            repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
         ),
         DefaultWeightSource(
-            filename="moss_image_base_bf16.safetensors",
-            repo_id="Comfy-Org/MOSS-Image",
-            repo_file="diffusion_models/moss_image_base_bf16.safetensors",
+            filename="moss_image_base_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+            repo_id="OpenMOSS-Team/MOSS-Image-Base",
+            repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
         ),
     ),
     ("moss_image", "text_encoder"): (
         DefaultWeightSource(
-            filename="qwen3.5_9b_bf16.safetensors",
-            repo_id="Comfy-Org/MOSS-Image",
-            repo_file="text_encoders/qwen3.5_9b_bf16.safetensors",
+            filename="qwen3.5_9b_bf16/model-00001-of-00004.safetensors",
+            repo_id="OpenMOSS-Team/MOSS-Image-SFT",
+            repo_file="text_encoder/model.safetensors.index.json",
         ),
     ),
     ("moss_image", "vae"): (
         DefaultWeightSource(
             filename="flux2-vae_small.safetensors",
-            repo_id="Comfy-Org/MOSS-Image",
-            repo_file="vae/flux2-vae_small.safetensors",
+            repo_id="OpenMOSS-Team/MOSS-Image-SFT",
+            repo_file="vae/diffusion_pytorch_model.safetensors",
         ),
     ),
 }
@@ -178,7 +204,7 @@ def _slot(
     arch_id: ArchitectureId,
     key: str,
     label: str,
-    folder: ComponentFolder,
+    folder: str,
     *,
     required: bool = True,
 ) -> ComponentSlot:
@@ -196,66 +222,73 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
         id="sdxl",
         label="SDXL",
-        default_config="sdxl",
+        folder="sdxl",
         default_steps=25,
         default_cfg=7.0,
         dimension_multiple=8,
         slots=[
-            _slot("sdxl", "checkpoint", "Checkpoint", "checkpoints"),
-            _slot("sdxl", "vae", "VAE", "vae", required=False),
+            _slot("sdxl", "checkpoint", "Checkpoint", "sdxl/checkpoint"),
+            _slot("sdxl", "vae", "VAE", "sdxl/vae", required=False),
         ],
     ),
     "sdxl_split": ArchitectureInfo(
         id="sdxl_split",
         label="SDXL (Split)",
-        default_config="sdxl",
+        folder="sdxl",
         default_steps=25,
         default_cfg=7.0,
         dimension_multiple=8,
         slots=[
-            _slot("sdxl_split", "diffusion_model", "Diffusion Model (UNet)", "diffusion_models"),
-            _slot("sdxl_split", "text_encoder", "Text Encoder 1 (CLIP-L)", "text_encoders"),
-            _slot("sdxl_split", "text_encoder_2", "Text Encoder 2 (CLIP-G)", "text_encoders"),
-            _slot("sdxl_split", "vae", "VAE", "vae"),
+            _slot("sdxl_split", "diffusion_model", "Diffusion Model (UNet)", "sdxl/unet"),
+            _slot("sdxl_split", "text_encoder", "Text Encoder 1 (CLIP-L)", "sdxl/text_encoder"),
+            _slot("sdxl_split", "text_encoder_2", "Text Encoder 2 (CLIP-G)", "sdxl/text_encoder_2"),
+            _slot("sdxl_split", "vae", "VAE", "sdxl/vae"),
         ],
     ),
     "anima": ArchitectureInfo(
         id="anima",
         label="Anima",
-        default_config="anima",
+        folder="anima",
         default_steps=30,
         default_cfg=4.0,
         dimension_multiple=16,
         slots=[
-            _slot("anima", "diffusion_model", "Diffusion Model", "diffusion_models"),
-            _slot("anima", "text_encoder", "Text Encoder (Qwen3-0.6B)", "text_encoders"),
-            _slot("anima", "vae", "VAE (Qwen-Image)", "vae"),
+            _slot("anima", "diffusion_model", "Diffusion Model", "anima/transformer"),
+            _slot("anima", "text_encoder", "Text Encoder (Qwen3-0.6B)", "anima/text_encoder"),
+            _slot("anima", "vae", "VAE (Qwen-Image)", "anima/vae"),
         ],
     ),
     "moss_image": ArchitectureInfo(
         id="moss_image",
         label="MOSS-Image",
-        default_config="moss_image",
+        folder="moss_image",
         default_steps=50,
         default_cfg=3.0,
         dimension_multiple=16,
         slots=[
-            _slot("moss_image", "diffusion_model", "Diffusion Model", "diffusion_models"),
-            _slot("moss_image", "text_encoder", "Text Encoder (Qwen3.5-9B)", "text_encoders"),
-            _slot("moss_image", "vae", "VAE (FLUX.2)", "vae"),
+            _slot("moss_image", "diffusion_model", "Diffusion Model", "moss_image/transformer"),
+            _slot("moss_image", "text_encoder", "Text Encoder (Qwen3.5-9B)", "moss_image/text_encoder"),
+            _slot("moss_image", "vae", "VAE (FLUX.2)", "moss_image/vae"),
         ],
     ),
 }
 
+SLOT_FOLDERS = sorted({slot.folder for arch in ARCHITECTURES.values() for slot in arch.slots})
+
 
 def ensure_model_dirs() -> None:
-    """Create ComfyUI-style component directories and default config folders inside data/models."""
-    MODELS.mkdir(parents=True, exist_ok=True)
-    for folder in COMPONENT_FOLDERS:
+    """Create every architecture's component folders inside data/models."""
+    for folder in SLOT_FOLDERS:
         (MODELS / folder).mkdir(parents=True, exist_ok=True)
-    CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
-    for config_name in {arch.default_config for arch in ARCHITECTURES.values()}:
-        (CONFIGS_DIR / config_name).mkdir(parents=True, exist_ok=True)
+
+
+def shard_paths(path: Path) -> list[Path]:
+    """Return every file of a sharded set named like model-00001-of-00004.safetensors, or just path."""
+    m = _SHARD_RE.match(path.name)
+    if not m:
+        return [path]
+    prefix, count = m.group(1), int(m.group(3))
+    return [path.with_name(f"{prefix}-{k:05d}-of-{count:05d}.safetensors") for k in range(1, count + 1)]
 
 
 def _scan_safetensors(folder: Path) -> list[str]:
@@ -265,6 +298,9 @@ def _scan_safetensors(folder: Path) -> list[str]:
     for p in folder.rglob("*"):
         if not p.is_file() or p.suffix.lower() != ".safetensors":
             continue
+        shard = _SHARD_RE.match(p.name)
+        if shard and int(shard.group(2)) != 1:
+            continue
         rel = p.relative_to(folder)
         if any(part.startswith(".") for part in rel.parts):
             continue
@@ -273,21 +309,12 @@ def _scan_safetensors(folder: Path) -> list[str]:
 
 
 def catalog() -> ModelsCatalog:
-    """Ensure model folders exist and return architectures, discovered .safetensors files, and configs."""
+    """Ensure model folders exist and return architectures and discovered .safetensors files."""
     ensure_model_dirs()
-    files: dict[ComponentFolder, list[str]] = {
-        folder: _scan_safetensors(MODELS / folder) for folder in COMPONENT_FOLDERS
-    }
-    configs = (
-        sorted(p.name for p in CONFIGS_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
-        if CONFIGS_DIR.is_dir()
-        else []
-    )
     return ModelsCatalog(
         models_dir=str(MODELS),
         architectures=list(ARCHITECTURES.values()),
-        files=files,
-        configs=configs,
+        files={folder: _scan_safetensors(MODELS / folder) for folder in SLOT_FOLDERS},
     )
 
 
@@ -307,15 +334,7 @@ def validate_safetensors_relpath(relpath: str) -> str:
     return clean
 
 
-def validate_config_name(name: str) -> str:
-    """Validate a config directory name under data/models/configs."""
-    clean = name.strip()
-    if not clean or clean in (".", "..") or clean.startswith(".") or any(c in clean for c in ("/", "\\", ":")):
-        raise ValueError(f"invalid config name: {name}")
-    return clean
-
-
-def _component_target(folder: ComponentFolder, relpath: str) -> tuple[str, Path]:
+def _component_target(folder: str, relpath: str) -> tuple[str, Path]:
     clean = validate_safetensors_relpath(relpath)
     base = (MODELS / folder).resolve()
     target = (base / clean).resolve()
@@ -364,24 +383,3 @@ def resolve_components(
         else:
             raise FileNotFoundError(f"safetensors file not found in {slot.folder}: {clean}")
     return resolved
-
-
-def is_default_config(arch: ArchitectureInfo, config_name: str | None) -> bool:
-    """Return True if config_name selects the architecture's built-in default config folder."""
-    return config_name is None or not config_name.strip() or config_name.strip() == arch.default_config
-
-
-def resolve_config_dir(architecture: ArchitectureId, config_name: str | None) -> Path:
-    """Validate the target config directory (without downloading default configs)."""
-    arch = ARCHITECTURES[architecture]
-    ensure_model_dirs()
-    if is_default_config(arch, config_name):
-        return CONFIGS_DIR / arch.default_config
-    assert config_name is not None
-    clean = validate_config_name(config_name)
-    target = (CONFIGS_DIR / clean).resolve()
-    if not target.is_relative_to(CONFIGS_DIR.resolve()):
-        raise ValueError(f"invalid config name: {config_name}")
-    if not target.is_dir():
-        raise FileNotFoundError(f"custom config folder not found in configs: {clean}")
-    return target

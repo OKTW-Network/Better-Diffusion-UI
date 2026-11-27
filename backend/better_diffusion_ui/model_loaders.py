@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import importlib.util
-import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,12 +30,10 @@ from diffusers.loaders.single_file_utils import (
 from diffusers.models import AnimaTextConditioner
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
 from PIL import Image
-from safetensors import safe_open
 from safetensors.torch import load_file
 from transformers import (
     AutoConfig,
     AutoModel,
-    AutoTokenizer,
     CLIPTextConfig,
     CLIPTextModel,
     CLIPTextModelWithProjection,
@@ -50,15 +45,14 @@ from transformers import (
 )
 
 from . import models
+from . import pipeline_moss_image as moss_mod
 
 
 def load_safetensors(path: Path) -> dict[str, torch.Tensor]:
-    return load_file(str(path), device="cpu")
-
-
-def _safetensors_keys(path: Path) -> set[str]:
-    with safe_open(str(path), framework="pt", device="cpu") as f:
-        return set(f.keys())
+    state_dict: dict[str, torch.Tensor] = {}
+    for shard in models.shard_paths(path):
+        state_dict.update(load_file(str(shard), device="cpu"))
+    return state_dict
 
 
 def _strip_any_prefix(key: str, prefixes: tuple[str, ...]) -> str:
@@ -235,18 +229,15 @@ def _instantiate_and_load(
     )
 
 
-def _load_sdxl_vae(vae_path: Path, vae_config_dir: Path, dtype: torch.dtype) -> AutoencoderKL:
-    keys = _safetensors_keys(vae_path)
-    if "encoder.down_blocks.0.resnets.0.conv1.weight" in keys:
+def _load_sdxl_vae(raw_sd: dict[str, torch.Tensor], vae_config_dir: Path, dtype: torch.dtype) -> AutoencoderKL:
+    if "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd:
         return _instantiate_and_load(
             lambda: AutoencoderKL.from_config(str(vae_config_dir)),
-            load_safetensors(vae_path),
+            raw_sd,
             dtype,
             "SDXL VAE",
         )
-    return AutoencoderKL.from_single_file(
-        str(vae_path), config=str(vae_config_dir), local_files_only=True, dtype=dtype
-    )
+    return AutoencoderKL.from_single_file(raw_sd, config=str(vae_config_dir), local_files_only=True, dtype=dtype)
 
 
 def _adapt_clip_l_state_dict(
@@ -271,17 +262,18 @@ def _adapt_clip_l_state_dict(
     return adapted
 
 
-def _load_sdxl_clip_l(path: Path, config_dir: Path, dtype: torch.dtype) -> CLIPTextModel:
+def _load_sdxl_clip_l(raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype) -> CLIPTextModel:
     cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
     with init_empty_weights():
         model = CLIPTextModel(cfg)
-    sd = _adapt_clip_l_state_dict(load_safetensors(path), set(model.state_dict().keys()))
+    sd = _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys()))
     return _load_into_empty_model(model, sd, dtype, "SDXL CLIP-L")
 
 
-def _load_sdxl_clip_g(path: Path, config_dir: Path, dtype: torch.dtype) -> CLIPTextModelWithProjection:
+def _load_sdxl_clip_g(
+    raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype
+) -> CLIPTextModelWithProjection:
     cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
-    raw_sd = load_safetensors(path)
 
     with init_empty_weights():
         model = CLIPTextModelWithProjection(cfg)
@@ -318,17 +310,17 @@ def _load_sdxl_clip_g(path: Path, config_dir: Path, dtype: torch.dtype) -> CLIPT
     return _load_into_empty_model(model, sd, dtype, "SDXL CLIP-G")
 
 
-def _load_sdxl_unet(path: Path, unet_config_dir: Path, dtype: torch.dtype) -> UNet2DConditionModel:
-    keys = _safetensors_keys(path)
-    if "down_blocks.0.resnets.0.conv1.weight" in keys:
+def _load_sdxl_unet(
+    raw_sd: dict[str, torch.Tensor], unet_config_dir: Path, dtype: torch.dtype
+) -> UNet2DConditionModel:
+    if "down_blocks.0.resnets.0.conv1.weight" in raw_sd:
         return _instantiate_and_load(
             lambda: UNet2DConditionModel.from_config(str(unet_config_dir)),
-            load_safetensors(path),
+            raw_sd,
             dtype,
             "SDXL UNet",
         )
 
-    raw_sd = load_safetensors(path)
     if not any(k.startswith("model.diffusion_model.") for k in raw_sd):
         raw_sd = {
             f"model.diffusion_model.{_strip_any_prefix(k, ('diffusion_model.',))}": v
@@ -339,6 +331,34 @@ def _load_sdxl_unet(path: Path, unet_config_dir: Path, dtype: torch.dtype) -> UN
     )
 
 
+def _sdxl_pipeline(
+    unet: UNet2DConditionModel,
+    text_encoder: CLIPTextModel,
+    text_encoder_2: CLIPTextModelWithProjection,
+    vae: AutoencoderKL,
+    config_dir: Path,
+    device: str,
+    offload: models.CpuOffloadMode,
+) -> StableDiffusionXLPipeline:
+    pipe = StableDiffusionXLPipeline(
+        vae=vae,
+        text_encoder=text_encoder,
+        text_encoder_2=text_encoder_2,
+        tokenizer=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True),
+        tokenizer_2=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder_2"), local_files_only=True),
+        unet=unet,
+        scheduler=EulerDiscreteScheduler(
+            beta_start=0.00085,
+            beta_end=0.012,
+            beta_schedule="scaled_linear",
+            timestep_spacing="leading",
+            steps_offset=1,
+        ),
+    )
+    _apply_diffusion_pipeline_offload(pipe, device, offload)
+    return pipe
+
+
 def load_sdxl(
     paths: dict[str, Path],
     config_dir: Path,
@@ -346,17 +366,16 @@ def load_sdxl(
     device: str,
     offload: models.CpuOffloadMode = "off",
 ) -> StableDiffusionXLPipeline:
-    vae = _load_sdxl_vae(paths["vae"], config_dir / "vae", dtype) if "vae" in paths else None
-    extra = {"vae": vae} if vae is not None else {}
-    pipe = StableDiffusionXLPipeline.from_single_file(
-        str(paths["checkpoint"]),
-        config=str(config_dir),
-        local_files_only=True,
-        dtype=dtype,
-        **extra,
+    ckpt = load_safetensors(paths["checkpoint"])
+    return _sdxl_pipeline(
+        _load_sdxl_unet(ckpt, config_dir / "unet", dtype),
+        _load_sdxl_clip_l(ckpt, config_dir / "text_encoder", dtype),
+        _load_sdxl_clip_g(ckpt, config_dir / "text_encoder_2", dtype),
+        _load_sdxl_vae(load_safetensors(paths["vae"]) if "vae" in paths else ckpt, config_dir / "vae", dtype),
+        config_dir,
+        device,
+        offload,
     )
-    _apply_diffusion_pipeline_offload(pipe, device, offload)
-    return pipe
 
 
 def load_sdxl_split(
@@ -366,25 +385,15 @@ def load_sdxl_split(
     device: str,
     offload: models.CpuOffloadMode = "off",
 ) -> StableDiffusionXLPipeline:
-    unet = _load_sdxl_unet(paths["diffusion_model"], config_dir / "unet", dtype)
-    text_encoder = _load_sdxl_clip_l(paths["text_encoder"], config_dir / "text_encoder", dtype)
-    text_encoder_2 = _load_sdxl_clip_g(paths["text_encoder_2"], config_dir / "text_encoder_2", dtype)
-    vae = _load_sdxl_vae(paths["vae"], config_dir / "vae", dtype)
-    tokenizer = CLIPTokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
-    tokenizer_2 = CLIPTokenizer.from_pretrained(str(config_dir / "tokenizer_2"), local_files_only=True)
-    scheduler = EulerDiscreteScheduler.from_pretrained(str(config_dir / "scheduler"), local_files_only=True)
-
-    pipe = StableDiffusionXLPipeline(
-        vae=vae,
-        text_encoder=text_encoder,
-        text_encoder_2=text_encoder_2,
-        tokenizer=tokenizer,
-        tokenizer_2=tokenizer_2,
-        unet=unet,
-        scheduler=scheduler,
+    return _sdxl_pipeline(
+        _load_sdxl_unet(load_safetensors(paths["diffusion_model"]), config_dir / "unet", dtype),
+        _load_sdxl_clip_l(load_safetensors(paths["text_encoder"]), config_dir / "text_encoder", dtype),
+        _load_sdxl_clip_g(load_safetensors(paths["text_encoder_2"]), config_dir / "text_encoder_2", dtype),
+        _load_sdxl_vae(load_safetensors(paths["vae"]), config_dir / "vae", dtype),
+        config_dir,
+        device,
+        offload,
     )
-    _apply_diffusion_pipeline_offload(pipe, device, offload)
-    return pipe
 
 
 def set_vae_tiling(vae: Any, tile: int | None) -> None:
@@ -567,7 +576,7 @@ def load_anima(
         "Anima Transformer",
     )
     text_conditioner = _instantiate_and_load(
-        lambda: AnimaTextConditioner.from_config(str(config_dir / "text_conditioner")),
+        AnimaTextConditioner,
         conditioner_sd,
         dtype,
         "Anima Text Conditioner",
@@ -588,11 +597,11 @@ def load_anima(
         "Anima VAE",
     )
 
-    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
-    t5_tokenizer = T5TokenizerFast.from_pretrained(str(config_dir / "t5_tokenizer"), local_files_only=True)
-    scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(
-        str(config_dir / "scheduler"), local_files_only=True
+    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    t5_tokenizer = T5TokenizerFast.from_pretrained(
+        str(config_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
+    scheduler = FlowMatchEulerDiscreteScheduler(shift=3.0)
 
     pipe = AnimaAutoBlocks().init_pipeline()
     pipe.update_components(
@@ -606,34 +615,6 @@ def load_anima(
     )
     hooks = _apply_anima_offload(pipe, device, offload)
     return _AnimaRunner(pipe, device, offload_hooks=hooks)
-
-
-def _import_moss_module(config_dir: Path):
-    pipeline_file = config_dir / "pipeline_moss_image.py"
-    if not pipeline_file.is_file():
-        raise FileNotFoundError(f"missing pipeline_moss_image.py in config folder: {config_dir}")
-
-    digest = hashlib.sha256(pipeline_file.read_bytes()).hexdigest()
-    if digest != models.MOSS_PIPELINE_SHA256:
-        raise ValueError(
-            f"pipeline_moss_image.py checksum mismatch ({digest}); refusing to execute unverified code"
-        )
-
-    mod_name = f"better_diffusion_ui._dynamic_moss_{digest[:16]}"
-    if mod_name in sys.modules:
-        return sys.modules[mod_name]
-
-    spec = importlib.util.spec_from_file_location(mod_name, str(pipeline_file))
-    if spec is None or spec.loader is None:
-        raise ImportError(f"could not load module spec from {pipeline_file}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        sys.modules.pop(mod_name, None)
-        raise
-    return module
 
 
 def _clear_unused_vlm_heads(model: Any, raw_sd: dict[str, torch.Tensor]) -> None:
@@ -744,8 +725,6 @@ def load_moss_image(
     device: str,
     offload: models.CpuOffloadMode = "off",
 ) -> _MossImageRunner:
-    moss_mod = _import_moss_module(config_dir)
-
     with init_empty_weights():
         transformer = moss_mod.MOSSImageTransformer.from_config(str(config_dir / "transformer"))
     transformer = _load_into_empty_model(
@@ -787,10 +766,8 @@ def load_moss_image(
         "MOSS-Image FLUX.2 VAE",
     )
 
-    tokenizer = AutoTokenizer.from_pretrained(str(config_dir / "tokenizer"), local_files_only=True)
-    scheduler = moss_mod.MOSSImageScheduler.from_pretrained(
-        str(config_dir / "scheduler"), local_files_only=True
-    )
+    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    scheduler = moss_mod.MOSSImageScheduler()
 
     pipe = moss_mod.MOSSImagePipeline(
         transformer=transformer,

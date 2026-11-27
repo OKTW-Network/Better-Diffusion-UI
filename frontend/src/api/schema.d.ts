@@ -158,8 +158,8 @@ export interface components {
             id: "sdxl" | "sdxl_split" | "anima" | "moss_image";
             /** Label */
             label: string;
-            /** Default Config */
-            default_config: string;
+            /** Folder */
+            folder: string;
             /** Default Steps */
             default_steps: number;
             /** Default Cfg */
@@ -175,11 +175,8 @@ export interface components {
             key: string;
             /** Label */
             label: string;
-            /**
-             * Folder
-             * @enum {string}
-             */
-            folder: "checkpoints" | "diffusion_models" | "text_encoders" | "vae";
+            /** Folder */
+            folder: string;
             /**
              * Required
              * @default true
@@ -213,8 +210,6 @@ export interface components {
             components?: {
                 [key: string]: string;
             };
-            /** Config */
-            config?: string | null;
             /** Prompt */
             prompt: string;
             /**
@@ -270,8 +265,6 @@ export interface components {
             components: {
                 [key: string]: string;
             };
-            /** Config */
-            config?: string | null;
             /** Prompt */
             prompt: string;
             /** Negative Prompt */
@@ -330,8 +323,6 @@ export interface components {
             files: {
                 [key: string]: string[];
             };
-            /** Configs */
-            configs: string[];
         };
         /** SystemSettings */
         SystemSettings: {

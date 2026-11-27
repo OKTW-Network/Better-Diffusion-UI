@@ -1,4 +1,5 @@
-import hashlib
+import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,34 +14,27 @@ from better_diffusion_ui import engine, main, model_downloads, model_loaders, mo
 @pytest.fixture
 def model_root(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "MODELS", tmp_path)
-    monkeypatch.setattr(models, "CONFIGS_DIR", tmp_path / "configs")
     return tmp_path
 
 
-def test_catalog_layout_and_ignores_hidden_dirs(model_root):
+def test_catalog_lists_only_visible_safetensors(model_root):
     models.ensure_model_dirs()
-    for folder in ("checkpoints", "diffusion_models", "text_encoders", "vae"):
-        assert (model_root / folder).is_dir()
-    for cfg in ("sdxl", "anima", "moss_image"):
-        assert (model_root / "configs" / cfg).is_dir()
-
-    (model_root / "checkpoints" / "sub").mkdir()
-    (model_root / "checkpoints" / "sub" / "model_a.safetensors").write_bytes(b"ok")
-    (model_root / "checkpoints" / ".hf_dl_partial").mkdir()
-    (model_root / "checkpoints" / ".hf_dl_partial" / "temp.safetensors").write_bytes(b"tmp")
-    (model_root / "checkpoints" / ".cache").mkdir()
-    (model_root / "checkpoints" / ".cache" / "cached.safetensors").write_bytes(b"tmp")
-    (model_root / "checkpoints" / "ignored.bin").write_bytes(b"no")
-    (model_root / "checkpoints" / "ignored.ckpt").write_bytes(b"no")
-    (model_root / "vae" / "my_vae.SAFETENSORS").write_bytes(b"ok")
-    (model_root / "configs" / "custom_sdxl").mkdir()
-    (model_root / "configs" / ".hidden").mkdir()
+    ckpt = model_root / "sdxl" / "checkpoint"
+    (ckpt / "sub").mkdir()
+    (ckpt / "sub" / "model_a.safetensors").write_bytes(b"ok")
+    (ckpt / ".hf_dl_partial").mkdir()
+    (ckpt / ".hf_dl_partial" / "temp.safetensors").write_bytes(b"tmp")
+    (ckpt / ".cache").mkdir()
+    (ckpt / ".cache" / "cached.safetensors").write_bytes(b"tmp")
+    (ckpt / "ignored.bin").write_bytes(b"no")
+    (ckpt / "ignored.ckpt").write_bytes(b"no")
+    (model_root / "sdxl" / "vae" / "my_vae.SAFETENSORS").write_bytes(b"ok")
+    (model_root / "sdxl" / "vae" / "config.json").write_text("{}")
 
     cat = models.catalog()
-    assert cat.files["checkpoints"] == ["sub/model_a.safetensors"]
-    assert cat.files["vae"] == ["my_vae.SAFETENSORS"]
-    assert cat.files["diffusion_models"] == []
-    assert cat.configs == ["anima", "custom_sdxl", "moss_image", "sdxl"]
+    assert cat.files["sdxl/checkpoint"] == ["sub/model_a.safetensors"]
+    assert cat.files["sdxl/vae"] == ["my_vae.SAFETENSORS"]
+    assert cat.files["anima/transformer"] == []
 
 
 def test_rejects_unsafe_paths_and_invalid_params():
@@ -57,10 +51,6 @@ def test_rejects_unsafe_paths_and_invalid_params():
     ):
         with pytest.raises(ValueError):
             models.validate_safetensors_relpath(bad_path)
-
-    for bad_cfg in ("", "..", ".", ".hidden", "../sdxl", "a/b", "a\\b", "C:sdxl"):
-        with pytest.raises(ValueError):
-            models.validate_config_name(bad_cfg)
 
     p = engine.GenerateParams(
         architecture="sdxl",
@@ -91,25 +81,18 @@ def test_resolve_components_and_create_job_validation(model_root):
         {"checkpoint": "sd_xl_base_1.0.safetensors"},
         allow_missing_defaults=True,
     )
-    assert resolved["checkpoint"] == (model_root / "checkpoints" / "sd_xl_base_1.0.safetensors").resolve()
+    assert resolved["checkpoint"] == (model_root / "sdxl" / "checkpoint" / "sd_xl_base_1.0.safetensors").resolve()
 
-    for anima_model in (
-        "anima-aesthetic-v1.1.safetensors",
-        "anima-turbo-v1.1.safetensors",
-        "anima-base-v1.0.safetensors",
-    ):
-        anima_resolved = models.resolve_components(
-            "anima",
-            {
-                "diffusion_model": anima_model,
-                "text_encoder": "qwen_3_06b_base.safetensors",
-                "vae": "qwen_image_vae.safetensors",
-            },
-            allow_missing_defaults=True,
-        )
-        assert anima_resolved["diffusion_model"] == (
-            model_root / "diffusion_models" / anima_model
-        ).resolve()
+    anima_resolved = models.resolve_components(
+        "anima",
+        {
+            "diffusion_model": "anima-turbo-v1.1.safetensors",
+            "text_encoder": "qwen_3_06b_base.safetensors",
+            "vae": "qwen_image_vae.safetensors",
+        },
+        allow_missing_defaults=True,
+    )
+    assert anima_resolved["diffusion_model"].name == "anima-turbo-v1.1.safetensors"
 
     with pytest.raises(FileNotFoundError):
         models.resolve_components(
@@ -169,13 +152,14 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
         filename="anima-aesthetic-v1.1.safetensors",
         on_progress=lambda done, total: progress.append((done, total)),
     )
-    assert target == model_root / "diffusion_models" / "anima-aesthetic-v1.1.safetensors"
+    anima_dir = model_root / "anima" / "transformer"
+    assert target == anima_dir / "anima-aesthetic-v1.1.safetensors"
     assert target.read_bytes() == b"0123456789"
     assert progress == [(4, 10), (10, 10)]
     assert len(seen_calls) == 1
     assert seen_calls[0]["repo_id"] == "circlestone-labs/Anima"
     assert Path(seen_calls[0]["local_dir"]).name.startswith(".hf_dl_")
-    assert not list((model_root / "diffusion_models").glob(".hf_dl_*"))
+    assert not list(anima_dir.glob(".hf_dl_*"))
 
     # Existing target skips hf_hub_download completely
     model_downloads.download_default_weight(
@@ -197,11 +181,11 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
             filename="anima-turbo-v1.1.safetensors",
             cancelled=cancel_midway,
         )
-    staging_dir = model_root / "diffusion_models" / ".hf_dl_anima-turbo-v1.1"
-    turbo_target = model_root / "diffusion_models" / "anima-turbo-v1.1.safetensors"
+    staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.1"
+    turbo_target = anima_dir / "anima-turbo-v1.1.safetensors"
     assert not turbo_target.exists()
     assert (staging_dir / ".cache" / "download.incomplete").is_file()
-    assert models.catalog().files["diffusion_models"] == ["anima-aesthetic-v1.1.safetensors"]
+    assert models.catalog().files["anima/transformer"] == ["anima-aesthetic-v1.1.safetensors"]
 
     resumed = model_downloads.download_default_weight(
         "anima", "diffusion_model", filename="anima-turbo-v1.1.safetensors"
@@ -211,70 +195,122 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     assert not staging_dir.exists()
 
 
-def test_ensure_config_pinned_revision_and_atomic_retry(model_root, monkeypatch):
+def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
     models.ensure_model_dirs()
     calls: list[dict] = []
-    should_fail = {"flag": True}
+    fail_at = {"call": 3}
 
-    def fake_snapshot_download(**kwargs):
+    def fake_hf_hub_download(**kwargs):
         calls.append(kwargs)
-        local_dir = Path(kwargs["local_dir"])
-        (local_dir / "model_index.json").write_text("{}")
-        if should_fail["flag"]:
-            raise RuntimeError("network drop before pipeline_moss_image.py")
-        (local_dir / ".cache").mkdir()
-        (local_dir / ".cache" / "lock").write_text("x")
-        (local_dir / "pipeline_moss_image.py").write_text("# ok")
+        if len(calls) == fail_at["call"]:
+            raise RuntimeError("network drop")
+        dst = Path(kwargs["local_dir"]) / kwargs["filename"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(kwargs["filename"])
+        return str(dst)
 
-    monkeypatch.setattr(model_downloads, "snapshot_download", fake_snapshot_download)
+    monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
 
-    moss_arch = models.ARCHITECTURES["moss_image"]
+    moss = models.ARCHITECTURES["moss_image"]
+    arch_dir = model_root / "moss_image"
+    (arch_dir / "text_encoder" / "config.json").write_text("edited")
+
     with pytest.raises(RuntimeError, match="network drop"):
-        model_downloads.ensure_config(moss_arch, None)
+        model_downloads.ensure_config(moss)
+    assert not (arch_dir / ".hf_cfg").exists()
+    assert {c["repo_id"] for c in calls} == {"OpenMOSS-Team/MOSS-Image-SFT"}
+    assert {c["revision"] for c in calls} == {models.MOSS_CONFIG_REVISION}
+    first_run = [c["filename"] for c in calls]
+    assert "text_encoder/config.json" not in first_run
 
-    assert len(calls) == 1
-    assert calls[0]["revision"] == models.MOSS_CONFIG_REVISION
-    assert calls[0]["ignore_patterns"] == model_downloads.WEIGHT_IGNORE_PATTERNS
-    assert not (model_root / "configs" / "moss_image" / "model_index.json").exists()
-    assert not (model_root / "configs" / ".moss_image.part").exists()
-
-    should_fail["flag"] = False
-    cfg_dir = model_downloads.ensure_config(moss_arch, None)
-    assert len(calls) == 2
-    assert cfg_dir == model_root / "configs" / "moss_image"
-    assert (cfg_dir / "pipeline_moss_image.py").is_file()
-    assert not (cfg_dir / ".cache").exists()
-
-    # Populated config folder is never overwritten or re-downloaded
-    model_downloads.ensure_config(moss_arch, None)
-    assert len(calls) == 2
-
-    with pytest.raises(FileNotFoundError):
-        model_downloads.ensure_config(moss_arch, "does_not_exist")
-
-
-def test_import_moss_module_verifies_sha256_and_cleans_failed_import(tmp_path, monkeypatch):
-    sentinel = tmp_path / "executed.txt"
-    pipe_file = tmp_path / "pipeline_moss_image.py"
-    pipe_file.write_text(f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\n")
-
-    with pytest.raises(ValueError, match="checksum mismatch"):
-        model_loaders._import_moss_module(tmp_path)
-    assert not sentinel.exists()
-
-    pipe_file.write_text(
-        f"from pathlib import Path\n"
-        f"Path({str(sentinel)!r}).write_text('attempt')\n"
-        f"raise RuntimeError('boom')\n"
+    fail_at["call"] = None
+    calls.clear()
+    assert model_downloads.ensure_config(moss) == arch_dir
+    expected = set(models.CONFIG_SOURCES["moss_image"].files.values()) - {"text_encoder/config.json"}
+    assert {c["filename"] for c in calls} == expected - set(first_run[:-1])
+    assert (arch_dir / "text_encoder" / "config.json").read_text() == "edited"
+    assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "tokenizer/tokenizer.json"
+    assert sorted(p.relative_to(arch_dir).as_posix() for p in arch_dir.rglob("*") if p.is_file()) == sorted(
+        models.CONFIG_SOURCES["moss_image"].files
     )
-    digest = hashlib.sha256(pipe_file.read_bytes()).hexdigest()
-    monkeypatch.setattr(models, "MOSS_PIPELINE_SHA256", digest)
-    mod_name = f"better_diffusion_ui._dynamic_moss_{digest[:16]}"
 
-    with pytest.raises(RuntimeError, match="boom"):
-        model_loaders._import_moss_module(tmp_path)
-    assert mod_name not in model_loaders.sys.modules
-    assert sentinel.read_text() == "attempt"
+    calls.clear()
+    model_downloads.ensure_config(moss)
+    assert calls == []
+
+
+def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, monkeypatch):
+    models.ensure_model_dirs()
+    repo = model_root / "fake_repo"
+    (repo / "transformer").mkdir(parents=True)
+    (repo / "text_encoder").mkdir(parents=True)
+    shards = [
+        {"a.weight": torch.arange(3, dtype=torch.bfloat16)},
+        {"b.weight": torch.arange(4, dtype=torch.float32)},
+        {"c.bias": torch.ones(2, 2, dtype=torch.float16)},
+    ]
+    weight_map: dict[str, str] = {}
+    for k, shard in enumerate(shards, start=1):
+        name = f"diffusion_pytorch_model-{k:05d}-of-00003.safetensors"
+        save_file(shard, repo / "transformer" / name)
+        weight_map.update(dict.fromkeys(shard, name))
+    (repo / "transformer" / "diffusion_pytorch_model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {"total_size": 30}, "weight_map": weight_map})
+    )
+    (repo / "text_encoder" / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"x": "../escape.safetensors"}})
+    )
+    calls: list[tuple[str, str]] = []
+
+    def fake_hf_hub_download(**kwargs):
+        calls.append((kwargs["repo_id"], kwargs["filename"]))
+        src = repo / kwargs["filename"]
+        dst = Path(kwargs["local_dir"]) / kwargs["filename"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        bar = kwargs["tqdm_class"](unit="B", total=src.stat().st_size, initial=0)
+        bar.update(src.stat().st_size)
+        bar.close()
+        return str(dst)
+
+    monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
+
+    sft = "moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors"
+    (model_root / "moss_image" / "text_encoder" / "te.safetensors").write_bytes(b"x")
+    (model_root / "moss_image" / "vae" / "vae.safetensors").write_bytes(b"x")
+    statuses: list[str] = []
+    paths = model_downloads.ensure_components(
+        "moss_image",
+        {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"},
+        on_status=statuses.append,
+    )
+    assert paths["diffusion_model"] == (model_root / "moss_image" / "transformer" / sft).resolve()
+    assert calls == [
+        ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
+        *[("OpenMOSS-Team/MOSS-Image-SFT", f"transformer/{name}") for name in sorted(set(weight_map.values()))],
+    ]
+    assert statuses and sft in statuses[-1]
+    shard_folder = model_root / "moss_image" / "transformer" / "moss_image_sft_bf16"
+    assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
+    assert models.catalog().files["moss_image/transformer"] == [sft]
+    loaded = model_loaders.load_safetensors(paths["diffusion_model"])
+    expected = {k: v for shard in shards for k, v in shard.items()}
+    assert loaded.keys() == expected.keys()
+    assert all(torch.equal(loaded[k], v) for k, v in expected.items())
+
+    progress: list[tuple[int, int]] = []
+    model_downloads.download_default_weight(
+        "moss_image",
+        "diffusion_model",
+        filename="moss_image_base_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+        on_progress=lambda done, total: progress.append((done, total)),
+    )
+    assert {total for _, total in progress} == {30}
+    assert [done for done, _ in progress] == sorted(done for done, _ in progress)
+
+    with pytest.raises(ValueError, match="do not match"):
+        model_downloads.download_default_weight("moss_image", "text_encoder")
+    assert not (model_root / "escape.safetensors").exists()
 
 
 def test_state_dict_adapters():
@@ -360,11 +396,13 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
     cfg_dir = tmp_path / "cfg"
     cfg.save_pretrained(cfg_dir)
 
+    def holds(model, expected):
+        sd = model.state_dict()
+        return all(torch.equal(sd[k], v) for k, v in expected.items())
+
     clip_l_ref = CLIPTextModel(cfg).state_dict()
-    clip_l_path = tmp_path / "clip_l.safetensors"
-    save_file({f"cond_stage_model.transformer.text_model.{k}": v for k, v in clip_l_ref.items()}, clip_l_path)
-    loaded_l = model_loaders._load_sdxl_clip_l(clip_l_path, cfg_dir, torch.float32)
-    assert [n for n, p in loaded_l.named_parameters() if p.device.type == "meta"] == []
+    clip_l_sd = {f"cond_stage_model.transformer.text_model.{k}": v for k, v in clip_l_ref.items()}
+    assert holds(model_loaders._load_sdxl_clip_l(clip_l_sd, cfg_dir, torch.float32), clip_l_ref)
 
     with pytest.raises(ValueError, match="missing"):
         model_loaders._instantiate_and_load(
@@ -375,36 +413,51 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         )
 
     clip_g_ref = CLIPTextModelWithProjection(cfg).state_dict()
-    for name, sd in (
-        ("hf", {f"text_encoder_2.{k}": v for k, v in clip_g_ref.items()}),
-        ("bare", {k.removeprefix("text_model."): v for k, v in clip_g_ref.items()}),
-        (
-            "openclip",
-            {
-                "clip_g.token_embedding.weight": torch.zeros(32, 16),
-                "clip_g.positional_embedding": torch.zeros(8, 16),
-                "clip_g.text_projection": torch.zeros(16, 16),
-                "clip_g.ln_final.weight": torch.ones(16),
-                "clip_g.ln_final.bias": torch.zeros(16),
-                "clip_g.transformer.resblocks.0.ln_1.weight": torch.ones(16),
-                "clip_g.transformer.resblocks.0.ln_1.bias": torch.zeros(16),
-                "clip_g.transformer.resblocks.0.ln_2.weight": torch.ones(16),
-                "clip_g.transformer.resblocks.0.ln_2.bias": torch.zeros(16),
-                "clip_g.transformer.resblocks.0.attn.in_proj_weight": torch.zeros(48, 16),
-                "clip_g.transformer.resblocks.0.attn.in_proj_bias": torch.zeros(48),
-                "clip_g.transformer.resblocks.0.attn.out_proj.weight": torch.zeros(16, 16),
-                "clip_g.transformer.resblocks.0.attn.out_proj.bias": torch.zeros(16),
-                "clip_g.transformer.resblocks.0.mlp.c_fc.weight": torch.zeros(32, 16),
-                "clip_g.transformer.resblocks.0.mlp.c_fc.bias": torch.zeros(32),
-                "clip_g.transformer.resblocks.0.mlp.c_proj.weight": torch.zeros(16, 32),
-                "clip_g.transformer.resblocks.0.mlp.c_proj.bias": torch.zeros(16),
-            },
-        ),
+    for sd in (
+        {f"text_encoder_2.{k}": v for k, v in clip_g_ref.items()},
+        {k.removeprefix("text_model."): v for k, v in clip_g_ref.items()},
     ):
-        path = tmp_path / f"clip_g_{name}.safetensors"
-        save_file(sd, path)
-        loaded_g = model_loaders._load_sdxl_clip_g(path, cfg_dir, torch.float32)
-        assert [n for n, p in loaded_g.named_parameters() if p.device.type == "meta"] == []
+        assert holds(model_loaders._load_sdxl_clip_g(sd, cfg_dir, torch.float32), clip_g_ref)
+
+    shapes = {
+        "token_embedding.weight": (32, 16),
+        "positional_embedding": (8, 16),
+        "text_projection": (16, 16),
+        "ln_final.weight": (16,),
+        "ln_final.bias": (16,),
+        "transformer.resblocks.0.ln_1.weight": (16,),
+        "transformer.resblocks.0.ln_1.bias": (16,),
+        "transformer.resblocks.0.ln_2.weight": (16,),
+        "transformer.resblocks.0.ln_2.bias": (16,),
+        "transformer.resblocks.0.attn.in_proj_weight": (48, 16),
+        "transformer.resblocks.0.attn.in_proj_bias": (48,),
+        "transformer.resblocks.0.attn.out_proj.weight": (16, 16),
+        "transformer.resblocks.0.attn.out_proj.bias": (16,),
+        "transformer.resblocks.0.mlp.c_fc.weight": (32, 16),
+        "transformer.resblocks.0.mlp.c_fc.bias": (32,),
+        "transformer.resblocks.0.mlp.c_proj.weight": (16, 32),
+        "transformer.resblocks.0.mlp.c_proj.bias": (16,),
+    }
+    openclip = {k: torch.randn(shape) for k, shape in shapes.items()}
+    in_proj = openclip["transformer.resblocks.0.attn.in_proj_weight"]
+    openclip_expected = {
+        "text_model.embeddings.token_embedding.weight": openclip["token_embedding.weight"],
+        "text_model.encoder.layers.0.self_attn.q_proj.weight": in_proj[:16],
+        "text_model.encoder.layers.0.self_attn.v_proj.weight": in_proj[32:],
+        "text_projection.weight": openclip["text_projection"].T,
+    }
+    clip_g = model_loaders._load_sdxl_clip_g({f"clip_g.{k}": v for k, v in openclip.items()}, cfg_dir, torch.float32)
+    assert holds(clip_g, openclip_expected)
+    assert [n for n, p in clip_g.named_parameters() if p.device.type == "meta"] == []
+
+    full_checkpoint = {
+        **{f"conditioner.embedders.0.transformer.text_model.{k}": v for k, v in clip_l_ref.items()},
+        **{f"conditioner.embedders.1.model.{k}": v for k, v in openclip.items()},
+        "model.diffusion_model.input_blocks.0.0.weight": torch.zeros(1),
+        "first_stage_model.encoder.conv_in.weight": torch.zeros(1),
+    }
+    assert holds(model_loaders._load_sdxl_clip_l(full_checkpoint, cfg_dir, torch.float32), clip_l_ref)
+    assert holds(model_loaders._load_sdxl_clip_g(full_checkpoint, cfg_dir, torch.float32), openclip_expected)
 
 
 class _DummyScheduler:

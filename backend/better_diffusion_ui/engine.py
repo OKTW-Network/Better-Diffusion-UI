@@ -40,7 +40,6 @@ def _dtype() -> torch.dtype:
 class GenerateParams(BaseModel):
     architecture: models.ArchitectureId = "sdxl"
     components: dict[str, str] = Field(default_factory=dict)
-    config: str | None = None
     prompt: str = Field(min_length=1)
     negative_prompt: str = ""
     width: int = Field(1024, ge=256, le=2048, multiple_of=8)
@@ -56,10 +55,6 @@ class GenerateParams(BaseModel):
             for k, v in self.components.items()
             if v.strip()
         }
-
-        if self.config is not None:
-            stripped = self.config.strip()
-            self.config = models.validate_config_name(stripped) if stripped else None
 
         arch = models.ARCHITECTURES[self.architecture]
         mult = arch.dimension_multiple
@@ -118,9 +113,7 @@ def _load(
     )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
-    config_dir = model_downloads.ensure_config(
-        arch, p.config, on_status=on_status, cancelled=cancelled
-    )
+    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled)
     device = _device()
     s = settings.load()
     offload = s.cpu_offload

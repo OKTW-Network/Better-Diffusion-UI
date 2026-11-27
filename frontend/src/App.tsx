@@ -33,7 +33,6 @@ const EMPTY_IMAGES: ImageMeta[] = []
 const DEFAULTS: GenerateParams = {
   architecture: 'sdxl',
   components: {},
-  config: null,
   prompt: '',
   negative_prompt: '',
   width: 1024,
@@ -49,7 +48,7 @@ function defaultComponentForSlot(
 ): string | undefined {
   const localFiles = files?.[slot.folder] ?? []
   const defaults = slot.default_files ?? []
-  if (slot.folder === 'checkpoints') {
+  if (slot.key === 'checkpoint') {
     return localFiles[0] ?? defaults[0]
   }
   return defaults.find((f) => localFiles.includes(f)) ?? defaults[0] ?? localFiles[0]
@@ -217,7 +216,6 @@ export default function App() {
         ...p,
         architecture: arch.id,
         components: nextComponents,
-        config: null,
         steps: arch.default_steps,
         cfg: arch.default_cfg,
         width: clampDimension(p.width, arch.dimension_multiple),
@@ -250,7 +248,6 @@ export default function App() {
       ...p,
       architecture: m.architecture,
       components: { ...m.components },
-      config: m.config ?? null,
     }))
     triggerFeedback('model')
   }
@@ -265,7 +262,6 @@ export default function App() {
       ...p,
       architecture: m.architecture,
       components: { ...m.components },
-      config: m.config ?? null,
       prompt: m.prompt,
       negative_prompt: m.negative_prompt,
       width: m.width,
@@ -304,7 +300,6 @@ export default function App() {
     const sanitized: GenerateParams = {
       ...effectiveParams,
       components: cleanedComponents,
-      config: params.config?.trim() || null,
       width: clampDimension(params.width, mult),
       height: clampDimension(params.height, mult),
       steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(params.steps) ? params.steps : 1))),

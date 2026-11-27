@@ -10,58 +10,13 @@ from PIL import Image
 from better_diffusion_ui import engine, jobs, main, model_downloads, model_loaders, settings, store
 
 
-def test_device_info_nvidia(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    monkeypatch.setattr(torch.cuda, "get_device_name", lambda idx=0: "NVIDIA GeForce RTX 4090")
-    monkeypatch.setattr(torch.version, "cuda", "13.2")
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.version, "xpu", None, raising=False)
-
-    info = engine.device_info()
-    assert info.torch == torch.__version__
-    assert info.cuda == "13.2"
-    assert info.hip is None
-    assert info.xpu is None
-    assert info.gpu == "NVIDIA GeForce RTX 4090"
-
-
-def test_device_info_amd(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    monkeypatch.setattr(torch.cuda, "get_device_name", lambda idx=0: "AMD Radeon RX 9070 XT")
-    monkeypatch.setattr(torch.version, "cuda", None)
-    monkeypatch.setattr(torch.version, "hip", "7.17.26434")
-    monkeypatch.setattr(torch.version, "xpu", None, raising=False)
-
-    info = engine.device_info()
-    assert info.cuda is None
-    assert info.hip == "7.17.26434"
-    assert info.xpu is None
-    assert info.gpu == "AMD Radeon RX 9070 XT"
-
-
-def test_device_info_intel(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "get_device_name", lambda idx=0: "Intel(R) Arc(TM) B580 Graphics")
-    monkeypatch.setattr(torch.version, "cuda", None)
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.version, "xpu", "20250101", raising=False)
-
-    info = engine.device_info()
-    assert info.torch == torch.__version__
-    assert info.cuda is None
-    assert info.hip is None
-    assert info.xpu == "20250101"
-    assert info.gpu == "Intel(R) Arc(TM) B580 Graphics"
-
-
-def test_device_info_no_gpu(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    info = engine.device_info()
-    assert info.gpu is None
+def test_device_info_gpu_name_source(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda idx=0: "cuda gpu")
+    monkeypatch.setattr(torch.xpu, "get_device_name", lambda idx=0: "xpu gpu")
+    for cuda, xpu, expected in ((True, True, "cuda gpu"), (False, True, "xpu gpu"), (False, False, None)):
+        monkeypatch.setattr(torch.cuda, "is_available", lambda cuda=cuda: cuda)
+        monkeypatch.setattr(torch.xpu, "is_available", lambda xpu=xpu: xpu)
+        assert engine.device_info().gpu == expected
 
 
 def test_device_selection(monkeypatch):

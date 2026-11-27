@@ -35,7 +35,7 @@ def pick_local_components(arch, files):
         local_files = files.get(slot["folder"], [])
         defaults = slot.get("default_files", [])
         pick = next((f for f in defaults if f in local_files), None)
-        if pick is None and slot["folder"] == "checkpoints" and local_files:
+        if pick is None and slot["key"] == "checkpoint" and local_files:
             pick = local_files[0]
         if pick is not None:
             components[slot["key"]] = pick

@@ -8,13 +8,11 @@
 
 ### 模型目錄結構（`data/models/`）
 
-啟動時會自動建立以下子資料夾（沿用 ComfyUI 慣例），選擇各架構的內建預設權重後按下 Generate 就會自動下載缺少的 `.safetensors` 權重與設定檔至對應資料夾；你也可以自行放入任何 `.safetensors` 檔案來替換任一元件：
+啟動時會自動建立 `data/models/<架構>/<元件>/` 資料夾，選擇各架構的內建預設權重後按下 Generate 就會自動下載缺少的 `.safetensors` 權重至對應資料夾；你也可以自行放入任何 `.safetensors` 檔案來替換任一元件。各元件資料夾內的 `config.json`（Text Encoder 資料夾另含 tokenizer 檔）會在首次使用該架構時自動下載，可直接修改：
 
-- `data/models/checkpoints/`：SDXL 單檔 checkpoint（可選配外掛 VAE）
-- `data/models/diffusion_models/`：拆分模型的擴散主體（SDXL Split UNet、Anima、MOSS-Image）
-- `data/models/text_encoders/`：Text Encoder（CLIP-L、CLIP-G、Qwen3-0.6B、Qwen3.5-9B）
-- `data/models/vae/`：VAE（SDXL VAE、Qwen-Image VAE、FLUX.2 VAE）
-- `data/models/configs/`：架構設定檔與 tokenizer（`sdxl`、`anima`、`moss_image`）。預設會在首次使用該架構時自動下載輕量設定與詞表，也可在資料夾內自行修改或新增自訂設定資料夾來替換。
+- `data/models/sdxl/`：`checkpoint/`（SDXL 單檔 checkpoint）、`unet/`、`text_encoder/`（CLIP-L）、`text_encoder_2/`（CLIP-G）、`vae/`；SDXL 與 SDXL (Split) 共用
+- `data/models/anima/`：`transformer/`、`text_encoder/`（Qwen3-0.6B，T5 tokenizer 在 `text_encoder/t5_tokenizer/`）、`vae/`（Qwen-Image VAE）
+- `data/models/moss_image/`：`transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE）
 
 支援架構：`SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`。
 
@@ -58,7 +56,7 @@ pnpm gen:api  # 後端 API 改了之後重新產生 src/api/schema.d.ts
 ```sh
 cd backend
 uv run pytest                     # 單元測試
-uv run python tests/smoke_api.py  # 對執行中的後端做端到端測試（用 GPU，需先放 SDXL .safetensors 至 data/models/checkpoints/）
+uv run python tests/smoke_api.py  # 對執行中的後端做端到端測試（用 GPU，需先放 SDXL .safetensors 至 data/models/sdxl/checkpoint/）
 ```
 
 ## 打包

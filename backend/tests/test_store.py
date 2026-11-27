@@ -6,7 +6,6 @@ FIELDS = dict(
     model="sdxl: sdxl-turbo.safetensors",
     architecture="sdxl",
     components={"checkpoint": "sdxl-turbo.safetensors", "vae": "sdxl-vae.safetensors"},
-    config=None,
     prompt="太空衣貓咪, a cat",
     negative_prompt="blurry",
     width=64,

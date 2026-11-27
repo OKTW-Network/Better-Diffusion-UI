@@ -54,7 +54,6 @@ def list_models() -> models.ModelsCatalog:
 def create_job(params: engine.GenerateParams) -> jobs.Job:
     try:
         models.resolve_components(params.architecture, params.components, allow_missing_defaults=True)
-        models.resolve_config_dir(params.architecture, params.config)
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
     return jobs.submit(params)

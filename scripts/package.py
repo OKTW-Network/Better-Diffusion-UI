@@ -160,12 +160,11 @@ Better Diffusion UI - Windows 免安裝版
 模型與輸出資料夾（data\\）
 -------------------------
 啟動時會自動建立 data\\models\\ 與 data\\outputs\\：
-- data\\models\\checkpoints\\       SDXL 單檔 checkpoint（.safetensors）
-- data\\models\\diffusion_models\\  拆分擴散主體（SDXL Split / Anima / MOSS-Image）
-- data\\models\\text_encoders\\     Text Encoder（.safetensors）
-- data\\models\\vae\\               VAE（.safetensors）
-- data\\models\\configs\\           架構設定與 tokenizer
-- data\\outputs\\                   生成的 PNG 圖片（參數內嵌於 PNG metadata）
+- data\\models\\sdxl\\         SDXL：checkpoint\\、unet\\、text_encoder\\、text_encoder_2\\、vae\\
+- data\\models\\anima\\        Anima：transformer\\、text_encoder\\、vae\\
+- data\\models\\moss_image\\   MOSS-Image：transformer\\、text_encoder\\、vae\\
+- data\\outputs\\              生成的 PNG 圖片（參數內嵌於 PNG metadata）
+各元件資料夾放 .safetensors 權重，config.json 與 tokenizer 會自動下載到同一資料夾
 
 資料夾結構
 ----------

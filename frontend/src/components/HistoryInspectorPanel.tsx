@@ -161,11 +161,6 @@ export function HistoryInspectorPanel({
                 <span className="text-foreground/80">{slot}:</span> {file}
               </div>
             ))}
-            {image.config && (
-              <div className="text-muted-foreground">
-                <span className="text-foreground/80">config:</span> {image.config}
-              </div>
-            )}
           </div>
         </ParamCard>
 

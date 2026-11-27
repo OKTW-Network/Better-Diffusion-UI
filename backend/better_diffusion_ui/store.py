@@ -22,7 +22,6 @@ class ImageMeta(BaseModel):
     model: str
     architecture: models.ArchitectureId
     components: dict[str, str]
-    config: str | None = None
     prompt: str
     negative_prompt: str
     width: int

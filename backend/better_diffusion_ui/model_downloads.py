@@ -1,32 +1,21 @@
-"""Auto-download default .safetensors weights and lightweight configs via huggingface_hub."""
+"""Auto-download default .safetensors weights and the config/tokenizer files they need via huggingface_hub."""
 
 from __future__ import annotations
 
+import json
 import os
+import posixpath
 import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from huggingface_hub import hf_hub_download, snapshot_download
+from huggingface_hub import hf_hub_download
 from huggingface_hub.utils import tqdm as hf_tqdm
 
 from . import models
 
-# Only architecture configs & tokenizers are ever fetched into data/models/configs/; never model weights.
-WEIGHT_IGNORE_PATTERNS = [
-    "*.safetensors",
-    "*.bin",
-    "*.pt",
-    "*.pth",
-    "*.ckpt",
-    "*.onnx",
-    "*.onnx_data",
-    "*.msgpack",
-    "*.h5",
-    "*.ot",
-    "*.gguf",
-]
+SHARD_INDEX_SUFFIX = ".safetensors.index.json"
 
 
 def _format_bytes(n: int) -> str:
@@ -86,7 +75,9 @@ def download_default_weight(
         raise ValueError(f"no default weight source for {architecture}.{slot_key}")
     if src is None:
         raise ValueError(f"unknown default weight '{filename}' for {architecture}.{slot_key}")
-    if not src.repo_file.lower().endswith(".safetensors") or not src.filename.lower().endswith(".safetensors"):
+    if not src.repo_file.lower().endswith((".safetensors", SHARD_INDEX_SUFFIX)) or not src.filename.lower().endswith(
+        ".safetensors"
+    ):
         raise ValueError(f"default source must be a .safetensors file: {src.filename}")
 
     target = models.MODELS / slot.folder / src.filename
@@ -98,15 +89,37 @@ def download_default_weight(
     target.parent.mkdir(parents=True, exist_ok=True)
     # Stage inside a hidden sibling folder on the same volume so scans skip .incomplete files and interrupted downloads resume.
     staging = target.parent / f".hf_dl_{target.stem}"
-    downloaded = Path(
-        hf_hub_download(
-            repo_id=src.repo_id,
-            filename=src.repo_file,
-            revision=src.revision,
-            local_dir=str(staging),
-            tqdm_class=_make_progress_tqdm(on_progress, cancelled),
+
+    def fetch(repo_file: str, progress: Callable[[int, int], None] | None) -> Path:
+        return Path(
+            hf_hub_download(
+                repo_id=src.repo_id,
+                filename=repo_file,
+                revision=src.revision,
+                local_dir=str(staging),
+                tqdm_class=_make_progress_tqdm(progress, cancelled),
+            )
         )
-    )
+
+    if src.repo_file.endswith(SHARD_INDEX_SUFFIX):
+        index = json.loads(fetch(src.repo_file, None).read_text(encoding="utf-8"))
+        total = int(index.get("metadata", {}).get("total_size", 0))
+        names = sorted(set(index["weight_map"].values()))
+        if names != [p.name for p in models.shard_paths(target)]:
+            raise ValueError(f"shards in {src.repo_id}/{src.repo_file} do not match {src.filename}: {names}")
+        shards: list[Path] = []
+        for name in names:
+            base = sum(p.stat().st_size for p in shards)
+            report = None if on_progress is None else (lambda done, _t, base=base: on_progress(base + done, total))
+            shards.append(fetch(posixpath.join(posixpath.dirname(src.repo_file), name), report))
+        if cancelled and cancelled():
+            raise InterruptedError("download cancelled")
+        # The first shard lands last so its presence means the whole set is in place
+        for shard in shards[1:]:
+            os.replace(shard, target.with_name(shard.name))
+        downloaded = shards[0]
+    else:
+        downloaded = fetch(src.repo_file, on_progress)
     if cancelled and cancelled():
         raise InterruptedError("download cancelled")
     os.replace(downloaded, target)
@@ -126,7 +139,7 @@ def ensure_components(
         path = paths.get(slot.key)
         if path is None or path.is_file():
             continue
-        filename = path.name
+        filename = models.validate_safetensors_relpath(components[slot.key])
         last_report = 0.0
 
         def report(done: int, total: int, *, _fn: str = filename) -> None:
@@ -149,50 +162,34 @@ def ensure_components(
     return paths
 
 
-def _has_populated_config(target: Path, arch_id: models.ArchitectureId) -> bool:
-    has_index = (target / "model_index.json").is_file() or (target / "modular_model_index.json").is_file()
-    if not has_index:
-        return False
-    if arch_id == "moss_image":
-        return (target / "pipeline_moss_image.py").is_file()
-    return True
-
-
 def ensure_config(
     arch: models.ArchitectureInfo,
-    config_name: str | None = None,
     on_status: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> Path:
-    """Return the config directory; atomically download lightweight configs for defaults if missing."""
-    target = models.resolve_config_dir(arch.id, config_name)
-    if not models.is_default_config(arch, config_name) or _has_populated_config(target, arch.id):
+    """Return the architecture folder after downloading any missing config/tokenizer files into it."""
+    target = models.MODELS / arch.folder
+    src = models.CONFIG_SOURCES[arch.folder]
+    missing = {dst: repo_file for dst, repo_file in src.files.items() if not (target / dst).is_file()}
+    if not missing:
         return target
-
-    if cancelled and cancelled():
-        raise InterruptedError("download cancelled")
     if on_status:
         on_status(f"Downloading config for {arch.label}…")
 
-    cfg_repo = models.DEFAULT_CONFIG_REPOS[arch.id]
-    staging = models.CONFIGS_DIR / f".{arch.default_config}.part"
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
+    staging = target / ".hf_cfg"
     try:
-        snapshot_download(
-            repo_id=cfg_repo.repo_id,
-            revision=cfg_repo.revision,
-            local_dir=str(staging),
-            ignore_patterns=WEIGHT_IGNORE_PATTERNS,
-            tqdm_class=_make_progress_tqdm(None, cancelled) if cancelled else None,
-        )
-        shutil.rmtree(staging / ".cache", ignore_errors=True)
-        if cancelled and cancelled():
-            raise InterruptedError("download cancelled")
-        # ensure_model_dirs() pre-creates an empty target folder, which os.replace cannot overwrite on Windows.
-        if target.exists():
-            shutil.rmtree(target)
-        os.replace(staging, target)
-        return target
+        for dst, repo_file in missing.items():
+            if cancelled and cancelled():
+                raise InterruptedError("download cancelled")
+            downloaded = hf_hub_download(
+                repo_id=src.repo_id,
+                filename=repo_file,
+                revision=src.revision,
+                local_dir=str(staging),
+                tqdm_class=_make_progress_tqdm(None, cancelled),
+            )
+            (target / dst).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(downloaded, target / dst)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+    return target
