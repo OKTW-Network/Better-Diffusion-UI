@@ -205,11 +205,11 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
         seed=1,
     )
     moss_runner.generate(moss_params, on_step=lambda _: None, cancelled=lambda: False)
-    assert moss_pipe.free_calls == 1
+    assert moss_pipe.free_calls == 0
 
     with pytest.raises(InterruptedError):
         moss_runner.generate(moss_params, on_step=lambda _: None, cancelled=lambda: True)
-    assert moss_pipe.free_calls == 2
+    assert moss_pipe.free_calls == 1
 
     class DummyDiffusersPipe:
         def __init__(self):

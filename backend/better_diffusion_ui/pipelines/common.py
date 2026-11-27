@@ -47,15 +47,18 @@ def strip_any_prefix(key: str, prefixes: tuple[str, ...]) -> str:
     return key
 
 
-def load_into_empty_model(
-    model: Any,
-    state_dict: dict[str, torch.Tensor],
+def instantiate_and_load(
+    model_factory: Callable[[], Any],
+    state_dict: dict[str, torch.Tensor] | Callable[[Any], dict[str, torch.Tensor]],
     dtype: torch.dtype,
     label: str,
     ignore_meta_prefixes: tuple[str, ...] = (),
 ) -> Any:
-    """Assign weights into an empty/meta model, verify no unexpected meta params remain, and cast."""
-    model.load_state_dict(state_dict, strict=False, assign=True)
+    """Instantiate a model on the meta device, load/verify its weights, and cast to dtype."""
+    with init_empty_weights():
+        model = model_factory()
+    sd = state_dict(model) if callable(state_dict) else state_dict
+    model.load_state_dict(sd, strict=False, assign=True)
     if hasattr(model, "tie_weights"):
         model.tie_weights()
 
@@ -69,29 +72,6 @@ def load_into_empty_model(
         raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")
 
     return model.to(dtype=dtype)
-
-
-def instantiate_and_load(
-    model_factory: Callable[[], Any],
-    state_dict: dict[str, torch.Tensor],
-    dtype: torch.dtype,
-    label: str,
-    ignore_meta_prefixes: tuple[str, ...] = (),
-) -> Any:
-    """Instantiate a model on the meta device and load its weights directly into memory."""
-    with init_empty_weights():
-        model = model_factory()
-    return load_into_empty_model(
-        model, state_dict, dtype, label, ignore_meta_prefixes=ignore_meta_prefixes
-    )
-
-
-def normalize_offload_device(device: str) -> torch.device:
-    """Normalize device strings like 'cuda' to an indexed torch.device (e.g. 'cuda:0') for accelerate."""
-    dev = torch.device(device)
-    if dev.type != "cpu" and dev.index is None:
-        return torch.device(f"{dev.type}:0")
-    return dev
 
 
 def apply_diffusion_pipeline_offload(
@@ -119,14 +99,13 @@ def set_vae_tiling(vae: Any, tile: int | None) -> None:
         vae.enable_tiling(tile, tile, tile * 3 // 4, tile * 3 // 4)
 
 
-def compile_denoiser(pipe: Any) -> None:
+def compile_denoiser(pipe: PipelineRunner) -> None:
     """torch.compile the UNet/transformer in place, so offload hooks and runner references stay valid.
 
     Compilation is lazy: the first generation (and each new resolution) pays the compile time.
     """
-    inner = getattr(pipe, "pipe", pipe)  # runners wrap .pipe
     for name in ("unet", "transformer"):
-        if isinstance(mod := getattr(inner, name, None), torch.nn.Module):
+        if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
             mod.compile()
 
 

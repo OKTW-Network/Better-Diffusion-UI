@@ -362,21 +362,20 @@ def test_state_dict_adapters():
         "layers.0.proj.v.weight",
         "layers.0.proj.out.weight",
     }
-    split_sd = moss_image.adapt_transformer_state_dict(fused_sd, split_expected)
+    split_sd = moss_image.adapt_transformer_state_dict(fused_sd)
     assert set(split_sd) == split_expected
     assert torch.equal(split_sd["layers.0.proj.k.weight"], fused_sd["diffusion_model.layers.0.proj.qkv.weight"][2:4])
 
-    refused = moss_image.adapt_transformer_state_dict(
-        split_sd, {"layers.0.proj.qkv.weight", "layers.0.proj.out.weight"}
-    )
-    assert torch.equal(refused["layers.0.proj.qkv.weight"], fused_sd["diffusion_model.layers.0.proj.qkv.weight"])
+    passthrough = moss_image.adapt_transformer_state_dict(split_sd)
+    assert passthrough.keys() == split_sd.keys()
+    assert all(torch.equal(passthrough[k], split_sd[k]) for k in split_sd)
 
 
 def test_clear_unused_vlm_heads_drops_vision_tower_even_when_checkpoint_has_it():
     model = torch.nn.Module()
     model.visual = torch.nn.Linear(2, 2)
     model.language_model = torch.nn.Linear(2, 2)
-    moss_image._clear_unused_vlm_heads(model, {"model.visual.weight": torch.zeros(2, 2)})
+    moss_image._clear_unused_vlm_heads(model)
     assert list(model.visual.parameters()) == []
     assert len(list(model.language_model.parameters())) == 2
 

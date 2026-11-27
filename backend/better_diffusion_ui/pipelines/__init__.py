@@ -9,11 +9,11 @@ import torch
 
 from .. import models
 from . import anima, moss_image, sdxl
-from .common import PipelineRunner, StepTracker, compile_denoiser, set_vae_tiling, sync_device
+from .common import PipelineRunner, compile_denoiser, set_vae_tiling
 
-Loader = Callable[[dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode], PipelineRunner]
+_Loader = Callable[[dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode], PipelineRunner]
 
-_LOADERS: dict[models.ArchitectureId, Loader] = {
+_LOADERS: dict[models.ArchitectureId, _Loader] = {
     "sdxl": sdxl.load,
     "sdxl_split": sdxl.load_split,
     "anima": anima.load,
@@ -34,11 +34,8 @@ def load_pipeline(
 
 
 __all__ = [
-    "Loader",
     "PipelineRunner",
-    "StepTracker",
     "compile_denoiser",
     "load_pipeline",
     "set_vae_tiling",
-    "sync_device",
 ]

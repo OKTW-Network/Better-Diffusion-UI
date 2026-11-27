@@ -8,7 +8,6 @@ from typing import Any
 
 import torch
 import transformers
-from accelerate import init_empty_weights
 from diffusers import AutoencoderKLFlux2
 from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
@@ -38,52 +37,20 @@ def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> 
     return converted
 
 
-def adapt_transformer_state_dict(
-    raw_sd: dict[str, torch.Tensor], expected_keys: set[str]
-) -> dict[str, torch.Tensor]:
-    """Adapt MOSS-Image DiT weights between fused qkv and split q/k/v attention projections."""
-    stripped = {
-        common.strip_any_prefix(k, ("model.diffusion_model.", "diffusion_model.")): v
-        for k, v in raw_sd.items()
-    }
-    expects_split = any(".proj.q." in k for k in expected_keys)
-    expects_fused = any(".proj.qkv." in k for k in expected_keys)
-
-    if expects_split and any(".proj.qkv." in k for k in stripped):
-        adapted: dict[str, torch.Tensor] = {}
-        for key, tensor in stripped.items():
-            if ".proj.qkv." in key:
-                prefix, suffix = key.split(".proj.qkv.", 1)
-                q, k_t, v = tensor.chunk(3, dim=0)
-                adapted[f"{prefix}.proj.q.{suffix}"] = q
-                adapted[f"{prefix}.proj.k.{suffix}"] = k_t
-                adapted[f"{prefix}.proj.v.{suffix}"] = v
-            else:
-                adapted[key] = tensor
-        return adapted
-
-    if expects_fused and any(".proj.q." in k for k in stripped):
-        adapted = {}
-        qkv_groups: dict[tuple[str, str], dict[str, torch.Tensor]] = {}
-        for key, tensor in stripped.items():
-            matched = False
-            for part in ("q", "k", "v"):
-                marker = f".proj.{part}."
-                if marker in key:
-                    prefix, suffix = key.split(marker, 1)
-                    qkv_groups.setdefault((prefix, suffix), {})[part] = tensor
-                    matched = True
-                    break
-            if not matched:
-                adapted[key] = tensor
-        for (prefix, suffix), parts in qkv_groups.items():
-            if {"q", "k", "v"} <= set(parts):
-                adapted[f"{prefix}.proj.qkv.{suffix}"] = torch.cat(
-                    [parts["q"], parts["k"], parts["v"]], dim=0
-                )
-        return adapted
-
-    return stripped
+def adapt_transformer_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Adapt MOSS-Image DiT weights from fused qkv to split q/k/v attention projections."""
+    adapted: dict[str, torch.Tensor] = {}
+    for raw_key, tensor in raw_sd.items():
+        key = common.strip_any_prefix(raw_key, ("model.diffusion_model.", "diffusion_model."))
+        if ".proj.qkv." in key:
+            prefix, suffix = key.split(".proj.qkv.", 1)
+            q, k_t, v = tensor.chunk(3, dim=0)
+            adapted[f"{prefix}.proj.q.{suffix}"] = q
+            adapted[f"{prefix}.proj.k.{suffix}"] = k_t
+            adapted[f"{prefix}.proj.v.{suffix}"] = v
+        else:
+            adapted[key] = tensor
+    return adapted
 
 
 def adapt_llm_text_encoder_state_dict(
@@ -107,13 +74,13 @@ def adapt_llm_text_encoder_state_dict(
     return adapted
 
 
-def _clear_unused_vlm_heads(model: Any, raw_sd: dict[str, torch.Tensor]) -> None:
+def _clear_unused_vlm_heads(model: Any) -> None:
     """Drop the vision tower (prompts are text-only) and any lm_head left on meta."""
     if hasattr(model, "model") and hasattr(model.model, "visual"):
         model.model.visual = torch.nn.Module()
     elif hasattr(model, "visual"):
         model.visual = torch.nn.Module()
-    if "lm_head.weight" not in raw_sd and hasattr(model, "lm_head"):
+    if hasattr(model, "lm_head"):
         lm_head = getattr(model, "lm_head")
         if hasattr(lm_head, "weight") and lm_head.weight.device.type == "meta":
             model.lm_head = torch.nn.Identity()
@@ -155,9 +122,10 @@ class MossImageRunner:
                     guidance_scale=p.cfg,
                     generator=torch.Generator(self.device).manual_seed(p.seed),
                 ).images[0]
-        finally:
+        except BaseException:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
+            raise
         return image, type(self.pipe.scheduler).__name__
 
 
@@ -169,42 +137,35 @@ def load(
     offload: models.CpuOffloadMode = "off",
 ) -> MossImageRunner:
     """Load MOSS-Image component safetensors into a MossImageRunner."""
-    with init_empty_weights():
-        transformer = MOSSImageTransformer.from_config(str(config_dir / "transformer"))
-    transformer = common.load_into_empty_model(
-        transformer,
-        adapt_transformer_state_dict(
-            common.load_safetensors(paths["diffusion_model"]), set(transformer.state_dict().keys())
-        ),
+    transformer = common.instantiate_and_load(
+        lambda: MOSSImageTransformer.from_config(str(config_dir / "transformer")),
+        adapt_transformer_state_dict(common.load_safetensors(paths["diffusion_model"])),
         dtype,
         "MOSS-Image Transformer",
     )
 
     te_cfg = AutoConfig.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
     arch_names = getattr(te_cfg, "architectures", None) or []
-    te_cls = next((getattr(transformers, name, None) for name in arch_names), None)
-    raw_te_sd = common.load_safetensors(paths["text_encoder"])
-    with init_empty_weights():
-        text_encoder = te_cls(te_cfg) if te_cls is not None else AutoModel.from_config(te_cfg)
-
+    te_cls = next(
+        (cls for name in arch_names if (cls := getattr(transformers, name, None)) is not None),
+        None,
+    )
     visual_prefixes = ("visual.", "model.visual.")
-    text_encoder = common.load_into_empty_model(
-        text_encoder,
-        adapt_llm_text_encoder_state_dict(
-            raw_te_sd,
-            {k for k in text_encoder.state_dict() if not k.startswith(visual_prefixes)},
+    text_encoder = common.instantiate_and_load(
+        lambda: te_cls(te_cfg) if te_cls is not None else AutoModel.from_config(te_cfg),
+        lambda m: adapt_llm_text_encoder_state_dict(
+            common.load_safetensors(paths["text_encoder"]),
+            {k for k in m.state_dict() if not k.startswith(visual_prefixes)},
         ),
         dtype,
         "MOSS-Image Text Encoder",
         ignore_meta_prefixes=(*visual_prefixes, "lm_head."),
     )
-    _clear_unused_vlm_heads(text_encoder, raw_te_sd)
+    _clear_unused_vlm_heads(text_encoder)
 
-    with init_empty_weights():
-        vae = AutoencoderKLFlux2.from_config(str(config_dir / "vae"))
-    vae = common.load_into_empty_model(
-        vae,
-        adapt_flux2_vae_state_dict(common.load_safetensors(paths["vae"]), vae.config),
+    vae = common.instantiate_and_load(
+        lambda: AutoencoderKLFlux2.from_config(str(config_dir / "vae")),
+        lambda m: adapt_flux2_vae_state_dict(common.load_safetensors(paths["vae"]), m.config),
         # upstream uses fp32, doubling decode VRAM; bf16 decodes fine, fp16 may overflow so keep fp32 there
         dtype if dtype == torch.bfloat16 else torch.float32,
         "MOSS-Image FLUX.2 VAE",

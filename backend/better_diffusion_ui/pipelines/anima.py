@@ -87,7 +87,8 @@ def _apply_offload(
         pipe.to(device)
         return []
 
-    exec_device = common.normalize_offload_device(device)
+    dev = torch.device(device)
+    exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
     if offload == "model":
         hooks: list[Any] = []
         prev_hook = None

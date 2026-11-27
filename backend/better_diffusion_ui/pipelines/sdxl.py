@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from accelerate import init_empty_weights
 from diffusers import (
     AutoencoderKL,
     EulerDiscreteScheduler,
@@ -62,50 +61,58 @@ def _adapt_clip_l_state_dict(
 
 def _load_clip_l(raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype) -> CLIPTextModel:
     cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
-    with init_empty_weights():
-        model = CLIPTextModel(cfg)
-    sd = _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys()))
-    return common.load_into_empty_model(model, sd, dtype, "SDXL CLIP-L")
+    return common.instantiate_and_load(
+        lambda: CLIPTextModel(cfg),
+        lambda model: _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys())),
+        dtype,
+        "SDXL CLIP-L",
+    )
+
+
+def _adapt_clip_g_state_dict(
+    raw_sd: dict[str, torch.Tensor], model: CLIPTextModelWithProjection
+) -> dict[str, torch.Tensor]:
+    hf_prefixes = ("conditioner.embedders.1.transformer.", "text_encoder_2.", "clip_g.")
+    stripped_hf = {common.strip_any_prefix(k, hf_prefixes): v for k, v in raw_sd.items()}
+    if any(k.startswith("text_model.encoder.layers.") for k in stripped_hf):
+        return stripped_hf
+    if any(k.startswith("encoder.layers.") for k in stripped_hf):
+        return {
+            k if k.startswith(("text_model.", "text_projection.")) else f"text_model.{k}": v
+            for k, v in stripped_hf.items()
+        }
+
+    openclip_prefixes = ("", "conditioner.embedders.1.model.", "cond_stage_model.model.", "clip_g.")
+    normalized = {}
+    for k, v in raw_sd.items():
+        nk = k
+        for pfx in openclip_prefixes:
+            if nk.startswith(f"{pfx}resblocks."):
+                nk = f"{pfx}transformer.{nk.removeprefix(pfx)}"
+                break
+        normalized[nk] = v
+    prefix = next(
+        (
+            pfx
+            for pfx in openclip_prefixes
+            if f"{pfx}transformer.resblocks.0.attn.in_proj_weight" in normalized
+            or f"{pfx}token_embedding.weight" in normalized
+        ),
+        "",
+    )
+    return convert_open_clip_checkpoint(model, normalized, prefix=prefix)
 
 
 def _load_clip_g(
     raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype
 ) -> CLIPTextModelWithProjection:
     cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
-
-    with init_empty_weights():
-        model = CLIPTextModelWithProjection(cfg)
-
-    hf_prefixes = ("conditioner.embedders.1.transformer.", "text_encoder_2.", "clip_g.")
-    stripped_hf = {common.strip_any_prefix(k, hf_prefixes): v for k, v in raw_sd.items()}
-    if any(k.startswith("text_model.encoder.layers.") for k in stripped_hf):
-        sd = stripped_hf
-    elif any(k.startswith("encoder.layers.") for k in stripped_hf):
-        sd = {
-            k if k.startswith(("text_model.", "text_projection.")) else f"text_model.{k}": v
-            for k, v in stripped_hf.items()
-        }
-    else:
-        normalized = {}
-        for k, v in raw_sd.items():
-            nk = k
-            for pfx in ("", "conditioner.embedders.1.model.", "cond_stage_model.model.", "clip_g."):
-                if nk.startswith(f"{pfx}resblocks."):
-                    nk = f"{pfx}transformer.{nk.removeprefix(pfx)}"
-                    break
-            normalized[nk] = v
-        prefix = next(
-            (
-                pfx
-                for pfx in ("", "conditioner.embedders.1.model.", "cond_stage_model.model.", "clip_g.")
-                if f"{pfx}transformer.resblocks.0.attn.in_proj_weight" in normalized
-                or f"{pfx}token_embedding.weight" in normalized
-            ),
-            "",
-        )
-        sd = convert_open_clip_checkpoint(model, normalized, prefix=prefix)
-
-    return common.load_into_empty_model(model, sd, dtype, "SDXL CLIP-G")
+    return common.instantiate_and_load(
+        lambda: CLIPTextModelWithProjection(cfg),
+        lambda model: _adapt_clip_g_state_dict(raw_sd, model),
+        dtype,
+        "SDXL CLIP-G",
+    )
 
 
 def _load_unet(
