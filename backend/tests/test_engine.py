@@ -127,7 +127,8 @@ def test_anima_offload_and_runner_cleanup():
     assert [h.offloads for h in fake_hooks] == [2, 2]
 
 
-def test_offload_hooks_freed_on_cancel_and_error():
+def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
+    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
     class DummyScheduler:
         def step(self, pred, t, latents, return_dict=False):
             return (latents + 1,)
@@ -328,7 +329,8 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     assert ho_statuses == ["Decoding image…"]
 
 
-def test_sdxl_runner_progress_and_interrupt():
+def test_sdxl_runner_progress_and_interrupt(monkeypatch):
+    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
     class DummyScheduler:
         order = 1
         timesteps = [1000, 500, 100]
@@ -392,6 +394,216 @@ def test_sdxl_runner_progress_and_interrupt():
     assert pipe2.completed_iters == 2
     assert cancel_steps == [1]
     assert cancel_statuses == []
+
+
+class _FakeClipTokenizer:
+    def __init__(self, pad_token_id: int) -> None:
+        self.bos_token_id = 61
+        self.eos_token_id = 62
+        self.pad_token_id = pad_token_id
+        self.model_max_length = 77
+
+    def __call__(
+        self,
+        text: str,
+        *,
+        add_special_tokens: bool = True,
+        truncation: bool = False,
+        verbose: bool = True,
+    ) -> dict[str, list[int]]:
+        ids = [int(tok) for tok in text.split()] if text else []
+        if add_special_tokens:
+            ids = [self.bos_token_id, *ids, self.eos_token_id]
+        return {"input_ids": ids}
+
+
+def _make_tiny_sdxl_pipe(*, force_zeros: bool = True):
+    from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
+
+    torch.manual_seed(0)
+    cfg_l = CLIPTextConfig(
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        max_position_embeddings=77,
+        bos_token_id=61,
+        eos_token_id=62,
+        pad_token_id=63,
+    )
+    cfg_g = CLIPTextConfig(
+        vocab_size=64,
+        hidden_size=24,
+        intermediate_size=48,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        max_position_embeddings=77,
+        projection_dim=24,
+        bos_token_id=61,
+        eos_token_id=62,
+        pad_token_id=0,
+    )
+    enc_l = CLIPTextModel(cfg_l).eval()
+    enc_g = CLIPTextModelWithProjection(cfg_g).eval()
+    tok_l = _FakeClipTokenizer(pad_token_id=63)
+    tok_g = _FakeClipTokenizer(pad_token_id=0)
+
+    class _DummySDXLEncoderPipe:
+        def __init__(self) -> None:
+            self.tokenizer = tok_l
+            self.tokenizer_2 = tok_g
+            self.text_encoder = enc_l
+            self.text_encoder_2 = enc_g
+            self.config = SimpleNamespace(force_zeros_for_empty_prompt=force_zeros)
+            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None))
+            self.scheduler = SimpleNamespace(order=1, timesteps=[1000])
+            self.last_kwargs: dict[str, object] | None = None
+
+        def __call__(self, **kwargs):
+            self.last_kwargs = kwargs
+            return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
+
+    return _DummySDXLEncoderPipe()
+
+
+def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
+    pipe = _make_tiny_sdxl_pipe()
+    recorded: list[tuple[str, torch.Tensor]] = []
+    pipe.text_encoder.register_forward_pre_hook(
+        lambda _m, args: recorded.append(("text_encoder", args[0].detach().clone()))
+    )
+    pipe.text_encoder_2.register_forward_pre_hook(
+        lambda _m, args: recorded.append(("text_encoder_2", args[0].detach().clone()))
+    )
+
+    # 1. Short prompt parity with direct single-chunk CLIP encoding
+    short_pos = "1 2 3 4 5"
+    short_neg = "6 7 8"
+    short_out = sdxl._encode_chunked_prompts(pipe, short_pos, short_neg, do_cfg=True)
+    with torch.no_grad():
+        pos_l = torch.tensor([[61, 1, 2, 3, 4, 5, 62] + [63] * 70], dtype=torch.long)
+        neg_l = torch.tensor([[61, 6, 7, 8, 62] + [63] * 72], dtype=torch.long)
+        pos_g = torch.tensor([[61, 1, 2, 3, 4, 5, 62] + [0] * 70], dtype=torch.long)
+        neg_g = torch.tensor([[61, 6, 7, 8, 62] + [0] * 72], dtype=torch.long)
+        ref_pos_l = pipe.text_encoder(pos_l, output_hidden_states=True).hidden_states[-2]
+        ref_neg_l = pipe.text_encoder(neg_l, output_hidden_states=True).hidden_states[-2]
+        ref_out_pos_g = pipe.text_encoder_2(pos_g, output_hidden_states=True)
+        ref_out_neg_g = pipe.text_encoder_2(neg_g, output_hidden_states=True)
+        ref_pos = torch.cat([ref_pos_l, ref_out_pos_g.hidden_states[-2]], dim=-1)
+        ref_neg = torch.cat([ref_neg_l, ref_out_neg_g.hidden_states[-2]], dim=-1)
+
+    assert torch.allclose(short_out["prompt_embeds"], ref_pos, atol=1e-6, rtol=1e-6)
+    assert torch.allclose(short_out["negative_prompt_embeds"], ref_neg, atol=1e-6, rtol=1e-6)
+    assert torch.allclose(short_out["pooled_prompt_embeds"], ref_out_pos_g[0], atol=1e-6, rtol=1e-6)
+    assert torch.allclose(short_out["negative_pooled_prompt_embeds"], ref_out_neg_g[0], atol=1e-6, rtol=1e-6)
+
+    # 2. Long prompt (> 75 content tokens -> 2 chunks = 154 tokens, no truncation, distinct pads)
+    recorded.clear()
+
+    tokens = [(i % 50) + 1 for i in range(100)]
+    long_prompt = " ".join(str(t) for t in tokens)
+    mutated_tokens = list(tokens)
+    mutated_tokens[80] = 55
+    mutated_prompt = " ".join(str(t) for t in mutated_tokens)
+
+    out_long = sdxl._encode_chunked_prompts(pipe, long_prompt, "9 10", do_cfg=True)
+    out_mut = sdxl._encode_chunked_prompts(pipe, mutated_prompt, "9 10", do_cfg=True)
+
+    assert out_long["prompt_embeds"].shape == (1, 154, 40)
+    assert out_long["pooled_prompt_embeds"].shape == (1, 24)
+    assert torch.equal(out_long["prompt_embeds"][:, :77, :], out_mut["prompt_embeds"][:, :77, :])
+    assert not torch.equal(out_long["prompt_embeds"][:, 77:, :], out_mut["prompt_embeds"][:, 77:, :])
+    assert torch.equal(out_long["pooled_prompt_embeds"], out_mut["pooled_prompt_embeds"])
+
+    # Inspect the first long call's recorded token tensors (4 rows: 2 pos chunks + 2 neg chunks)
+    first_l_ids = recorded[0][1]
+    first_g_ids = recorded[1][1]
+    assert recorded[0][0] == "text_encoder"
+    assert recorded[1][0] == "text_encoder_2"
+    assert first_l_ids.shape == (4, 77)
+    assert first_g_ids.shape == (4, 77)
+    # Chunk 2 of 100 tokens has 25 body tokens + BOS + EOS = 27 tokens -> padded from index 27 onward
+    assert torch.all(first_l_ids[1, 27:] == 63)
+    assert torch.all(first_g_ids[1, 27:] == 0)
+
+
+def test_sdxl_chunked_prompts_alignment_zero_neg_and_cfg():
+    pipe = _make_tiny_sdxl_pipe(force_zeros=True)
+    recorded_batches: list[tuple[str, int]] = []
+    pipe.text_encoder.register_forward_pre_hook(
+        lambda _m, args: recorded_batches.append(("text_encoder", args[0].shape[0]))
+    )
+    pipe.text_encoder_2.register_forward_pre_hook(
+        lambda _m, args: recorded_batches.append(("text_encoder_2", args[0].shape[0]))
+    )
+
+    long_text = " ".join(str((i % 50) + 1) for i in range(100))
+    short_text = "1 2 3"
+
+    # Long positive + short negative -> aligned to 2 chunks (154)
+    out_lp_sn = sdxl._encode_chunked_prompts(pipe, long_text, short_text, do_cfg=True)
+    assert out_lp_sn["prompt_embeds"].shape == out_lp_sn["negative_prompt_embeds"].shape == (1, 154, 40)
+
+    # Short positive + long negative -> aligned to 2 chunks (154)
+    out_sp_ln = sdxl._encode_chunked_prompts(pipe, short_text, long_text, do_cfg=True)
+    assert out_sp_ln["prompt_embeds"].shape == out_sp_ln["negative_prompt_embeds"].shape == (1, 154, 40)
+
+    # Empty negative with force_zeros_for_empty_prompt=True -> zero tensors without negative forward batch
+    recorded_batches.clear()
+    out_zero = sdxl._encode_chunked_prompts(pipe, long_text, "", do_cfg=True)
+    assert recorded_batches == [("text_encoder", 2), ("text_encoder_2", 2)]
+    assert out_zero["negative_prompt_embeds"].shape == (1, 154, 40)
+    assert out_zero["negative_pooled_prompt_embeds"].shape == (1, 24)
+    assert torch.count_nonzero(out_zero["negative_prompt_embeds"]) == 0
+    assert torch.count_nonzero(out_zero["negative_pooled_prompt_embeds"]) == 0
+
+    # Empty negative with force_zeros_for_empty_prompt=False encodes empty chunks instead of zeroing
+    pipe_no_zero = _make_tiny_sdxl_pipe(force_zeros=False)
+    out_no_zero = sdxl._encode_chunked_prompts(pipe_no_zero, short_text, "", do_cfg=True)
+    assert torch.count_nonzero(out_no_zero["negative_prompt_embeds"]) > 0
+
+    # do_cfg=False omits negative embeddings
+    out_no_cfg = sdxl._encode_chunked_prompts(pipe, long_text, short_text, do_cfg=False)
+    assert set(out_no_cfg.keys()) == {"prompt_embeds", "pooled_prompt_embeds"}
+
+
+def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
+    pipe = _make_tiny_sdxl_pipe()
+    order: list[str] = []
+    pipe.text_encoder.register_forward_pre_hook(lambda _m, _args: order.append("text_encoder"))
+    pipe.text_encoder_2.register_forward_pre_hook(lambda _m, _args: order.append("text_encoder_2"))
+
+    long_text = " ".join(str((i % 50) + 1) for i in range(100))
+    params_cfg = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt=long_text,
+        negative_prompt="4 5",
+        steps=1,
+        cfg=7.0,
+        seed=1,
+    )
+    runner = sdxl.SDXLRunner(pipe, "cpu")
+    runner.generate(params_cfg, on_step=lambda _: None, cancelled=lambda: False)
+
+    assert order == ["text_encoder", "text_encoder_2"]
+    assert pipe.last_kwargs is not None
+    assert "prompt" not in pipe.last_kwargs
+    assert "negative_prompt" not in pipe.last_kwargs
+    assert pipe.last_kwargs["prompt_embeds"].shape == (1, 154, 40)
+    assert pipe.last_kwargs["negative_prompt_embeds"].shape == (1, 154, 40)
+    assert pipe.last_kwargs["pooled_prompt_embeds"].shape == (1, 24)
+    assert pipe.last_kwargs["negative_pooled_prompt_embeds"].shape == (1, 24)
+
+    order.clear()
+    params_nocfg = params_cfg.model_copy(update={"cfg": 1.0})
+    runner.generate(params_nocfg, on_step=lambda _: None, cancelled=lambda: False)
+    assert order == ["text_encoder", "text_encoder_2"]
+    assert "prompt" not in pipe.last_kwargs
+    assert "negative_prompt" not in pipe.last_kwargs
+    assert "negative_prompt_embeds" not in pipe.last_kwargs
+    assert "negative_pooled_prompt_embeds" not in pipe.last_kwargs
 
 
 def _run_sync(coro):

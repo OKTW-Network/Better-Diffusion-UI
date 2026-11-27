@@ -14,6 +14,7 @@ from diffusers import (
     UNet2DConditionModel,
 )
 from diffusers.loaders.single_file_utils import convert_open_clip_checkpoint
+from diffusers.utils.torch_utils import get_module_execution_device
 from PIL import Image
 from transformers import (
     CLIPTextConfig,
@@ -136,6 +137,105 @@ def _load_unet(
     )
 
 
+def _chunk_count(token_len: int, max_len: int) -> int:
+    chunk_size = max_len - 2
+    return max(1, (token_len + chunk_size - 1) // chunk_size)
+
+
+def _chunk_token_ids(
+    token_ids: list[int],
+    num_chunks: int,
+    max_len: int,
+    bos_id: int,
+    eos_id: int,
+    pad_id: int,
+) -> torch.Tensor:
+    chunk_size = max_len - 2
+    chunks: list[list[int]] = []
+    for i in range(num_chunks):
+        body = token_ids[i * chunk_size : (i + 1) * chunk_size]
+        chunk = [bos_id, *body, eos_id]
+        chunk.extend([pad_id] * (max_len - len(chunk)))
+        chunks.append(chunk)
+    return torch.tensor(chunks, dtype=torch.long)
+
+
+def _encode_chunked_prompts(
+    pipe: Any,
+    prompt: str,
+    negative_prompt: str,
+    *,
+    do_cfg: bool,
+) -> dict[str, torch.Tensor]:
+    """Encode positive/negative SDXL prompts in 77-token CLIP chunks without truncation."""
+    force_zeros = getattr(getattr(pipe, "config", None), "force_zeros_for_empty_prompt", True)
+    zero_neg = do_cfg and not negative_prompt and force_zeros
+    encode_neg = do_cfg and not zero_neg
+
+    def ids_of(tok: Any, text: str) -> list[int]:
+        return list(tok(text, add_special_tokens=False, truncation=False, verbose=False)["input_ids"])
+
+    pairs = ((pipe.tokenizer, pipe.text_encoder), (pipe.tokenizer_2, pipe.text_encoder_2))
+    pos_tokens = [ids_of(tok, prompt) for tok, _ in pairs]
+    neg_tokens = [ids_of(tok, negative_prompt) for tok, _ in pairs] if encode_neg else []
+
+    token_groups = (pos_tokens, neg_tokens) if encode_neg else (pos_tokens,)
+    num_chunks = max(
+        _chunk_count(len(ids), tok.model_max_length)
+        for group in token_groups
+        for (tok, _), ids in zip(pairs, group, strict=True)
+    )
+
+    pos_embeds_list: list[torch.Tensor] = []
+    neg_embeds_list: list[torch.Tensor] = []
+    pooled_pos: torch.Tensor | None = None
+    pooled_neg: torch.Tensor | None = None
+
+    # Encode text_encoder then text_encoder_2 in one batched call each to match model_cpu_offload_seq.
+    with torch.no_grad():
+        for idx, (tok, encoder) in enumerate(pairs):
+            max_len = tok.model_max_length
+            bos_id = tok.bos_token_id
+            eos_id = tok.eos_token_id
+            pad_id = eos_id if tok.pad_token_id is None else tok.pad_token_id
+
+            pos_ids = _chunk_token_ids(pos_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
+            if encode_neg:
+                neg_ids = _chunk_token_ids(neg_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
+                batch_ids = torch.cat([pos_ids, neg_ids], dim=0)
+            else:
+                batch_ids = pos_ids
+
+            out = encoder(batch_ids.to(get_module_execution_device(encoder)), output_hidden_states=True)
+            hidden = out.hidden_states[-2]
+            pos_embeds_list.append(hidden[:num_chunks].reshape(1, num_chunks * max_len, -1))
+            if encode_neg:
+                neg_embeds_list.append(hidden[num_chunks:].reshape(1, num_chunks * max_len, -1))
+            if idx == 1:
+                pooled_pos = out[0][:1]
+                if encode_neg:
+                    pooled_neg = out[0][num_chunks : num_chunks + 1]
+
+    target_device = pos_embeds_list[-1].device
+    target_dtype = pos_embeds_list[-1].dtype
+    prompt_embeds = torch.cat(
+        [e.to(device=target_device, dtype=target_dtype) for e in pos_embeds_list], dim=-1
+    )
+    result: dict[str, torch.Tensor] = {
+        "prompt_embeds": prompt_embeds,
+        "pooled_prompt_embeds": pooled_pos,
+    }
+    if zero_neg:
+        result["negative_prompt_embeds"] = torch.zeros_like(prompt_embeds)
+        result["negative_pooled_prompt_embeds"] = torch.zeros_like(pooled_pos)
+    elif encode_neg:
+        result["negative_prompt_embeds"] = torch.cat(
+            [e.to(device=target_device, dtype=target_dtype) for e in neg_embeds_list], dim=-1
+        )
+        result["negative_pooled_prompt_embeds"] = pooled_neg
+    return result
+
+
 class SDXLRunner:
     """Adapter around StableDiffusionXLPipeline adding step tracking, cancellation, and cleanup."""
 
@@ -166,17 +266,20 @@ class SDXLRunner:
                 on_latents(latents)
             return kwargs
 
-        extra = {"negative_prompt": p.negative_prompt} if p.negative_prompt else {}
         try:
+            unet_cfg = getattr(getattr(self.pipe, "unet", None), "config", None)
+            do_cfg = p.cfg > 1.0 and getattr(unet_cfg, "time_cond_proj_dim", None) is None
+            prompt_kwargs = _encode_chunked_prompts(
+                self.pipe, p.prompt, p.negative_prompt, do_cfg=do_cfg
+            )
             image = self.pipe(
-                prompt=p.prompt,
                 width=p.width,
                 height=p.height,
                 num_inference_steps=p.steps,
                 guidance_scale=p.cfg,
                 generator=torch.Generator(self.device).manual_seed(p.seed),
                 callback_on_step_end=callback,
-                **extra,
+                **prompt_kwargs,
             ).images[0]
         except BaseException:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
