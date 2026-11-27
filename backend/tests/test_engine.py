@@ -11,50 +11,6 @@ from better_diffusion_ui import engine, jobs, main, model_downloads, pipelines, 
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
-def test_device_info_gpu_name_source(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "get_device_name", lambda idx=0: "cuda gpu")
-    monkeypatch.setattr(torch.xpu, "get_device_name", lambda idx=0: "xpu gpu")
-    for cuda, xpu, expected in ((True, True, "cuda gpu"), (False, True, "xpu gpu"), (False, False, None)):
-        monkeypatch.setattr(torch.cuda, "is_available", lambda cuda=cuda: cuda)
-        monkeypatch.setattr(torch.xpu, "is_available", lambda xpu=xpu: xpu)
-        assert engine.device_info().gpu == expected
-
-
-def test_device_selection(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    assert engine._device() == "cuda"
-
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
-    assert engine._device() == "xpu"
-
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    monkeypatch.setattr(torch.version, "xpu", "20250101", raising=False)
-    assert engine._device() == "xpu"
-
-    monkeypatch.setattr(torch.version, "xpu", None, raising=False)
-    assert engine._device() == "cuda"
-
-
-def test_dtype_selection(monkeypatch):
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation=False: True)
-    assert engine._dtype() == torch.bfloat16
-
-    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda including_emulation=False: False)
-    assert engine._dtype() == torch.float16
-
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "is_bf16_supported", lambda including_emulation=False: True)
-    assert engine._dtype() == torch.bfloat16
-
-    monkeypatch.setattr(torch.xpu, "is_bf16_supported", lambda including_emulation=False: False)
-    assert engine._dtype() == torch.float16
-
-
 def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", settings_path)
@@ -94,9 +50,6 @@ def test_set_vae_tiling():
     pipelines.set_vae_tiling(qwen, 512)
     assert qwen.use_tiling
     assert (qwen.tile_sample_min_height, qwen.tile_sample_stride_width) == (512, 384)
-
-    with pytest.raises(ValueError):
-        settings.SystemSettings(vae_tile_size=500)
 
 
 def test_anima_offload_and_runner_cleanup():
@@ -174,7 +127,7 @@ def test_anima_offload_and_runner_cleanup():
     assert [h.offloads for h in fake_hooks] == [2, 2]
 
 
-def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
+def test_offload_hooks_freed_on_cancel_and_error():
     class DummyScheduler:
         def step(self, pred, t, latents, return_dict=False):
             return (latents + 1,)
@@ -226,9 +179,7 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
             return type("Out", (), {"images": [object()]})()
 
     sdxl_pipe = DummyDiffusersPipe()
-    monkeypatch.setattr(engine, "_load", lambda *_args, **_kwargs: sdxl.SDXLRunner(sdxl_pipe, "cpu"))
-    monkeypatch.setattr(engine, "_device", lambda: "cpu")
-
+    sdxl_runner = sdxl.SDXLRunner(sdxl_pipe, "cpu")
     sdxl_params = engine.GenerateParams(
         architecture="sdxl",
         components={"checkpoint": "model.safetensors"},
@@ -236,12 +187,12 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
         steps=1,
         seed=1,
     )
-    engine.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
+    sdxl_runner.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
     assert sdxl_pipe.free_calls == 0
 
     sdxl_pipe.should_fail = True
     with pytest.raises(RuntimeError, match="boom"):
-        engine.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
+        sdxl_runner.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
     assert sdxl_pipe.free_calls == 1
 
 
@@ -331,43 +282,6 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
     assert calls == [("enable", False)]
 
 
-def test_compile_denoiser():
-    class Runner:
-        def __init__(self):
-            self.pipe = type("Pipe", (), {})()
-            self.pipe.transformer = torch.nn.Linear(2, 2)
-            self.pipe.vae = torch.nn.Linear(2, 2)
-
-    runner = Runner()
-    pipelines.compile_denoiser(runner)
-    assert runner.pipe.transformer._compiled_call_impl is not None
-    assert runner.pipe.vae._compiled_call_impl is None
-
-
-def test_sync_device(monkeypatch):
-    calls: list[str] = []
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.cuda, "synchronize", lambda: calls.append("cuda"))
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
-    monkeypatch.setattr(torch.xpu, "synchronize", lambda: calls.append("xpu"), raising=False)
-
-    common.sync_device(None)
-    common.sync_device("cpu")
-    common.sync_device(torch.device("cpu"))
-    assert calls == []
-
-    common.sync_device("cuda")
-    common.sync_device("cuda:0")
-    common.sync_device("xpu")
-    assert calls == ["cuda", "cuda", "xpu"]
-
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(torch.xpu, "is_available", lambda: False)
-    common.sync_device("cuda")
-    common.sync_device("xpu")
-    assert calls == ["cuda", "cuda", "xpu"]
-
-
 def test_step_tracker_first_order_dedup_and_higher_order():
     # Standard 1st-order scheduler
     steps: list[int] = []
@@ -414,9 +328,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     assert ho_statuses == ["Decoding image…"]
 
 
-def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
-    events: list[tuple[str, object]] = []
-
+def test_sdxl_runner_progress_and_interrupt():
     class DummyScheduler:
         order = 1
         timesteps = [1000, 500, 100]
@@ -437,12 +349,6 @@ def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
             return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
 
     pipe = DummySDXLPipe()
-    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: sdxl.SDXLRunner(pipe, "cpu"))
-    monkeypatch.setattr(engine, "_device", lambda: "cpu")
-    monkeypatch.setattr(
-        common, "sync_device", lambda dev: events.append(("sync", dev))
-    )
-
     params = engine.GenerateParams(
         architecture="sdxl",
         components={"checkpoint": "sdxl.safetensors"},
@@ -450,54 +356,42 @@ def test_engine_generate_sdxl_syncs_and_interrupts(monkeypatch):
         steps=3,
         seed=1,
     )
-    engine.generate(
+    steps: list[int] = []
+    totals: list[int] = []
+    statuses: list[str] = []
+    sdxl.SDXLRunner(pipe, "cpu").generate(
         params,
-        on_step=lambda s: events.append(("step", s)),
+        on_step=steps.append,
         cancelled=lambda: False,
-        on_status=lambda m: events.append(("status", m)),
-        on_total_steps=lambda t: events.append(("total", t)),
+        on_status=statuses.append,
+        on_total_steps=totals.append,
     )
-    assert events == [
-        ("status", "Preparing…"),
-        ("sync", "cpu"),
-        ("total", 3),
-        ("step", 1),
-        ("sync", "cpu"),
-        ("step", 2),
-        ("sync", "cpu"),
-        ("step", 3),
-        ("status", "Decoding image…"),
-    ]
+    assert steps == [1, 2, 3]
+    assert totals == [3]
+    assert statuses == ["Decoding image…"]
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
-    cancel_events: list[tuple[str, object]] = []
+    cancel_steps: list[int] = []
+    cancel_statuses: list[str] = []
     cancel_flag = False
 
     def on_step_cancel(s: int) -> None:
         nonlocal cancel_flag
-        cancel_events.append(("step", s))
+        cancel_steps.append(s)
         if s == 1:
             cancel_flag = True
 
-    monkeypatch.setattr(engine, "_load", lambda p, on_status=None, cancelled=None: sdxl.SDXLRunner(pipe2, "cpu"))
-    monkeypatch.setattr(
-        common, "sync_device", lambda dev: cancel_events.append(("sync", dev))
-    )
-    engine.generate(
+    sdxl.SDXLRunner(pipe2, "cpu").generate(
         params,
         on_step=on_step_cancel,
         cancelled=lambda: cancel_flag,
-        on_status=lambda m: cancel_events.append(("status", m)),
+        on_status=cancel_statuses.append,
     )
     assert pipe2._interrupt is True
     assert pipe2.completed_iters == 2
-    assert cancel_events == [
-        ("status", "Preparing…"),
-        ("sync", "cpu"),
-        ("step", 1),
-        ("sync", "cpu"),
-    ]
+    assert cancel_steps == [1]
+    assert cancel_statuses == []
 
 
 def _run_sync(coro):

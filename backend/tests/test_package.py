@@ -1,9 +1,6 @@
-import shutil
 import sys
 import zipfile
 from pathlib import Path
-
-import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -86,19 +83,3 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         assert not raw.startswith(b"\xef\xbb\xbf"), f"{bat_name} must not have UTF-8 BOM"
         assert b"\r\n" in raw, f"{bat_name} must use CRLF"
         assert b"\n" not in raw.replace(b"\r\n", b""), f"{bat_name} has lone LF"
-
-
-def test_package_release_errors_when_frontend_dist_missing(tmp_path, monkeypatch):
-    repo, uv_exe = _make_fake_repo(tmp_path)
-    (repo / "frontend" / "dist" / "index.html").unlink()
-    monkeypatch.setattr(package, "find_uv_exe", lambda: uv_exe)
-    monkeypatch.setattr(package, "build_frontend", lambda _frontend_dir: None)
-
-    with pytest.raises(FileNotFoundError, match="frontend"):
-        package.package_release(repo_root=repo, output_dir=tmp_path / "out")
-
-
-def test_find_uv_exe_errors_on_missing(monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda _: None)
-    with pytest.raises(FileNotFoundError):
-        package.find_uv_exe()

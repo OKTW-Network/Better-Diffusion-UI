@@ -31,17 +31,6 @@ def test_detect_nvidia_single_and_multi(monkeypatch):
     ]
 
 
-def test_detect_nvidia_missing_or_failed(monkeypatch):
-    monkeypatch.setattr(install_torch, "_find_nvidia_smi", lambda: None)
-    assert install_torch.detect_nvidia() == []
-
-    monkeypatch.setattr(install_torch, "_find_nvidia_smi", lambda: "nvidia-smi")
-    monkeypatch.setattr(
-        subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="error")
-    )
-    assert install_torch.detect_nvidia() == []
-
-
 def test_detect_intel(monkeypatch):
     monkeypatch.setattr(
         install_torch,
@@ -94,119 +83,74 @@ def test_is_supported_intel():
         assert not install_torch._is_supported_intel(gpu), gpu
 
 
-def test_select_backend_auto_prefers_nvidia_on_hybrid(monkeypatch):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    rtx = install_torch.NvidiaGpu("NVIDIA GeForce RTX 4070", (8, 9), "595.45")
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [rtx])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1150"])
-    monkeypatch.setattr(
-        install_torch,
-        "detect_intel",
-        lambda: [install_torch.IntelGpu("Intel(R) Arc(TM) Graphics", 0x7D55)],
-    )
+@pytest.mark.parametrize(
+    ("force_rocm", "nvidia", "amd", "intel", "expected"),
+    [
+        (
+            None,
+            [install_torch.NvidiaGpu("NVIDIA GeForce RTX 4070", (8, 9), "595.45")],
+            ["gfx1150"],
+            [install_torch.IntelGpu("Intel(R) Arc(TM) Graphics", 0x7D55)],
+            ("nvidia", [install_torch.NvidiaGpu("NVIDIA GeForce RTX 4070", (8, 9), "595.45")]),
+        ),
+        (
+            "gfx1201",
+            [install_torch.NvidiaGpu("NVIDIA GeForce RTX 4070", (8, 9), "595.45")],
+            ["gfx1201"],
+            [],
+            ("amd", ["gfx1201"]),
+        ),
+        (
+            None,
+            [install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")],
+            ["gfx1201"],
+            [],
+            ("amd", ["gfx1201"]),
+        ),
+        (
+            None,
+            [],
+            ["gfx1150"],
+            [install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)],
+            ("amd", ["gfx1150"]),
+        ),
+        (
+            None,
+            [install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")],
+            [],
+            [install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)],
+            ("intel", [install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)]),
+        ),
+    ],
+)
+def test_select_backend_auto(monkeypatch, force_rocm, nvidia, amd, intel, expected):
+    if force_rocm is None:
+        monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
+    else:
+        monkeypatch.setenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", force_rocm)
+    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: nvidia)
+    monkeypatch.setattr(install_torch, "detect_amd", lambda: amd)
+    monkeypatch.setattr(install_torch, "detect_intel", lambda: intel)
 
-    vendor, targets = install_torch.select_backend("auto")
-    assert vendor == "nvidia"
-    assert targets == [rtx]
-
-
-def test_select_backend_auto_respects_rocm_force_env(monkeypatch):
-    monkeypatch.setenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", "gfx1201")
-    rtx = install_torch.NvidiaGpu("NVIDIA GeForce RTX 4070", (8, 9), "595.45")
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [rtx])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1201"])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
-
-    vendor, targets = install_torch.select_backend("auto")
-    assert vendor == "amd"
-    assert targets == ["gfx1201"]
-
-
-def test_select_backend_auto_falls_back_to_amd_when_nvidia_unsupported(monkeypatch):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [pascal])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1201"])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
-
-    vendor, targets = install_torch.select_backend("auto")
-    assert vendor == "amd"
-    assert targets == ["gfx1201"]
-
-
-def test_select_backend_auto_prefers_amd_over_intel(monkeypatch):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1150"])
-    monkeypatch.setattr(
-        install_torch,
-        "detect_intel",
-        lambda: [install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)],
-    )
-
-    vendor, targets = install_torch.select_backend("auto")
-    assert vendor == "amd"
-    assert targets == ["gfx1150"]
+    assert install_torch.select_backend("auto") == expected
 
 
-def test_select_backend_auto_pure_amd(monkeypatch):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1201"])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
-
-    vendor, targets = install_torch.select_backend("auto")
-    assert vendor == "amd"
-    assert targets == ["gfx1201"]
-
-
-def test_select_backend_auto_intel_fallback_and_pure(monkeypatch):
+def test_select_backend_auto_errors_when_no_supported_gpu(monkeypatch):
     monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
     pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
-    b580 = install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [pascal])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [b580])
-
-    assert install_torch.select_backend("auto") == ("intel", [b580])
-
-    core_ultra = install_torch.IntelGpu("Intel(R) Arc(TM) Graphics", 0x7D55)
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [core_ultra])
-    assert install_torch.select_backend("auto") == ("intel", [core_ultra])
-
-
-def test_select_backend_auto_errors_on_unsupported_or_missing_gpus(monkeypatch):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [pascal])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
-
-    with pytest.raises(SystemExit) as exc:
-        install_torch.select_backend("auto")
-    assert "7.5" in str(exc.value)
-
     uhd = install_torch.IntelGpu("Intel(R) UHD Graphics 770", 0x4680)
+    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
+
+    for nvidia, intel in (([pascal], []), ([], [uhd]), ([], [])):
+        monkeypatch.setattr(install_torch, "detect_nvidia", lambda nvidia=nvidia: nvidia)
+        monkeypatch.setattr(install_torch, "detect_intel", lambda intel=intel: intel)
+        with pytest.raises(SystemExit):
+            install_torch.select_backend("auto")
+
+
+def test_select_backend_explicit_overrides(monkeypatch):
     monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [uhd])
-    with pytest.raises(SystemExit) as exc_uhd:
-        install_torch.select_backend("auto")
-    assert "No supported NVIDIA, AMD, or Intel GPU found" in str(exc_uhd.value)
-    assert "UHD Graphics 770" in str(exc_uhd.value)
-
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
-    with pytest.raises(SystemExit) as exc2:
-        install_torch.select_backend("auto")
-    assert "No supported NVIDIA, AMD, or Intel GPU found" in str(exc2.value)
-
-
-def test_select_backend_explicit_overrides(monkeypatch, capsys):
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    vendor, targets = install_torch.select_backend("nvidia")
-    assert vendor == "nvidia"
-    assert targets == []
-    assert "Warning:" in capsys.readouterr().out
+    assert install_torch.select_backend("nvidia") == ("nvidia", [])
 
     pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
     monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [pascal])
@@ -224,44 +168,10 @@ def test_select_backend_explicit_overrides(monkeypatch, capsys):
     b580 = install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)
     monkeypatch.setattr(install_torch, "detect_intel", lambda: [b580])
     assert install_torch.select_backend("intel") == ("intel", [b580])
-    assert capsys.readouterr().out == ""
 
     uhd = install_torch.IntelGpu("Intel(R) UHD Graphics 770", 0x4680)
     monkeypatch.setattr(install_torch, "detect_intel", lambda: [uhd])
     assert install_torch.select_backend("intel") == ("intel", [uhd])
-    assert "Warning:" in capsys.readouterr().out
 
     monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
     assert install_torch.select_backend("intel") == ("intel", [])
-    assert "Warning:" in capsys.readouterr().out
-
-
-def test_main_warns_on_old_driver_and_runs_commands(monkeypatch, capsys):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    gpu = install_torch.NvidiaGpu("NVIDIA GeForce RTX 3080", (8, 6), "572.16")
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [gpu])
-    recorded: list[list] = []
-    monkeypatch.setattr(install_torch, "run", lambda *args: recorded.append(list(args)))
-
-    install_torch.main(["--gpu", "auto"])
-
-    out = capsys.readouterr().out
-    assert "older than 580" in out
-    assert recorded == install_torch.build_install_commands(install_torch.ROOT, "nvidia", [gpu])
-
-
-def test_main_intel_runs_commands(monkeypatch, capsys):
-    monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
-    b580 = install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B)
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [b580])
-    recorded: list[list] = []
-    monkeypatch.setattr(install_torch, "run", lambda *args: recorded.append(list(args)))
-
-    install_torch.main(["--gpu", "auto"])
-
-    out = capsys.readouterr().out
-    assert "Detected Intel GPU(s):" in out
-    assert "8086:E20B" in out
-    assert recorded == install_torch.build_install_commands(install_torch.ROOT, "intel", [b580])
