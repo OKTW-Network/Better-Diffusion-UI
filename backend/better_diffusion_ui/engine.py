@@ -122,12 +122,8 @@ def _load(
 ):
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
-    paths = model_downloads.ensure_components(
-        p.architecture, p.components, on_status=on_status, cancelled=cancelled
-    )
-    if cancelled and cancelled():
-        raise InterruptedError("cancelled")
-    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled)
+    paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
+    config_dir = models.MODELS / arch.folder
     device = _device()
     s = settings.load()
     offload = s.cpu_offload
@@ -144,12 +140,22 @@ def _load(
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
+    # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
     _pipe = _loaded_key = None
     gc.collect()
     if device == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
     elif device == "xpu" and _xpu_available():
         torch.xpu.empty_cache()
+
+    paths = model_downloads.ensure_components(
+        p.architecture, p.components, on_status=on_status, cancelled=cancelled
+    )
+    if cancelled and cancelled():
+        raise InterruptedError("cancelled")
+    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled)
+    if cancelled and cancelled():
+        raise InterruptedError("cancelled")
 
     if on_status:
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""

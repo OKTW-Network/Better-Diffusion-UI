@@ -12,7 +12,7 @@ from diffusers import (
 )
 from PIL import Image
 
-from better_diffusion_ui import engine, jobs, main, model_downloads, pipelines, settings, store
+from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, settings, store
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
@@ -204,6 +204,7 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
 
 def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(models, "MODELS", tmp_path)
     monkeypatch.setattr(engine, "_pipe", None)
     monkeypatch.setattr(engine, "_loaded_key", None)
     monkeypatch.setattr(engine, "_device", lambda: "cuda")
@@ -211,8 +212,11 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(engine, "_xpu_available", lambda: False)
 
-    ckpt = tmp_path / "model.safetensors"
-    cfg = tmp_path / "cfg"
+    ckpt_dir = tmp_path / "sdxl" / "checkpoint"
+    ckpt_dir.mkdir(parents=True)
+    ckpt = (ckpt_dir / "model.safetensors").resolve()
+    ckpt.write_bytes(b"ok")
+    cfg = tmp_path / "sdxl"
     monkeypatch.setattr(
         model_downloads,
         "ensure_components",
