@@ -12,7 +12,7 @@ torch and torchvision are not in uv.lock; they are installed per GPU vendor:
 - AMD (Windows, ROCm 10.2.0): PyTorch 2.15.0+rocm10.2.0 from AMD's Windows instructions:
   https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html
   Override AMD architecture detection with e.g. ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201.
-- Intel (Windows, XPU): PyTorch 2.15.0+xpu from https://download.pytorch.org/whl/xpu
+- Intel (Windows, XPU): PyTorch 2.14.1+xpu from https://download.pytorch.org/whl/xpu
   (Arc A/B-Series discrete GPUs and Core Ultra integrated Arc graphics; latest Intel graphics driver recommended).
 
 Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
@@ -45,9 +45,9 @@ NVIDIA_TORCHVISION = "0.29.2+cu132"
 MIN_CUDA_CAP = (7, 5)
 MIN_NVIDIA_DRIVER = 580
 
-# PyTorch 2.15.0 Intel XPU wheels
+# PyTorch 2.14.1 Intel XPU wheels (2.15.0+xpu crashes with UR_RESULT_ERROR_DEVICE_LOST on Arc Alchemist)
 INTEL_INDEX = "https://download.pytorch.org/whl/xpu"
-INTEL_TORCH = "2.15.0+xpu"
+INTEL_TORCH = "2.14.1+xpu"
 INTEL_TORCHVISION = "0.29.2+xpu"
 INTEL_VENDOR_ID = 0x8086
 DXGI_ADAPTER_FLAG_SOFTWARE = 0x2
