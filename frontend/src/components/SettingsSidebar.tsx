@@ -66,6 +66,60 @@ const SIZE_PRESETS: Array<{ label: string; w: number; h: number }> = [
   { label: '16:9', w: 1344, h: 768 },
 ]
 
+const ASPECT_ICON_BOX = 20
+const ASPECT_ICON_BASE = 13
+const ASPECT_ICON_MAX = 17
+
+const round1 = (n: number) => Math.round(n * 10) / 10
+
+function AspectRatioIcon({
+  width,
+  height,
+  active,
+  className,
+}: {
+  width: number
+  height: number
+  active: boolean
+  className?: string
+}) {
+  const ratio = width > 0 && height > 0 ? width / height : 1
+  const root = Math.sqrt(ratio)
+  let rectW = ASPECT_ICON_BASE * root
+  let rectH = ASPECT_ICON_BASE / root
+  const maxDim = Math.max(rectW, rectH)
+  if (maxDim > ASPECT_ICON_MAX) {
+    const scale = ASPECT_ICON_MAX / maxDim
+    rectW *= scale
+    rectH *= scale
+  }
+  const w = round1(rectW)
+  const h = round1(rectH)
+  const x = round1((ASPECT_ICON_BOX - w) / 2)
+  const y = round1((ASPECT_ICON_BOX - h) / 2)
+
+  return (
+    <svg
+      viewBox={`0 0 ${ASPECT_ICON_BOX} ${ASPECT_ICON_BOX}`}
+      fill="none"
+      aria-hidden="true"
+      className={cn('size-5 shrink-0', className)}
+    >
+      <rect
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        rx={2}
+        fill="currentColor"
+        fillOpacity={active ? 0.16 : 0.08}
+        stroke="currentColor"
+        strokeWidth={1.5}
+      />
+    </svg>
+  )
+}
+
 const CPU_OFFLOAD_OPTIONS: Array<{
   value: CpuOffloadMode
   label: string
@@ -332,11 +386,26 @@ export function SettingsSidebar({
                   type="button"
                   variant={active ? 'secondary' : 'outline'}
                   size="xs"
+                  aria-pressed={active}
                   title={`${preset.w} × ${preset.h}`}
                   onClick={() => onSizeChange(preset.w, preset.h)}
-                  className={cn('tabular-nums', active && 'border-primary/50 font-semibold')}
+                  className={cn(
+                    'h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums',
+                    active && 'border-primary/50 font-semibold',
+                  )}
                 >
-                  {preset.label}
+                  <AspectRatioIcon
+                    width={preset.w}
+                    height={preset.h}
+                    active={active}
+                    className={cn(
+                      'transition-colors',
+                      active
+                        ? 'text-foreground'
+                        : 'text-muted-foreground group-hover/button:text-foreground',
+                    )}
+                  />
+                  <span>{preset.label}</span>
                 </Button>
               )
             })}
