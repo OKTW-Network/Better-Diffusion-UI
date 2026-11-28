@@ -91,3 +91,18 @@ def list_images() -> list[ImageMeta]:
     # once tens of thousands of images make this slow
     paths = sorted(OUTPUTS.glob("*/*.png"), key=lambda p: p.name, reverse=True)
     return [m for p in paths if (m := read(p))]
+
+
+def delete(image_id: str) -> bool:
+    path = path_of(image_id)
+    if not path or not path.is_file():
+        return False
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    try:
+        path.parent.rmdir()
+    except OSError:
+        pass
+    return True

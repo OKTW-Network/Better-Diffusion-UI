@@ -5,6 +5,7 @@ import {
   FINAL,
   cancelJob,
   createJob,
+  deleteImage,
   getHealth,
   getImages,
   getModels,
@@ -20,11 +21,20 @@ import {
   type SystemSettings,
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
+import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
 import { HistorySidebar } from '@/components/HistorySidebar'
 import { HistoryStage } from '@/components/HistoryStage'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
@@ -80,6 +90,30 @@ export default function App() {
     mutationFn: updateSettings,
     onSuccess: (saved) => qc.setQueryData(['settings'], saved),
   })
+  const deleteImageMutation = useMutation({
+    mutationFn: deleteImage,
+    onSuccess: (_, id) => {
+      const currentList = qc.getQueryData<ImageMeta[]>(['images']) ?? EMPTY_IMAGES
+      const idx = currentList.findIndex((m) => m.id === id)
+      const nextList = currentList.filter((m) => m.id !== id)
+      qc.setQueryData(['images'], nextList)
+      setActiveImage((cur) => (cur?.id === id ? null : cur))
+      setSelectedHistoryId((cur) => {
+        if (cur !== id) return cur
+        const fallback = nextList[idx] ?? nextList[idx - 1]
+        return fallback ? fallback.id : null
+      })
+      if (nextList.length === 0) {
+        setMobilePanel((p) => (p === 'inspector' ? 'none' : p))
+      }
+    },
+    onError: (err) => {
+      setSubmitError(String(err))
+      void qc.invalidateQueries({ queryKey: ['images'] })
+    },
+    onSettled: () => setPendingDeleteId(null),
+  })
+  const handleDeleteImage = (id: string) => setPendingDeleteId(id)
   const systemSettings: SystemSettings =
     settingsMutation.isPending && settingsMutation.variables
       ? settingsMutation.variables
@@ -97,6 +131,7 @@ export default function App() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [showNegative, setShowNegative] = useState(initialSession.showNegative)
   const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
@@ -182,8 +217,9 @@ export default function App() {
 
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
-    if (!isSplit || !selectedHistory) return
+    if (!isSplit || !selectedHistory || pendingDeleteId !== null) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -209,7 +245,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isSplit, selectedHistory, imageList])
+  }, [isSplit, selectedHistory, imageList, pendingDeleteId])
 
   function triggerFeedback(key: string) {
     if (key !== 'prompt' && key !== 'negative_prompt') {
@@ -414,6 +450,7 @@ export default function App() {
               images={imageList}
               selected={selectedHistory}
               onSelect={setSelectedHistoryId}
+              onDelete={handleDeleteImage}
               onClose={closeSplit}
               onOpenMobileInspector={() => setMobilePanel('inspector')}
             />
@@ -423,6 +460,7 @@ export default function App() {
             images={imageList}
             isLoading={images.isLoading}
             onSelect={setSelectedHistoryId}
+            onDelete={handleDeleteImage}
           />
         )}
       </div>
@@ -493,22 +531,26 @@ export default function App() {
                   </p>
                 ) : (
                   imageList.map((m) => (
-                    <button
+                    <HistoryImageContextMenu
                       key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedHistoryId(m.id)
-                        setMobilePanel('none')
-                      }}
-                      className="aspect-square overflow-hidden rounded-lg border border-border/70"
+                      onDelete={() => handleDeleteImage(m.id)}
                     >
-                      <img
-                        src={imageUrl(m.id)}
-                        alt={m.prompt}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedHistoryId(m.id)
+                          setMobilePanel('none')
+                        }}
+                        className="aspect-square overflow-hidden rounded-lg border border-border/70"
+                      >
+                        <img
+                          src={imageUrl(m.id)}
+                          alt={m.prompt}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    </HistoryImageContextMenu>
                   ))
                 )}
               </div>
@@ -538,6 +580,42 @@ export default function App() {
           )}
         </div>
       )}
+
+      <Dialog
+        open={pendingDeleteId !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleteImageMutation.isPending) setPendingDeleteId(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete image?</DialogTitle>
+            <DialogDescription>
+              This will permanently delete the PNG file from disk. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteImageMutation.isPending}
+              onClick={() => setPendingDeleteId(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteImageMutation.isPending}
+              onClick={() => {
+                if (pendingDeleteId) deleteImageMutation.mutate(pendingDeleteId)
+              }}
+            >
+              {deleteImageMutation.isPending ? 'Deleting…' : 'Delete'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

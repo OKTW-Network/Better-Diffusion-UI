@@ -15,6 +15,7 @@ export const FINAL: Job['status'][] = ['done', 'error', 'cancelled']
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, init)
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  if (res.status === 204) return undefined as T
   return res.json()
 }
 
@@ -28,6 +29,7 @@ export const updateSettings = (s: SystemSettings) =>
   })
 export const getModels = () => api<ModelsCatalog>('/models')
 export const getImages = () => api<ImageMeta[]>('/images')
+export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
 export const createJob = (p: GenerateParams) =>
   api<Job>('/jobs', {

@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { imageUrl, type ImageMeta } from '@/api/client'
+import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -8,6 +9,7 @@ interface HistoryStageProps {
   images: ImageMeta[]
   selected: ImageMeta
   onSelect: (id: string) => void
+  onDelete: (id: string) => void
   onClose: () => void
   onOpenMobileInspector?: () => void
 }
@@ -16,6 +18,7 @@ export function HistoryStage({
   images,
   selected,
   onSelect,
+  onDelete,
   onClose,
   onOpenMobileInspector,
 }: HistoryStageProps) {
@@ -65,11 +68,13 @@ export function HistoryStage({
       </div>
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
-        <img
-          src={imageUrl(selected.id)}
-          alt={selected.prompt}
-          className="max-h-full max-w-full rounded-xl object-contain shadow-lg"
-        />
+        <HistoryImageContextMenu onDelete={() => onDelete(selected.id)}>
+          <img
+            src={imageUrl(selected.id)}
+            alt={selected.prompt}
+            className="max-h-full max-w-full rounded-xl object-contain shadow-lg"
+          />
+        </HistoryImageContextMenu>
       </div>
 
       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex justify-center">
@@ -98,29 +103,30 @@ export function HistoryStage({
             {images.map((m) => {
               const active = m.id === selected.id
               return (
-                <button
-                  key={m.id}
-                  ref={(el) => {
-                    if (el) thumbRefs.current.set(m.id, el)
-                    else thumbRefs.current.delete(m.id)
-                  }}
-                  type="button"
-                  title={m.prompt}
-                  onClick={() => onSelect(m.id)}
-                  className={cn(
-                    'h-12 w-12 shrink-0 overflow-hidden rounded-lg transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-14 sm:w-14',
-                    active
-                      ? 'opacity-100 ring-2 ring-primary ring-offset-2 ring-offset-background'
-                      : 'opacity-65 hover:opacity-100',
-                  )}
-                >
-                  <img
-                    src={imageUrl(m.id)}
-                    alt={m.prompt}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                </button>
+                <HistoryImageContextMenu key={m.id} onDelete={() => onDelete(m.id)}>
+                  <button
+                    ref={(el) => {
+                      if (el) thumbRefs.current.set(m.id, el)
+                      else thumbRefs.current.delete(m.id)
+                    }}
+                    type="button"
+                    title={m.prompt}
+                    onClick={() => onSelect(m.id)}
+                    className={cn(
+                      'h-12 w-12 shrink-0 overflow-hidden rounded-lg transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-14 sm:w-14',
+                      active
+                        ? 'opacity-100 ring-2 ring-primary ring-offset-2 ring-offset-background'
+                        : 'opacity-65 hover:opacity-100',
+                    )}
+                  >
+                    <img
+                      src={imageUrl(m.id)}
+                      alt={m.prompt}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                </HistoryImageContextMenu>
               )
             })}
           </div>

@@ -111,6 +111,12 @@ def get_image(image_id: str):
     return FileResponse(path, media_type="image/png")
 
 
+@app.delete("/api/images/{image_id}", status_code=204)
+def delete_image(image_id: str) -> None:
+    if not store.delete(image_id):
+        raise HTTPException(404, "image not found")
+
+
 # In releases the backend serves the built frontend; in development use the Vite dev server
 if FRONTEND_DIST.is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True))
