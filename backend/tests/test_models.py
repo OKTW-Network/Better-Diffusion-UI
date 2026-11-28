@@ -1,10 +1,13 @@
 import json
+import logging
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
 from fastapi import HTTPException
+from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressReporter
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
@@ -207,6 +210,30 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     assert resumed == turbo_target
     assert resumed.read_bytes() == b"0123456789"
     assert not staging_dir.exists()
+
+
+def test_progress_tqdm_tracks_xet_transfer_bar_only():
+    progress: list[tuple[int, int]] = []
+    tqdm_cls = model_downloads._make_progress_tqdm(lambda d, t: progress.append((d, t)), None)
+    with XetDownloadProgressReporter(
+        reconstruction_desc="model.safetensors: reconstructing file",
+        transfer_desc="model.safetensors: downloading bytes",
+        total=1000,
+        log_level=logging.INFO,
+        name="huggingface_hub.xet_get",
+        tqdm_class=tqdm_cls,
+    ) as reporter:
+        for done, transfer in ((0, 200), (300, 600), (1000, 950)):
+            reporter.update_progress(
+                SimpleNamespace(
+                    total_bytes_completed=done,
+                    total_transfer_bytes_completed=transfer,
+                    total_bytes_completion_rate=100.0,
+                    total_transfer_bytes_completion_rate=100.0,
+                    total_bytes=1000,
+                )
+            )
+    assert progress == [(200, 1000), (600, 1000), (950, 1000)]
 
 
 def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):

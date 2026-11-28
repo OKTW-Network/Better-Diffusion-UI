@@ -29,24 +29,31 @@ def _make_progress_tqdm(
     cancelled: Callable[[], bool] | None,
 ) -> type[hf_tqdm]:
     """Build a silent huggingface_hub tqdm subclass that reports progress and checks cancellation."""
+    active: _ProgressTqdm | None = None
 
     class _ProgressTqdm(hf_tqdm):
         def __init__(self, *args, **kwargs):
+            nonlocal active
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             # Force-disable terminal output and track byte counters ourselves because disabled tqdm keeps n=0.
             kwargs["disable"] = True
+            name = kwargs.get("name")
+            is_transfer = isinstance(name, str) and name.endswith(".transfer")
             self._done = int(kwargs.get("initial") or 0)
             self._total = int(kwargs.get("total") or 0)
             super().__init__(*args, **kwargs)
-            if on_progress and self._done > 0:
+            # shortcut: Xet's .transfer bar reports wire bytes against expected_size and stays silent on 100% cache hits; hide total or split phases if exact denominators matter.
+            if active is None or is_transfer:
+                active = self
+            if on_progress and self is active and self._done > 0:
                 on_progress(self._done, int(self.total if self.total is not None else self._total))
 
         def update(self, n: int | float = 1):
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             self._done = max(0, self._done + int(n or 0))
-            if on_progress:
+            if on_progress and self is active:
                 total = int(self.total if self.total is not None else self._total)
                 on_progress(self._done, total)
             return super().update(n)
@@ -56,6 +63,12 @@ def _make_progress_tqdm(
             if total is not None:
                 self._total = int(total)
             return super().reset(total=total)
+
+        def close(self):
+            nonlocal active
+            if active is self:
+                active = None
+            return super().close()
 
     return _ProgressTqdm
 
