@@ -1,4 +1,3 @@
-import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,8 +14,12 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    print(f"Preparing model directories: {models.MODELS}", flush=True)
     models.ensure_model_dirs()
+    if FRONTEND_DIST.is_dir():
+        print(f"Serving web UI from: {FRONTEND_DIST}", flush=True)
     task = asyncio.create_task(jobs.worker())
+    print("Background job worker started.", flush=True)
     yield
     task.cancel()
 
@@ -113,15 +116,16 @@ if FRONTEND_DIST.is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True))
 
 
-def run() -> None:
-    ap = argparse.ArgumentParser(prog="better-diffusion-ui")
-    ap.add_argument(
-        "--host",
-        default="127.0.0.1",
-        help="use 0.0.0.0 to allow LAN (phone) access; there is no authentication, so only do this on trusted networks",
-    )
-    ap.add_argument("--port", type=int, default=8765)
-    a = ap.parse_args()
+def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+    """Start the uvicorn server for the FastAPI application."""
+    print(f"Starting server on http://{host}:{port}...", flush=True)
     # ProactorEventLoop closes the listening socket when a client resets before accept (WinError 64),
     # leaving the server unreachable. Fixed upstream by gh-93821 (first 3.14 release after 3.14.10); drop this once the runtime has it.
-    uvicorn.run(app, host=a.host, port=a.port, loop="asyncio:SelectorEventLoop")
+    uvicorn.run(app, host=host, port=port, loop="asyncio:SelectorEventLoop")
+
+
+def run(argv: list[str] | None = None) -> None:
+    """Delegate to the lightweight CLI entrypoint for backwards compatibility."""
+    from .cli import run as cli_run
+
+    cli_run(argv)

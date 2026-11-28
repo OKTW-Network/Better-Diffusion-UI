@@ -277,7 +277,8 @@ def select_backend(choice: str) -> tuple[str, list]:
             )
         if not gpus:
             print(
-                "Warning: no NVIDIA GPU detected via nvidia-smi; proceeding because --gpu nvidia was specified."
+                "Warning: no NVIDIA GPU detected via nvidia-smi; proceeding because --gpu nvidia was specified.",
+                flush=True,
             )
             return ("nvidia", [])
         return ("nvidia", supported)
@@ -300,10 +301,11 @@ def select_backend(choice: str) -> tuple[str, list]:
             detected_str = "; ".join(_format_intel_gpu(g) for g in gpus)
             print(
                 f"Warning: no recognized PyTorch XPU Intel GPU found (detected: {detected_str}); "
-                "proceeding because --gpu intel was specified."
+                "proceeding because --gpu intel was specified.",
+                flush=True,
             )
             return ("intel", gpus)
-        print("Warning: no Intel GPU detected; proceeding because --gpu intel was specified.")
+        print("Warning: no Intel GPU detected; proceeding because --gpu intel was specified.", flush=True)
         return ("intel", [])
 
     # choice == "auto"
@@ -413,21 +415,30 @@ def main(argv: list[str] | None = None) -> None:
     vendor, targets = select_backend(args.gpu)
     if vendor == "nvidia":
         if targets:
-            print("Detected NVIDIA GPU(s):", "; ".join(_format_nvidia_gpu(g) for g in targets))
+            print("Detected NVIDIA GPU(s):", "; ".join(_format_nvidia_gpu(g) for g in targets), flush=True)
             for gpu in targets:
                 major = _parse_driver_major(gpu.driver)
                 if major is not None and major < MIN_NVIDIA_DRIVER:
                     print(
                         f"Warning: {gpu.name} driver {gpu.driver} is older than {MIN_NVIDIA_DRIVER}; "
-                        f"CUDA 13.2 requires NVIDIA driver >= {MIN_NVIDIA_DRIVER} (R595+ recommended)."
+                        f"CUDA 13.2 requires NVIDIA driver >= {MIN_NVIDIA_DRIVER} (R595+ recommended).",
+                        flush=True,
                     )
     elif vendor == "amd":
-        print("Detected AMD GPU(s):", ", ".join(targets))
+        print("Detected AMD GPU(s):", ", ".join(targets), flush=True)
     elif targets:
-        print("Detected Intel GPU(s):", "; ".join(_format_intel_gpu(g) for g in targets))
+        print("Detected Intel GPU(s):", "; ".join(_format_intel_gpu(g) for g in targets), flush=True)
 
-    for cmd in build_install_commands(ROOT, vendor, targets):
+    step_labels = (
+        "[1/3] Installing Python dependencies...",
+        f"[2/3] Installing PyTorch for {vendor.upper()}...",
+        "[3/3] Verifying PyTorch and GPU...",
+    )
+    for label, cmd in zip(step_labels, build_install_commands(ROOT, vendor, targets), strict=True):
+        print(f"\n{label}", flush=True)
         run(*cmd)
+
+    print("\nInstallation complete.", flush=True)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ dependencies = [
 triton-windows = ["triton-windows>=3.9,<3.10 ; sys_platform == 'win32'"]
 
 [project.scripts]
-better-diffusion-ui = "better_diffusion_ui.main:run"
+better-diffusion-ui = "better_diffusion_ui.cli:run"
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
