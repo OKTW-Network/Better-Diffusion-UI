@@ -25,23 +25,11 @@ import { HistorySidebar } from '@/components/HistorySidebar'
 import { HistoryStage } from '@/components/HistoryStage'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { Button } from '@/components/ui/button'
+import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
-
-const DEFAULTS: GenerateParams = {
-  architecture: 'sdxl',
-  components: {},
-  prompt: '',
-  negative_prompt: '',
-  width: 1024,
-  height: 1024,
-  steps: 25,
-  cfg: 7,
-  sampler: 'Euler a',
-  seed: null,
-}
 
 const LEGACY_SAMPLER_NAMES: Record<string, string> = {
   EulerDiscreteScheduler: 'Euler',
@@ -103,21 +91,26 @@ export default function App() {
           tunable_op: false,
         })
 
-  const [params, setParams] = useState<GenerateParams>(DEFAULTS)
+  const [initialSession] = useState(loadSessionState)
+  const [params, setParams] = useState<GenerateParams>(initialSession.params)
   const [job, setJob] = useState<Job | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
-  const [promptMode, setPromptMode] = useState<PromptMode>('default')
-  const [showNegative, setShowNegative] = useState(false)
+  const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
+  const [showNegative, setShowNegative] = useState(initialSession.showNegative)
   const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
   )
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('generation')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
 
   const feedbackTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    saveSessionState({ params, promptMode, showNegative, settingsTab, darkMode })
+  }, [params, promptMode, showNegative, settingsTab, darkMode])
 
   useEffect(() => {
     return () => {
