@@ -15,8 +15,9 @@ def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
     venv = backend / ".venv" / "Scripts"
     frontend_dist = repo / "frontend" / "dist"
     data_dir = repo / "data" / "models"
+    release = repo / "scripts" / "release"
 
-    for directory in (pycache, venv, frontend_dist, data_dir):
+    for directory in (pycache, venv, frontend_dist, data_dir, release):
         directory.mkdir(parents=True)
 
     (backend / "pyproject.toml").write_text(
@@ -31,6 +32,9 @@ def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
     (venv / "python.exe").write_bytes(b"venv-python")
     (data_dir / "secret.safetensors").write_bytes(b"model-data")
     (frontend_dist / "index.html").write_text("<html></html>\n", encoding="utf-8")
+    (release / "setup.bat").write_text("\ufeff@echo off\necho setup\n", encoding="utf-8", newline="\n")
+    (release / "start.bat").write_text("@echo off\necho start\n", encoding="utf-8", newline="\n")
+    (release / "start-lan.bat").write_text("@echo off\necho lan\n", encoding="utf-8", newline="\n")
 
     uv_exe = tmp_path / "tools" / "uv.exe"
     uv_exe.parent.mkdir(parents=True)
