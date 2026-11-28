@@ -175,3 +175,17 @@ def test_select_backend_explicit_overrides(monkeypatch):
 
     monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
     assert install_torch.select_backend("intel") == ("intel", [])
+
+
+def test_main_ignores_unknown_args(monkeypatch):
+    seen: list[str] = []
+
+    def fake_select(choice: str):
+        seen.append(choice)
+        return ("intel", [])
+
+    monkeypatch.setattr(install_torch, "select_backend", fake_select)
+    monkeypatch.setattr(install_torch, "run", lambda *args: None)
+
+    install_torch.main(["--host", "0.0.0.0", "--gpu", "intel", "--port", "9000"])
+    assert seen == ["intel"]

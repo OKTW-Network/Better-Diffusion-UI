@@ -20,7 +20,7 @@ if /i not "%PREV_ROOT%"=="%ROOT%" goto :run_setup
 goto :launch
 
 :run_setup
-call "%ROOT%setup.bat"
+call "%ROOT%setup.bat" %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 

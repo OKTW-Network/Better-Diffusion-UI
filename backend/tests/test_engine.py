@@ -837,3 +837,18 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_err.status == "error"
     assert job_err.message is None
     assert job_err.error == "RuntimeError: oom"
+
+
+def test_cli_ignores_unknown_args(monkeypatch):
+    from better_diffusion_ui import cli
+
+    served: list[tuple[str, int]] = []
+    monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
+    monkeypatch.setattr(
+        main.engine,
+        "device_info",
+        lambda: engine.DeviceInfo(torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None),
+    )
+
+    cli.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])
+    assert served == [("0.0.0.0", 9000)]

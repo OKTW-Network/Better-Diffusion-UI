@@ -410,7 +410,7 @@ def main(argv: list[str] | None = None) -> None:
         default="auto",
         help="GPU vendor to install PyTorch for (default: auto-detect, preferring NVIDIA > AMD > Intel)",
     )
-    args = parser.parse_args(argv)
+    args, _ = parser.parse_known_args(argv)
 
     vendor, targets = select_backend(args.gpu)
     if vendor == "nvidia":

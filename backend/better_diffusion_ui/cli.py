@@ -15,7 +15,7 @@ def run(argv: list[str] | None = None) -> None:
         help="use 0.0.0.0 to allow LAN (phone) access; there is no authentication, so only do this on trusted networks",
     )
     ap.add_argument("--port", type=int, default=8765)
-    a = ap.parse_args(argv)
+    a, _ = ap.parse_known_args(argv)
 
     t0 = time.perf_counter()
     print("Starting Better Diffusion UI...", flush=True)
