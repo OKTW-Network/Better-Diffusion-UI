@@ -4,6 +4,11 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant desktop {
+  @media (min-width: 768px) and (min-height: 500px) {
+    @slot;
+  }
+}
 
 @theme inline {
     --font-heading: var(--font-sans);

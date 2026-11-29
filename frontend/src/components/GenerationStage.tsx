@@ -1,8 +1,8 @@
-import { History, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Download, History, SlidersHorizontal, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
 import { FloatingPromptBar } from '@/components/FloatingPromptBar'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { FloatingPromptBarProps } from '@/types'
 
@@ -11,9 +11,11 @@ interface GenerationStageProps {
   isSplit: boolean
   busy: boolean
   job: Job | null
+  activeSummary?: string
   promptBarProps: FloatingPromptBarProps
   onOpenMobileHistory: () => void
   onOpenMobileSettings: () => void
+  className?: string
 }
 
 export function GenerationStage({
@@ -21,9 +23,11 @@ export function GenerationStage({
   isSplit,
   busy,
   job,
+  activeSummary,
   promptBarProps,
   onOpenMobileHistory,
   onOpenMobileSettings,
+  className,
 }: GenerationStageProps) {
   const preview = busy ? job?.preview : null
   let stageContent: ReactNode = null
@@ -62,7 +66,14 @@ export function GenerationStage({
         <div className="grid gap-1">
           <p className="text-sm font-medium">Ready to generate</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Enter a prompt below and adjust model, dimensions, and inference settings on the right.
+            <span className="hidden desktop:inline">
+              Enter a prompt below and adjust model, dimensions, and inference settings on the
+              right.
+            </span>
+            <span className="desktop:hidden">
+              Enter a prompt below and tap Settings above to adjust model, dimensions, and inference
+              options.
+            </span>
           </p>
         </div>
       </div>
@@ -72,51 +83,74 @@ export function GenerationStage({
   return (
     <main
       aria-label="Image generation stage"
-      className="canvas-grid relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      className={cn(
+        'canvas-grid relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+        className,
+      )}
     >
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1.5">
+      <div className="pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-10 flex items-center justify-between gap-2">
+        <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
           {!isSplit && (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              className="gap-1.5 border border-border/80 shadow-sm md:hidden"
+              aria-label="History"
+              className="h-9 gap-1.5 border border-border/80 px-3 shadow-sm desktop:hidden"
               onClick={onOpenMobileHistory}
             >
               <History className="size-3.5" />
-              <span>History</span>
+              <span className={cn(currentImage && 'hidden sm:inline')}>History</span>
             </Button>
           )}
 
           {currentImage && (
-            <div className="flex items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
-              <span className="font-medium">{isSplit ? 'Current' : 'Generated'}</span>
-              <span className="text-muted-foreground tabular-nums">
-                {currentImage.width}×{currentImage.height}
-              </span>
-              <span className="hidden text-muted-foreground tabular-nums sm:inline">
-                · Seed {currentImage.seed}
-              </span>
-            </div>
+            <>
+              <div className="flex min-w-0 items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
+                <span className="font-medium">{isSplit ? 'Current' : 'Generated'}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {currentImage.width}×{currentImage.height}
+                </span>
+                <span className="hidden text-muted-foreground tabular-nums sm:inline">
+                  · Seed {currentImage.seed}
+                </span>
+              </div>
+              <a
+                href={imageUrl(currentImage.id)}
+                download={`${currentImage.id}.png`}
+                aria-label="Download image"
+                title="Download image"
+                className={cn(
+                  buttonVariants({ variant: 'secondary', size: 'icon-sm' }),
+                  'size-9 border border-border/80 shadow-sm desktop:size-7',
+                )}
+              >
+                <Download className="size-3.5" />
+              </a>
+            </>
           )}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5 md:hidden">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 desktop:hidden">
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            className="gap-1.5 border border-border/80 shadow-sm"
+            className="h-9 max-w-[13rem] gap-1.5 border border-border/80 px-3 shadow-sm"
             onClick={onOpenMobileSettings}
           >
-            <SlidersHorizontal className="size-3.5" />
+            <SlidersHorizontal className="size-3.5 shrink-0" />
             <span>Settings</span>
+            {!currentImage && activeSummary && (
+              <span className="truncate text-[11px] font-normal text-muted-foreground">
+                · {activeSummary}
+              </span>
+            )}
           </Button>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] desktop:pt-4 desktop:pb-32">
         {stageContent}
       </div>
 

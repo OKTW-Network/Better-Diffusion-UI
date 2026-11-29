@@ -7,6 +7,7 @@ import {
   Settings,
   SlidersHorizontal,
   Sun,
+  X,
 } from 'lucide-react'
 import type {
   ArchitectureInfo,
@@ -53,6 +54,7 @@ interface SettingsSidebarProps {
   onToggleDarkMode: () => void
   activeTab: SettingsTab
   onTabChange: (tab: SettingsTab) => void
+  onClose?: () => void
   compact?: boolean
   className?: string
 }
@@ -166,6 +168,7 @@ export function SettingsSidebar({
   onToggleDarkMode,
   activeTab,
   onTabChange,
+  onClose,
   compact = false,
   className,
 }: SettingsSidebarProps) {
@@ -221,16 +224,32 @@ export function SettingsSidebar({
           </div>
         </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={onToggleDarkMode}
-          title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          aria-label="Toggle theme"
-        >
-          {darkMode ? <Sun /> : <Moon />}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onToggleDarkMode}
+            title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label="Toggle theme"
+            className="size-9 desktop:size-7"
+          >
+            {darkMode ? <Sun /> : <Moon />}
+          </Button>
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onClose}
+              title="Close settings"
+              aria-label="Close settings"
+              className="size-9 desktop:size-7"
+            >
+              <X />
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="shrink-0 border-b px-3 py-2">
@@ -247,7 +266,7 @@ export function SettingsSidebar({
             aria-controls={`${id}-panel-generation`}
             onClick={() => onTabChange('generation')}
             className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-all',
+              'flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-all desktop:py-1',
               activeTab === 'generation'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
@@ -264,7 +283,7 @@ export function SettingsSidebar({
             aria-controls={`${id}-panel-system`}
             onClick={() => onTabChange('system')}
             className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-all',
+              'flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-all desktop:py-1',
               activeTab === 'system'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
@@ -280,7 +299,7 @@ export function SettingsSidebar({
         id={`${id}-panel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`${id}-tab-${activeTab}`}
-        className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4"
+        className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 desktop:p-4"
       >
         {activeTab === 'generation' ? (
           <Fragment key="generation">
@@ -297,6 +316,7 @@ export function SettingsSidebar({
               disabled={isRefreshingModels}
               title="Refresh model folders"
               aria-label="Refresh model folders"
+              className="size-8 desktop:size-6"
             >
               <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
             </Button>
@@ -418,6 +438,7 @@ export function SettingsSidebar({
               <Input
                 id={`${id}-width`}
                 type="number"
+                inputMode="numeric"
                 min={256}
                 max={2048}
                 step={dimMultiple}
@@ -438,7 +459,7 @@ export function SettingsSidebar({
               onClick={() => onSizeChange(params.height, params.width)}
               title="Swap width and height"
               aria-label="Swap width and height"
-              className="mb-0.5 shrink-0"
+              className="mb-0.5 size-9 shrink-0 desktop:size-7"
             >
               <ArrowLeftRight />
             </Button>
@@ -450,6 +471,7 @@ export function SettingsSidebar({
               <Input
                 id={`${id}-height`}
                 type="number"
+                inputMode="numeric"
                 min={256}
                 max={2048}
                 step={dimMultiple}
@@ -499,6 +521,7 @@ export function SettingsSidebar({
             <Input
               id={`${id}-steps`}
               type="number"
+              inputMode="numeric"
               min={1}
               max={150}
               value={params.steps}
@@ -511,7 +534,7 @@ export function SettingsSidebar({
                 const next = Math.round(Math.min(150, Math.max(1, Number.isFinite(v) ? v : 1)))
                 onChange('steps', next)
               }}
-              className="h-7 w-16 text-right tabular-nums"
+              className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
             />
           </div>
           <Slider
@@ -530,6 +553,7 @@ export function SettingsSidebar({
             <Input
               id={`${id}-cfg`}
               type="number"
+              inputMode="decimal"
               min={0}
               max={30}
               step={0.5}
@@ -543,7 +567,7 @@ export function SettingsSidebar({
                 const next = Math.min(30, Math.max(0, Number.isFinite(v) ? v : 0))
                 onChange('cfg', next)
               }}
-              className="h-7 w-16 text-right tabular-nums"
+              className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
             />
           </div>
           <Slider
@@ -565,7 +589,7 @@ export function SettingsSidebar({
               variant="ghost"
               size="xs"
               onClick={() => onChange('seed', null)}
-              className="gap-1 text-muted-foreground hover:text-foreground"
+              className="h-8 gap-1 px-2.5 text-muted-foreground hover:text-foreground desktop:h-6 desktop:px-2"
             >
               <Dices className="size-3" />
               Random
@@ -574,6 +598,7 @@ export function SettingsSidebar({
           <Input
             id={`${id}-seed`}
             type="number"
+            inputMode="numeric"
             min={0}
             max={4294967295}
             placeholder="Random"
@@ -588,7 +613,7 @@ export function SettingsSidebar({
                 onChange('seed', Math.min(4294967295, Math.max(0, Math.floor(v))))
               }
             }}
-            className="font-mono text-xs tabular-nums"
+            className="font-mono text-base tabular-nums desktop:text-xs"
           />
         </section>
           </Fragment>
@@ -642,6 +667,7 @@ export function SettingsSidebar({
                   key={systemSettings.vae_tile_size}
                   id={`${id}-vae-tile-size`}
                   type="number"
+                  inputMode="numeric"
                   min={256}
                   max={2048}
                   step={64}
@@ -717,6 +743,7 @@ export function SettingsSidebar({
                   disabled={isRefreshingSystem}
                   title="Refresh system info"
                   aria-label="Refresh system info"
+                  className="size-8 desktop:size-6"
                 >
                   <RefreshCw className={cn('size-3', isRefreshingSystem && 'animate-spin')} />
                 </Button>

@@ -38,7 +38,7 @@ function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
           size="xs"
           onClick={onApply}
           className={cn(
-            'shrink-0 gap-1',
+            'h-8 shrink-0 gap-1 px-2.5 desktop:h-6 desktop:px-2',
             applied && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
           )}
         >
@@ -96,6 +96,7 @@ export function HistoryInspectorPanel({
               onClick={onClose}
               title="Close panel"
               aria-label="Close panel"
+              className="size-9 desktop:size-7"
             >
               <X />
             </Button>

@@ -12,7 +12,7 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
   return (
     <aside
       aria-label="Past generated images"
-      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 md:flex lg:w-24"
+      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 desktop:flex lg:w-24"
     >
       <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {isLoading && images.length === 0 && (
@@ -26,7 +26,7 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
         )}
 
         {images.map((m) => (
-          <HistoryImageContextMenu key={m.id} onDelete={() => onDelete(m.id)}>
+          <HistoryImageContextMenu key={m.id} imageId={m.id} onDelete={() => onDelete(m.id)}>
             <button
               type="button"
               title={m.prompt}

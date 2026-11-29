@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   FINAL,
@@ -79,6 +79,17 @@ function defaultComponentForSlot(
 
 type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
 
+const FIELD_LABELS: Record<string, string> = {
+  prompt: 'Prompt',
+  negative_prompt: 'Negative Prompt',
+  model: 'Model',
+  size: 'Size',
+  sampler: 'Sampler',
+  steps: 'Steps',
+  cfg: 'CFG Scale',
+  seed: 'Seed',
+}
+
 export default function App() {
   const qc = useQueryClient()
   const health = useQuery({ queryKey: ['health'], queryFn: getHealth })
@@ -140,8 +151,10 @@ export default function App() {
   )
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
+  const [mobileToast, setMobileToast] = useState<string | null>(null)
 
   const feedbackTimerRef = useRef<number | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     saveSessionState({ params, promptMode, showNegative, settingsTab, darkMode })
@@ -151,6 +164,9 @@ export default function App() {
     return () => {
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current)
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
       }
     }
   }, [])
@@ -218,9 +234,33 @@ export default function App() {
     return () => es.close()
   }, [job?.id, qc])
 
+  // Reset open mobile drawer when entering desktop layout
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px) and (min-height: 500px)')
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobilePanel('none')
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  // Close open mobile drawer on Escape
+  useEffect(() => {
+    if (mobilePanel === 'none' || pendingDeleteId !== null) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setMobilePanel('none')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobilePanel, pendingDeleteId])
+
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
-    if (!isSplit || !selectedHistory || pendingDeleteId !== null) return
+    if (!isSplit || !selectedHistory || pendingDeleteId !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const target = e.target as HTMLElement | null
@@ -248,7 +288,18 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isSplit, selectedHistory, imageList, pendingDeleteId])
+  }, [isSplit, selectedHistory, imageList, pendingDeleteId, mobilePanel])
+
+  function showMobileToast(message: string) {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+    }
+    setMobileToast(message)
+    toastTimerRef.current = window.setTimeout(() => {
+      setMobileToast(null)
+      toastTimerRef.current = null
+    }, 2000)
+  }
 
   function triggerFeedback(key: string) {
     if (key !== 'prompt' && key !== 'negative_prompt') {
@@ -262,6 +313,9 @@ export default function App() {
       setRecentlyApplied(null)
       feedbackTimerRef.current = null
     }, 1200)
+    if (mobilePanel === 'inspector' && key !== 'all') {
+      showMobileToast(`Applied ${FIELD_LABELS[key] ?? key}`)
+    }
   }
 
   function handleArchitectureChange(arch: ArchitectureInfo) {
@@ -341,6 +395,11 @@ export default function App() {
       setShowNegative(true)
     }
     triggerFeedback('all')
+    if (mobilePanel === 'inspector') {
+      setMobilePanel('none')
+      setSelectedHistoryId(null)
+      showMobileToast('All parameters applied')
+    }
   }
 
   async function generate() {
@@ -436,12 +495,14 @@ export default function App() {
     onTabChange: setSettingsTab,
   }
 
+  const activeSummary = `${activeArch?.label ?? params.architecture} · ${params.width}×${params.height}`
+
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground md:flex-row">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground desktop:flex-row">
       <div className="contents">
         {isSplit && selectedHistory ? (
           <>
-            <div className="hidden h-full min-h-0 md:flex">
+            <div className="hidden h-full min-h-0 desktop:flex">
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
@@ -477,6 +538,8 @@ export default function App() {
         isSplit={isSplit}
         busy={busy}
         job={job}
+        activeSummary={activeSummary}
+        className={isSplit ? 'hidden desktop:flex' : undefined}
         onOpenMobileHistory={() => setMobilePanel('history')}
         onOpenMobileSettings={() => setMobilePanel('settings')}
         promptBarProps={{
@@ -504,27 +567,30 @@ export default function App() {
         }}
       />
 
-      <div className="hidden h-full min-h-0 md:flex">
+      <div className="hidden h-full min-h-0 desktop:flex">
         <SettingsSidebar key="settings" {...settingsSidebarProps} compact={isSplit} />
       </div>
 
       {mobilePanel !== 'none' && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
+        <div className="fixed inset-0 z-40 flex desktop:hidden">
           <button
             type="button"
             aria-label="Close panel"
             onClick={() => setMobilePanel('none')}
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs animate-in fade-in-0 duration-150"
           />
 
           {mobilePanel === 'history' && (
-            <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r bg-background shadow-2xl">
+            <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl overscroll-contain animate-in slide-in-from-left duration-200">
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <h2 className="text-sm font-semibold">History</h2>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  aria-label="Close history"
+                  title="Close history"
+                  className="size-9"
                   onClick={() => setMobilePanel('none')}
                 >
                   <X />
@@ -539,6 +605,7 @@ export default function App() {
                   imageList.map((m) => (
                     <HistoryImageContextMenu
                       key={m.id}
+                      imageId={m.id}
                       onDelete={() => handleDeleteImage(m.id)}
                     >
                       <button
@@ -564,7 +631,7 @@ export default function App() {
           )}
 
           {mobilePanel === 'inspector' && selectedHistory && (
-            <div className="relative z-10 flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
+            <div className="relative z-10 flex h-full w-80 max-w-[85vw] bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl overscroll-contain animate-in slide-in-from-left duration-200">
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
@@ -580,11 +647,25 @@ export default function App() {
           )}
 
           {mobilePanel === 'settings' && (
-            <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background shadow-2xl">
-              <SettingsSidebar {...settingsSidebarProps} className="w-full border-l-0" />
+            <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl overscroll-contain animate-in slide-in-from-right duration-200">
+              <SettingsSidebar
+                {...settingsSidebarProps}
+                onClose={() => setMobilePanel('none')}
+                className="w-full border-l-0"
+              />
             </div>
           )}
         </div>
+      )}
+
+      {mobileToast && (
+        <output
+          aria-live="polite"
+          className="pointer-events-none fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150 desktop:hidden dark:bg-card/95"
+        >
+          <Check className="size-3.5 text-emerald-500" />
+          <span>{mobileToast}</span>
+        </output>
       )}
 
       <Dialog

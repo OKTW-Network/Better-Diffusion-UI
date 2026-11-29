@@ -14,6 +14,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import type { FloatingPromptBarProps } from '@/types'
 
+const isFinePointer = matchMedia('(pointer: fine)').matches
+
 export function FloatingPromptBar({
   prompt,
   negativePrompt,
@@ -48,26 +50,25 @@ export function FloatingPromptBar({
     }
   }
 
-  const actionButton = busy ? (
+  const renderActionButton = (inline: boolean) => (
     <Button
       type="button"
-      variant="destructive"
-      onClick={onCancel}
-      aria-label="Cancel"
-      className="h-11 shrink-0 gap-1.5 rounded-2xl bg-destructive px-3.5 text-white shadow-xl hover:bg-destructive/90 sm:px-4 dark:bg-destructive dark:hover:bg-destructive/90"
+      variant={busy ? 'destructive' : 'default'}
+      onClick={busy ? onCancel : onGenerate}
+      aria-label={busy ? 'Cancel' : 'Generate'}
+      className={cn(
+        'shrink-0 gap-1.5',
+        inline
+          ? 'h-9 rounded-xl px-3.5 text-sm shadow-md sm:hidden'
+          : 'h-11 rounded-2xl px-3.5 shadow-xl sm:px-4',
+        busy &&
+          'bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90',
+      )}
     >
-      <Square className="size-3.5 fill-current" />
-      <span className="hidden sm:inline">Cancel</span>
-    </Button>
-  ) : (
-    <Button
-      type="button"
-      onClick={onGenerate}
-      aria-label="Generate"
-      className="h-11 shrink-0 gap-1.5 rounded-2xl px-3.5 shadow-xl sm:px-4"
-    >
-      <Sparkles className="size-4" />
-      <span className="hidden sm:inline">Generate</span>
+      {busy ? <Square className="size-3.5 fill-current" /> : <Sparkles className="size-4" />}
+      <span className={inline ? undefined : 'hidden sm:inline'}>
+        {busy ? 'Cancel' : 'Generate'}
+      </span>
     </Button>
   )
 
@@ -77,7 +78,7 @@ export function FloatingPromptBar({
     highlightField === 'negative_prompt' || highlightField === 'all'
 
   return (
-    <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 flex flex-col items-center gap-2">
+    <div className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex flex-col items-center gap-2 desktop:inset-x-4 desktop:bottom-4">
       {error && (
         <div
           role="alert"
@@ -97,8 +98,10 @@ export function FloatingPromptBar({
 
       <div
         className={cn(
-          'grid w-full grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_minmax(0,38rem)_minmax(max-content,1fr)]',
-          mode === 'collapsed' ? 'items-center' : 'items-end',
+          'grid w-full sm:grid-cols-[minmax(0,1fr)_minmax(0,38rem)_minmax(max-content,1fr)]',
+          mode === 'collapsed'
+            ? 'grid-cols-[minmax(0,1fr)_auto] items-center'
+            : 'grid-cols-1 items-end',
         )}
       >
         <div aria-hidden="true" className="hidden sm:block" />
@@ -120,7 +123,7 @@ export function FloatingPromptBar({
               onClick={restoreAndFocus}
               title="Expand prompt input"
               aria-label="Expand prompt input"
-              className="shrink-0"
+              className="size-9 shrink-0 desktop:size-7"
             >
               <ChevronUp />
             </Button>
@@ -128,7 +131,7 @@ export function FloatingPromptBar({
             <button
               type="button"
               onClick={restoreAndFocus}
-              className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none desktop:h-7 desktop:min-h-0"
               title="Click to edit prompt"
             >
               <span className="min-w-0 flex-1 truncate text-sm">
@@ -151,7 +154,7 @@ export function FloatingPromptBar({
             </button>
           </div>
         ) : (
-          <div className="pointer-events-auto relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
+          <div className="pointer-events-auto @container relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
             {busy && (
               <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
                 <div
@@ -163,7 +166,7 @@ export function FloatingPromptBar({
 
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="text-xs leading-none font-medium text-muted-foreground">
+                <span className="shrink-0 text-xs leading-none font-medium text-muted-foreground">
                   Prompt
                 </span>
                 {busy && statusText && (
@@ -180,17 +183,18 @@ export function FloatingPromptBar({
                   size="xs"
                   onClick={() => onModeChange(mode === 'expanded' ? 'default' : 'expanded')}
                   title={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
-                  className="h-5 gap-1 px-1.5 text-muted-foreground hover:text-foreground"
+                  aria-label={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
+                  className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
                 >
                   {mode === 'expanded' ? (
                     <>
                       <Minimize2 className="size-3" />
-                      <span className="hidden sm:inline">Default</span>
+                      <span className="hidden @[24rem]:inline">Default</span>
                     </>
                   ) : (
                     <>
                       <Maximize2 className="size-3" />
-                      <span className="hidden sm:inline">Expand</span>
+                      <span className="hidden @[24rem]:inline">Expand</span>
                     </>
                   )}
                 </Button>
@@ -201,10 +205,11 @@ export function FloatingPromptBar({
                   size="xs"
                   onClick={() => onModeChange('collapsed')}
                   title="Collapse to single-line preview"
-                  className="h-5 gap-1 px-1.5 text-muted-foreground hover:text-foreground"
+                  aria-label="Collapse prompt input"
+                  className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
                 >
                   <ChevronDown className="size-3.5" />
-                  <span className="hidden sm:inline">Collapse</span>
+                  <span className="hidden @[24rem]:inline">Collapse</span>
                 </Button>
               </div>
             </div>
@@ -212,58 +217,78 @@ export function FloatingPromptBar({
             <Textarea
               ref={promptRef}
               aria-label="Prompt"
-              placeholder="Describe the image you want to generate… (Ctrl + Enter)"
+              placeholder={
+                isFinePointer
+                  ? 'Describe the image you want to generate… (Ctrl + Enter)'
+                  : 'Describe the image you want to generate…'
+              }
               value={prompt}
               onChange={(e) => onPromptChange(e.target.value)}
               onKeyDown={handleKeyDown}
               className={cn(
                 'thin-scrollbar resize-none overflow-y-auto transition-all',
                 mode === 'default'
-                  ? 'max-h-40 min-h-[6rem] sm:max-h-28 sm:min-h-[4.25rem]'
-                  : 'max-h-[45dvh] min-h-[14rem]',
+                  ? 'max-h-36 min-h-[5rem] desktop:max-h-28 desktop:min-h-[4.25rem]'
+                  : 'max-h-[40dvh] min-h-[min(11rem,40dvh)] desktop:max-h-[45dvh] desktop:min-h-[min(14rem,45dvh)]',
                 promptHighlighted && 'ring-2 ring-primary/70',
               )}
             />
 
             <div className="flex flex-col gap-1.5">
-              <button
-                type="button"
-                onClick={() => onShowNegativeChange(!showNegative)}
-                aria-expanded={showNegative}
-                className="inline-flex w-fit items-center gap-1 rounded text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                {showNegative ? (
-                  <ChevronDown className="size-3.5" />
-                ) : (
-                  <ChevronRight className="size-3.5" />
-                )}
-                <span>Negative Prompt</span>
-                {!showNegative && hasNegativeContent && (
-                  <span className="size-1.5 rounded-full bg-primary" />
-                )}
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onShowNegativeChange(!showNegative)}
+                  aria-expanded={showNegative}
+                  className={cn(
+                    'inline-flex w-fit items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none desktop:min-h-0 desktop:py-0 desktop:text-[11px]',
+                    showNegative ? 'min-h-8 py-1' : 'min-h-9 py-1',
+                  )}
+                >
+                  {showNegative ? (
+                    <ChevronDown className="size-3.5" />
+                  ) : (
+                    <ChevronRight className="size-3.5" />
+                  )}
+                  <span>Negative Prompt</span>
+                  {!showNegative && hasNegativeContent && (
+                    <span className="size-1.5 rounded-full bg-primary" />
+                  )}
+                </button>
+                {!showNegative && renderActionButton(true)}
+              </div>
 
               {showNegative && (
-                <Textarea
-                  aria-label="Negative prompt"
-                  placeholder="Elements to avoid…"
-                  value={negativePrompt}
-                  onChange={(e) => onNegativePromptChange(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  className={cn(
-                    'thin-scrollbar resize-none overflow-y-auto text-xs transition-all',
-                    mode === 'default'
-                      ? 'max-h-20 min-h-[2.75rem]'
-                      : 'max-h-[20dvh] min-h-[5rem]',
-                    negativeHighlighted && 'ring-2 ring-primary/70',
-                  )}
-                />
+                <>
+                  <Textarea
+                    aria-label="Negative prompt"
+                    placeholder="Elements to avoid…"
+                    value={negativePrompt}
+                    onChange={(e) => onNegativePromptChange(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    className={cn(
+                      'thin-scrollbar resize-none overflow-y-auto text-base transition-all desktop:text-xs',
+                      mode === 'default'
+                        ? 'max-h-20 min-h-[2.75rem]'
+                        : 'max-h-[20dvh] min-h-[min(5rem,20dvh)]',
+                      negativeHighlighted && 'ring-2 ring-primary/70',
+                    )}
+                  />
+                  <div className="flex justify-end sm:hidden">{renderActionButton(true)}</div>
+                </>
               )}
             </div>
           </div>
         )}
 
-        <div className="pointer-events-auto justify-self-start pl-2 sm:pl-2.5">{actionButton}</div>
+        <div
+          className={cn(
+            'pointer-events-auto justify-self-start pl-2 sm:pl-2.5',
+            mode !== 'collapsed' && 'hidden sm:block',
+          )}
+        >
+          {renderActionButton(false)}
+        </div>
       </div>
     </div>
   )
