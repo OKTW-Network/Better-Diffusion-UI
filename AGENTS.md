@@ -1,5 +1,45 @@
 # AGENTS.md
 
+## Project Layout
+
+- `backend/`: FastAPI + diffusers + PyTorch (CUDA / ROCm / XPU), Python 3.14, managed with `uv`
+- `frontend/`: React 19 + Vite + Tailwind CSS v4 + shadcn/ui (Base UI) + TanStack Query, managed with `pnpm`
+- `scripts/`: Windows x64 portable packager (`package.py`) and release launcher batch files (`release/`)
+- `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights, `config.json`, tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `.hf_cache/` (HF cache such as TAESD preview decoders)
+
+## Development
+
+Backend (`http://127.0.0.1:8765`, OpenAPI docs at `/docs`):
+
+```sh
+cd backend
+uv run --no-project install_torch.py  # detects GPU and installs deps + matching PyTorch
+uv run better-diffusion-ui            # accepts --host (e.g. 0.0.0.0 for LAN) and --port
+```
+
+Frontend (`http://localhost:5173`, proxies `/api` to backend and listens on LAN):
+
+```sh
+cd frontend
+pnpm install
+pnpm dev
+pnpm gen:api  # regenerate src/api/schema.d.ts from a running backend
+pnpm lint     # oxlint
+pnpm build    # tsc -b && vite build (also emits precompressed .br/.gz assets served by FastAPI)
+```
+
+When `frontend/dist` exists, FastAPI serves it directly on the single backend port with Brotli/Gzip precompressed asset support.
+
+## PyTorch & Triton Installation
+
+- `torch` and `torchvision` are excluded from `uv.lock` (blocked via `override-dependencies` in `backend/pyproject.toml`) and installed per GPU vendor by `backend/install_torch.py`:
+  - NVIDIA: PyTorch CUDA 13.2 (`cu132`) + `triton-windows` extra
+  - AMD: AMD ROCm 10.2.0 (`whl-next`) + `triton-windows` extra
+  - Intel: PyTorch XPU (`xpu`, pinned to `2.14.1+xpu` to avoid Arc Alchemist crash) + bundled `triton-xpu`
+- `triton-windows` and `triton-xpu` share the `triton/` package directory and cannot coexist.
+- Override GPU detection with `--gpu nvidia|amd|intel` (auto priority: NVIDIA > AMD > Intel) or `ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201`.
+- **`uv sync` and `uv remove` remove `torch`, `torchvision`, and Triton** (keeping only locked packages). Re-run `install_torch.py` afterward, or use `uv sync --inexact`. `uv run` and `uv add` are unaffected.
+
 ## Testing
 
 Lazy about test count, never about risk. A test must catch a bug someone would actually ship.
@@ -20,3 +60,19 @@ Lazy about test count, never about risk. A test must catch a bug someone would a
 - Test behavior, not implementation
 - Mock only external boundaries (network, DB, time, filesystem)
 - Never delete or weaken existing tests to make CI pass
+
+**Commands:**
+
+```sh
+cd backend
+uv run pytest                     # unit tests
+uv run python tests/smoke_api.py  # GPU end-to-end test against a running backend (runs every architecture with local .safetensors ready in data/models/; requires at least one)
+```
+
+## Packaging
+
+Build the Windows x64 portable release (runs `pnpm build`, bundles `uv.exe`, backend source, `frontend/dist`, launchers, and end-user `README.txt` into `build/Better Diffusion UI/` and `build/better-diffusion-ui-<version>-windows-x64.zip`):
+
+```sh
+uv run --no-project scripts/package.py
+```
