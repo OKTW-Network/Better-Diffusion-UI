@@ -156,7 +156,7 @@ export default function App() {
   }, [])
 
   const activeArch = models.data?.architectures.find((a) => a.id === params.architecture)
-  const effectiveComponents: Record<string, string> = { ...(params.components ?? {}) }
+  const effectiveComponents: Record<string, string> = { ...params.components }
   if (models.data && activeArch) {
     for (const slot of activeArch.slots) {
       if (slot.required && !(slot.key in effectiveComponents)) {
@@ -186,21 +186,24 @@ export default function App() {
   const totalSteps = job ? (job.total_steps ?? job.params.steps) : 0
   const progressRatio = job?.progress ?? (job && totalSteps > 0 ? job.step / totalSteps : 0)
   const progress = Math.min(100, Math.max(0, progressRatio * 100))
-  const statusText = !busy
-    ? null
-    : job.status === 'queued'
-      ? 'Queued…'
-      : job.message
-        ? job.message
-        : job.step === 0
-          ? 'Loading model…'
-          : `Generating ${job.step} / ${totalSteps}`
+  let statusText: string | null = null
+  if (busy) {
+    if (job.status === 'queued') {
+      statusText = 'Queued…'
+    } else if (job.message) {
+      statusText = job.message
+    } else if (job.step === 0) {
+      statusText = 'Loading model…'
+    } else {
+      statusText = `Generating ${job.step} / ${totalSteps}`
+    }
+  }
 
   // Track the current job over SSE; refetch the gallery when it finishes
   useEffect(() => {
     if (!job?.id) return
     const es = new EventSource(jobEventsUrl(job.id))
-    es.onmessage = (e) => {
+    es.addEventListener('message', (e) => {
       const j: Job = JSON.parse(e.data)
       setJob(j)
       if (FINAL.includes(j.status)) {
@@ -211,7 +214,7 @@ export default function App() {
           qc.invalidateQueries({ queryKey: ['models'] })
         }
       }
-    }
+    })
     return () => es.close()
   }, [job?.id, qc])
 
@@ -287,7 +290,7 @@ export default function App() {
   function handleComponentChange(slotKey: string, value: string) {
     setParams((p) => ({
       ...p,
-      components: { ...(p.components ?? {}), [slotKey]: value },
+      components: { ...p.components, [slotKey]: value },
     }))
   }
 
@@ -397,6 +400,13 @@ export default function App() {
   const displayError =
     submitError ?? (job?.status === 'error' ? (job.error ?? 'Generation failed') : null)
 
+  let settingsError: string | null = null
+  if (settingsMutation.isError) {
+    settingsError = String(settingsMutation.error)
+  } else if (settingsQuery.isError) {
+    settingsError = String(settingsQuery.error)
+  }
+
   const settingsSidebarProps = {
     params: effectiveParams,
     onChange: set,
@@ -418,11 +428,7 @@ export default function App() {
     onSystemSettingsChange: (next: SystemSettings) => settingsMutation.mutate(next),
     settingsDisabled:
       settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending,
-    settingsError: settingsMutation.isError
-      ? String(settingsMutation.error)
-      : settingsQuery.isError
-        ? String(settingsQuery.error)
-        : null,
+    settingsError,
     highlightedField: recentlyApplied,
     darkMode,
     onToggleDarkMode: toggleDarkMode,

@@ -1,4 +1,5 @@
 import { History, SlidersHorizontal, Sparkles } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
 import { FloatingPromptBar } from '@/components/FloatingPromptBar'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,49 @@ export function GenerationStage({
   onOpenMobileSettings,
 }: GenerationStageProps) {
   const preview = busy ? job?.preview : null
+  let stageContent: ReactNode = null
+  if (preview && job) {
+    // the preview is at most 512px, so size its box like the final image (natural size, fit to the stage)
+    stageContent = (
+      <div className="flex size-full items-center justify-center [container-type:size]">
+        <img
+          src={preview}
+          alt="Generation preview"
+          className="rounded-xl shadow-lg"
+          style={{
+            width: `min(${job.params.width}px, 100cqw, 100cqh * ${job.params.width} / ${job.params.height})`,
+            aspectRatio: `${job.params.width} / ${job.params.height}`,
+          }}
+        />
+      </div>
+    )
+  } else if (currentImage) {
+    stageContent = (
+      <img
+        src={imageUrl(currentImage.id)}
+        alt={currentImage.prompt}
+        className={cn(
+          'max-h-full max-w-full rounded-xl object-contain shadow-lg transition-opacity duration-200',
+          busy && 'opacity-40',
+        )}
+      />
+    )
+  } else if (!busy) {
+    stageContent = (
+      <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-background/60 p-8 text-center shadow-sm backdrop-blur-sm">
+        <div className="flex size-12 items-center justify-center rounded-full bg-muted">
+          <Sparkles className="size-5 text-muted-foreground" />
+        </div>
+        <div className="grid gap-1">
+          <p className="text-sm font-medium">Ready to generate</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Enter a prompt below and adjust model, dimensions, and inference settings on the right.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <main
       aria-label="Image generation stage"
@@ -73,43 +117,7 @@ export function GenerationStage({
       </div>
 
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-4 pb-28 sm:pb-32">
-        {preview && job ? (
-          // the preview is at most 512px, so size its box like the final image (natural size, fit to the stage)
-          <div className="flex size-full items-center justify-center [container-type:size]">
-            <img
-              src={preview}
-              alt="Generation preview"
-              className="rounded-xl shadow-lg"
-              style={{
-                width: `min(${job.params.width}px, 100cqw, 100cqh * ${job.params.width} / ${job.params.height})`,
-                aspectRatio: `${job.params.width} / ${job.params.height}`,
-              }}
-            />
-          </div>
-        ) : currentImage ? (
-          <img
-            src={imageUrl(currentImage.id)}
-            alt={currentImage.prompt}
-            className={cn(
-              'max-h-full max-w-full rounded-xl object-contain shadow-lg transition-opacity duration-200',
-              busy && 'opacity-40',
-            )}
-          />
-        ) : (
-          !busy && (
-            <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-background/60 p-8 text-center shadow-sm backdrop-blur-sm">
-              <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-                <Sparkles className="size-5 text-muted-foreground" />
-              </div>
-              <div className="grid gap-1">
-                <p className="text-sm font-medium">Ready to generate</p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  Enter a prompt below and adjust model, dimensions, and inference settings on the right.
-                </p>
-              </div>
-            </div>
-          )
-        )}
+        {stageContent}
       </div>
 
       <FloatingPromptBar {...promptBarProps} />

@@ -176,13 +176,21 @@ export function SettingsSidebar({
       : 'transition-all'
 
   const gpuName = deviceInfo?.gpu
-  const backendLabel = deviceInfo?.cuda
-    ? `CUDA ${deviceInfo.cuda}`
-    : deviceInfo?.hip
-      ? `ROCm ${deviceInfo.hip}`
-      : deviceInfo?.xpu
-        ? `XPU ${deviceInfo.xpu}`
-        : '—'
+  let backendLabel = '—'
+  if (deviceInfo?.cuda) {
+    backendLabel = `CUDA ${deviceInfo.cuda}`
+  } else if (deviceInfo?.hip) {
+    backendLabel = `ROCm ${deviceInfo.hip}`
+  } else if (deviceInfo?.xpu) {
+    backendLabel = `XPU ${deviceInfo.xpu}`
+  }
+
+  let statusDotClass = 'bg-amber-500'
+  if (gpuName) {
+    statusDotClass = 'bg-emerald-500'
+  } else if (healthError) {
+    statusDotClass = 'bg-destructive'
+  }
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
@@ -206,16 +214,7 @@ export function SettingsSidebar({
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold">Better Diffusion UI</h1>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-            <span
-              className={cn(
-                'size-1.5 shrink-0 rounded-full',
-                gpuName
-                  ? 'bg-emerald-500'
-                  : healthError
-                    ? 'bg-destructive'
-                    : 'bg-amber-500',
-              )}
-            />
+            <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass)} />
             <span className="truncate">
               {gpuName ?? (healthError ? 'Backend offline' : 'Connecting…')}
             </span>
