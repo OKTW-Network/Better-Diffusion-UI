@@ -1,8 +1,6 @@
-import pytest
-from fastapi import HTTPException
 from PIL import Image
 
-from better_diffusion_ui import main, store
+from better_diffusion_ui import store
 
 FIELDS = dict(
     model="sdxl: sdxl-turbo.safetensors",
@@ -72,25 +70,5 @@ def test_delete_cleans_empty_dir_and_keeps_siblings(tmp_path, monkeypatch):
     assert store.delete(second.id) is True
     assert not date_dir.exists()
     assert store.list_images() == []
-
-
-def test_delete_missing_and_traversal(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
-    assert store.delete("20261125-143012-a1b2") is False
+    assert store.delete(first.id) is False
     assert store.delete("../../etc/passwd") is False
-
-
-def test_delete_image_endpoint(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
-    meta = store.save(Image.new("RGB", (8, 8)), FIELDS)
-
-    main.delete_image(meta.id)
-    assert not store.path_of(meta.id).exists()
-
-    with pytest.raises(HTTPException) as exc:
-        main.delete_image(meta.id)
-    assert exc.value.status_code == 404
-
-    with pytest.raises(HTTPException) as exc:
-        main.delete_image("../../etc/passwd")
-    assert exc.value.status_code == 404

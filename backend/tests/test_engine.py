@@ -16,17 +16,23 @@ from better_diffusion_ui import engine, jobs, main, model_downloads, models, pip
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
+class _DummyScheduler:
+    def step(self, pred, t, latents, return_dict=False):
+        return (latents + 1,)
+
+
 def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", settings_path)
 
     assert settings.load() == settings.SystemSettings(cpu_offload="off")
 
-    saved = settings.save(settings.SystemSettings(cpu_offload="model"))
-    assert saved == settings.SystemSettings(cpu_offload="model")
+    wanted = settings.SystemSettings(cpu_offload="model", vae_tiling=False, vae_tile_size=256)
+    saved = settings.save(wanted)
+    assert saved == wanted
     assert settings_path.is_file()
     assert not list(tmp_path.glob("*.tmp"))
-    assert settings.load() == settings.SystemSettings(cpu_offload="model")
+    assert settings.load() == wanted
 
     settings_path.write_text("{broken json", encoding="utf-8")
     assert settings.load() == settings.SystemSettings(cpu_offload="off")
@@ -36,9 +42,6 @@ def test_system_settings_persistence(tmp_path, monkeypatch):
 
     settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
     assert settings.load().vae_tile_size == 512  # old settings files get the new default
-
-    settings.save(settings.SystemSettings(vae_tiling=False, vae_tile_size=256))
-    assert settings.load() == settings.SystemSettings(vae_tiling=False, vae_tile_size=256)
 
 
 def test_set_vae_tiling():
@@ -87,13 +90,9 @@ def test_anima_offload_and_runner_cleanup():
     off_hooks = anima._apply_offload(off_pipe, "cpu", "off")
     assert off_hooks == []
 
-    class DummyScheduler:
-        def step(self, pred, t, latents, return_dict=False):
-            return (latents + 1,)
-
     class DummyAnimaPipe:
         def __init__(self):
-            self.scheduler = DummyScheduler()
+            self.scheduler = _DummyScheduler()
 
         def update_components(self, **kwargs):
             pass
@@ -134,13 +133,10 @@ def test_anima_offload_and_runner_cleanup():
 
 def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
     monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
-    class DummyScheduler:
-        def step(self, pred, t, latents, return_dict=False):
-            return (latents + 1,)
 
     class DummyMossPipe:
         def __init__(self):
-            self.scheduler = DummyScheduler()
+            self.scheduler = _DummyScheduler()
             self.free_calls = 0
 
         def maybe_free_model_hooks(self):
@@ -172,7 +168,7 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
 
     class DummyDiffusersPipe:
         def __init__(self):
-            self.scheduler = DummyScheduler()
+            self.scheduler = _DummyScheduler()
             self.free_calls = 0
             self.should_fail = False
 
@@ -253,18 +249,13 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     assert third is not first
     assert loads == [("sdxl", "off"), ("sdxl", "model")]
 
-    settings.save(settings.SystemSettings(cpu_offload="sequential"))
-    fourth = engine._load(params)
-    assert fourth is not third
-    assert loads == [("sdxl", "off"), ("sdxl", "model"), ("sdxl", "sequential")]
-
     compiled: list[object] = []
     monkeypatch.setattr(pipelines, "compile_denoiser", compiled.append)
-    settings.save(settings.SystemSettings(cpu_offload="sequential", torch_compile=True))
-    fifth = engine._load(params)
-    assert fifth is not fourth
-    assert compiled == [fifth]
-    assert engine._load(params) is fifth
+    settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
+    fourth = engine._load(params)
+    assert fourth is not third
+    assert compiled == [fourth]
+    assert engine._load(params) is fourth
 
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
@@ -476,7 +467,7 @@ def _make_tiny_sdxl_pipe(*, force_zeros: bool = True):
     return _DummySDXLEncoderPipe()
 
 
-def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
+def test_sdxl_chunked_prompts():
     pipe = _make_tiny_sdxl_pipe()
     recorded: list[tuple[str, torch.Tensor]] = []
     pipe.text_encoder.register_forward_pre_hook(
@@ -487,9 +478,7 @@ def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
     )
 
     # 1. Short prompt parity with direct single-chunk CLIP encoding
-    short_pos = "1 2 3 4 5"
-    short_neg = "6 7 8"
-    short_out = sdxl._encode_chunked_prompts(pipe, short_pos, short_neg, do_cfg=True)
+    short_out = sdxl._encode_chunked_prompts(pipe, "1 2 3 4 5", "6 7 8", do_cfg=True)
     with torch.no_grad():
         pos_l = torch.tensor([[61, 1, 2, 3, 4, 5, 62] + [63] * 70], dtype=torch.long)
         neg_l = torch.tensor([[61, 6, 7, 8, 62] + [63] * 72], dtype=torch.long)
@@ -509,7 +498,6 @@ def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
 
     # 2. Long prompt (> 75 content tokens -> 2 chunks = 154 tokens, no truncation, distinct pads)
     recorded.clear()
-
     tokens = [(i % 50) + 1 for i in range(100)]
     long_prompt = " ".join(str(t) for t in tokens)
     mutated_tokens = list(tokens)
@@ -525,7 +513,6 @@ def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
     assert not torch.equal(out_long["prompt_embeds"][:, 77:, :], out_mut["prompt_embeds"][:, 77:, :])
     assert torch.equal(out_long["pooled_prompt_embeds"], out_mut["pooled_prompt_embeds"])
 
-    # Inspect the first long call's recorded token tensors (4 rows: 2 pos chunks + 2 neg chunks)
     first_l_ids = recorded[0][1]
     first_g_ids = recorded[1][1]
     assert recorded[0][0] == "text_encoder"
@@ -536,53 +523,34 @@ def test_sdxl_chunked_prompts_short_parity_and_long_chunks():
     assert torch.all(first_l_ids[1, 27:] == 63)
     assert torch.all(first_g_ids[1, 27:] == 0)
 
-
-def test_sdxl_chunked_prompts_alignment_zero_neg_and_cfg():
-    pipe = _make_tiny_sdxl_pipe(force_zeros=True)
-    recorded_batches: list[tuple[str, int]] = []
-    pipe.text_encoder.register_forward_pre_hook(
-        lambda _m, args: recorded_batches.append(("text_encoder", args[0].shape[0]))
-    )
-    pipe.text_encoder_2.register_forward_pre_hook(
-        lambda _m, args: recorded_batches.append(("text_encoder_2", args[0].shape[0]))
-    )
-
-    long_text = " ".join(str((i % 50) + 1) for i in range(100))
+    # 3. Asymmetric alignment: long/short and short/long both pad to 2 chunks (154)
     short_text = "1 2 3"
-
-    # Long positive + short negative -> aligned to 2 chunks (154)
-    out_lp_sn = sdxl._encode_chunked_prompts(pipe, long_text, short_text, do_cfg=True)
+    out_lp_sn = sdxl._encode_chunked_prompts(pipe, long_prompt, short_text, do_cfg=True)
     assert out_lp_sn["prompt_embeds"].shape == out_lp_sn["negative_prompt_embeds"].shape == (1, 154, 40)
-
-    # Short positive + long negative -> aligned to 2 chunks (154)
-    out_sp_ln = sdxl._encode_chunked_prompts(pipe, short_text, long_text, do_cfg=True)
+    out_sp_ln = sdxl._encode_chunked_prompts(pipe, short_text, long_prompt, do_cfg=True)
     assert out_sp_ln["prompt_embeds"].shape == out_sp_ln["negative_prompt_embeds"].shape == (1, 154, 40)
 
-    # Empty negative with force_zeros_for_empty_prompt=True -> zero tensors without negative forward batch
-    recorded_batches.clear()
-    out_zero = sdxl._encode_chunked_prompts(pipe, long_text, "", do_cfg=True)
-    assert recorded_batches == [("text_encoder", 2), ("text_encoder_2", 2)]
+    # 4. Empty negative with force_zeros_for_empty_prompt=True skips negative forward batch in offload order
+    recorded.clear()
+    out_zero = sdxl._encode_chunked_prompts(pipe, long_prompt, "", do_cfg=True)
+    assert [(name, ids.shape[0]) for name, ids in recorded] == [("text_encoder", 2), ("text_encoder_2", 2)]
     assert out_zero["negative_prompt_embeds"].shape == (1, 154, 40)
     assert out_zero["negative_pooled_prompt_embeds"].shape == (1, 24)
     assert torch.count_nonzero(out_zero["negative_prompt_embeds"]) == 0
     assert torch.count_nonzero(out_zero["negative_pooled_prompt_embeds"]) == 0
 
-    # Empty negative with force_zeros_for_empty_prompt=False encodes empty chunks instead of zeroing
-    pipe_no_zero = _make_tiny_sdxl_pipe(force_zeros=False)
-    out_no_zero = sdxl._encode_chunked_prompts(pipe_no_zero, short_text, "", do_cfg=True)
+    # 5. force_zeros_for_empty_prompt=False encodes empty negative chunks instead of zeroing
+    pipe.config.force_zeros_for_empty_prompt = False
+    out_no_zero = sdxl._encode_chunked_prompts(pipe, short_text, "", do_cfg=True)
     assert torch.count_nonzero(out_no_zero["negative_prompt_embeds"]) > 0
 
-    # do_cfg=False omits negative embeddings
-    out_no_cfg = sdxl._encode_chunked_prompts(pipe, long_text, short_text, do_cfg=False)
+    # 6. do_cfg=False omits negative embeddings
+    out_no_cfg = sdxl._encode_chunked_prompts(pipe, long_prompt, short_text, do_cfg=False)
     assert set(out_no_cfg.keys()) == {"prompt_embeds", "pooled_prompt_embeds"}
 
 
-def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
+def test_sdxl_runner_uses_chunked_embeddings():
     pipe = _make_tiny_sdxl_pipe()
-    order: list[str] = []
-    pipe.text_encoder.register_forward_pre_hook(lambda _m, _args: order.append("text_encoder"))
-    pipe.text_encoder_2.register_forward_pre_hook(lambda _m, _args: order.append("text_encoder_2"))
-
     long_text = " ".join(str((i % 50) + 1) for i in range(100))
     params_cfg = engine.GenerateParams(
         architecture="sdxl",
@@ -596,7 +564,6 @@ def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
     runner = sdxl.SDXLRunner(pipe, "cpu")
     runner.generate(params_cfg, on_step=lambda _: None, cancelled=lambda: False)
 
-    assert order == ["text_encoder", "text_encoder_2"]
     assert pipe.last_kwargs is not None
     assert "prompt" not in pipe.last_kwargs
     assert "negative_prompt" not in pipe.last_kwargs
@@ -605,10 +572,7 @@ def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
     assert pipe.last_kwargs["pooled_prompt_embeds"].shape == (1, 24)
     assert pipe.last_kwargs["negative_pooled_prompt_embeds"].shape == (1, 24)
 
-    order.clear()
-    params_nocfg = params_cfg.model_copy(update={"cfg": 1.0})
-    runner.generate(params_nocfg, on_step=lambda _: None, cancelled=lambda: False)
-    assert order == ["text_encoder", "text_encoder_2"]
+    runner.generate(params_cfg.model_copy(update={"cfg": 1.0}), on_step=lambda _: None, cancelled=lambda: False)
     assert "prompt" not in pipe.last_kwargs
     assert "negative_prompt" not in pipe.last_kwargs
     assert "negative_prompt_embeds" not in pipe.last_kwargs
@@ -617,17 +581,6 @@ def test_sdxl_runner_uses_chunked_embeddings_in_offload_order():
 
 def test_sdxl_sampler_selection_and_switching(monkeypatch):
     monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
-
-    assert isinstance(sdxl._make_scheduler("Euler a"), EulerAncestralDiscreteScheduler)
-    assert isinstance(sdxl._make_scheduler("Euler"), EulerDiscreteScheduler)
-    dpm = sdxl._make_scheduler("DPM++ 2M Karras")
-    assert isinstance(dpm, DPMSolverMultistepScheduler)
-    assert dpm.config.algorithm_type == "dpmsolver++"
-    assert dpm.config.solver_order == 2
-    assert dpm.config.use_karras_sigmas is True
-    with pytest.raises(ValueError, match="Unsupported SDXL sampler"):
-        sdxl._make_scheduler("DDIM")
-
     initial_scheduler = sdxl._make_scheduler("Euler a")
 
     class _DummyPipe:

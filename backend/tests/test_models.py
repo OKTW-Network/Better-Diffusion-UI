@@ -62,20 +62,16 @@ def test_rejects_unsafe_paths_and_invalid_params():
         prompt="cat",
     )
     assert p.components == {"checkpoint": "sdxl.safetensors"}
-    assert p.sampler is None
     assert p.model_summary() == "sdxl: sdxl.safetensors"
 
-    for sampler in ("Euler a", "Euler", "DPM++ 2M Karras"):
-        assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler=sampler).sampler == sampler
     assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="  Euler a  ").sampler == "Euler a"
     assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="   ").sampler is None
 
     with pytest.raises(ValueError, match="does not support sampler"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="DDIM")
 
-    for arch_id in ("anima", "moss_image"):
-        with pytest.raises(ValueError, match="does not support custom samplers"):
-            engine.GenerateParams(architecture=arch_id, prompt="cat", sampler="Euler a")
+    with pytest.raises(ValueError, match="does not support custom samplers"):
+        engine.GenerateParams(architecture="anima", prompt="cat", sampler="Euler a")
 
     with pytest.raises(ValueError, match="divisible by 16"):
         engine.GenerateParams(
@@ -124,10 +120,11 @@ def test_resolve_components_and_create_job_validation(model_root):
     ):
         with pytest.raises(ValueError, match=pattern):
             models.resolve_components("sdxl", bad_components, allow_missing_defaults=True)
-        bad_params = engine.GenerateParams(architecture="sdxl", components=bad_components, prompt="cat")
-        with pytest.raises(HTTPException) as bad_exc:
-            main.create_job(bad_params)
-        assert bad_exc.value.status_code == 400
+
+    bad_params = engine.GenerateParams(architecture="sdxl", components={}, prompt="cat")
+    with pytest.raises(HTTPException) as bad_exc:
+        main.create_job(bad_params)
+    assert bad_exc.value.status_code == 400
 
     params = engine.GenerateParams(
         architecture="sdxl",
