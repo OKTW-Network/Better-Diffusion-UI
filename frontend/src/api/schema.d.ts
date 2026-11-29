@@ -311,6 +311,11 @@ export interface components {
             /** Message */
             message?: string | null;
             /**
+             * Progress
+             * @description Progress (0-1) of the current non-step phase, e.g. model download
+             */
+            progress?: number | null;
+            /**
              * Preview
              * @description JPEG data URL of the latest denoising step
              */

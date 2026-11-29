@@ -184,8 +184,8 @@ export default function App() {
 
   const busy = job !== null && !FINAL.includes(job.status)
   const totalSteps = job ? (job.total_steps ?? job.params.steps) : 0
-  const progress =
-    job && totalSteps > 0 ? Math.min(100, Math.max(0, (job.step / totalSteps) * 100)) : 0
+  const progressRatio = job?.progress ?? (job && totalSteps > 0 ? job.step / totalSteps : 0)
+  const progress = Math.min(100, Math.max(0, progressRatio * 100))
   const statusText = !busy
     ? null
     : job.status === 'queued'

@@ -253,8 +253,11 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
     arch_dir = model_root / "moss_image"
     (arch_dir / "text_encoder" / "config.json").write_text("edited")
 
+    cfg_progress: list[float | None] = []
     with pytest.raises(RuntimeError, match="network drop"):
-        model_downloads.ensure_config(moss)
+        model_downloads.ensure_config(moss, on_progress=cfg_progress.append)
+    assert cfg_progress[0] == 0.0
+    assert cfg_progress[-1] is None
     assert not (arch_dir / ".hf_cfg").exists()
     assert {c["repo_id"] for c in calls} == {"OpenMOSS-Team/MOSS-Image-SFT"}
     assert {c["revision"] for c in calls} == {models.MOSS_CONFIG_REVISION}
@@ -263,7 +266,12 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
 
     fail_at["call"] = None
     calls.clear()
-    assert model_downloads.ensure_config(moss) == arch_dir
+    cfg_progress.clear()
+    assert model_downloads.ensure_config(moss, on_progress=cfg_progress.append) == arch_dir
+    assert cfg_progress[0] == 0.0
+    assert cfg_progress[-2:] == [1.0, None]
+    fractions = [p for p in cfg_progress if p is not None]
+    assert all(a < b for a, b in zip(fractions, fractions[1:]))
     expected = set(models.CONFIG_SOURCES["moss_image"].files.values()) - {"text_encoder/config.json"}
     assert {c["filename"] for c in calls} == expected - set(first_run[:-1])
     assert (arch_dir / "text_encoder" / "config.json").read_text() == "edited"
@@ -292,8 +300,9 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         name = f"diffusion_pytorch_model-{k:05d}-of-00003.safetensors"
         save_file(shard, repo / "transformer" / name)
         weight_map.update(dict.fromkeys(shard, name))
+    total_size = sum((repo / "transformer" / n).stat().st_size for n in set(weight_map.values())) - 1
     (repo / "transformer" / "diffusion_pytorch_model.safetensors.index.json").write_text(
-        json.dumps({"metadata": {"total_size": 30}, "weight_map": weight_map})
+        json.dumps({"metadata": {"total_size": total_size}, "weight_map": weight_map})
     )
     (repo / "text_encoder" / "model.safetensors.index.json").write_text(
         json.dumps({"weight_map": {"x": "../escape.safetensors"}})
@@ -317,11 +326,19 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     (model_root / "moss_image" / "text_encoder" / "te.safetensors").write_bytes(b"x")
     (model_root / "moss_image" / "vae" / "vae.safetensors").write_bytes(b"x")
     statuses: list[str] = []
+    comp_progress: list[float | None] = []
     paths = model_downloads.ensure_components(
         "moss_image",
         {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"},
         on_status=statuses.append,
+        on_progress=comp_progress.append,
     )
+    assert comp_progress[0] == 0.0
+    assert comp_progress[-1] is None
+    comp_nums = [p for p in comp_progress if p is not None]
+    assert comp_nums[-1] == 1.0
+    assert any(0.0 < p < 1.0 for p in comp_nums)
+    assert all(0.0 <= p <= 1.0 for p in comp_nums)
     assert paths["diffusion_model"] == (model_root / "moss_image" / "transformer" / sft).resolve()
     assert calls == [
         ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
@@ -343,7 +360,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         filename="moss_image_base_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
         on_progress=lambda done, total: progress.append((done, total)),
     )
-    assert {total for _, total in progress} == {30}
+    assert {total for _, total in progress} == {total_size}
     assert [done for done, _ in progress] == sorted(done for done, _ in progress)
 
     with pytest.raises(ValueError, match="do not match"):

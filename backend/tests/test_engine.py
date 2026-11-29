@@ -709,6 +709,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     def _spy_setattr(self: jobs.Job, name: str, value: object) -> None:
         if name == "status" and value in jobs.FINAL:
             assert self.message is None
+            assert self.progress is None
             if value == "done":
                 assert self.image is not None
             elif value == "error":
@@ -735,22 +736,29 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     saved_meta: store.ImageMeta | None = None
     save_calls: list[dict] = []
 
-    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview):
+    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress):
         if p.seed == 1:
             on_status("working…")
             assert job_ok.message == "working…"
+            on_progress(0.5)
+            assert job_ok.progress == 0.5
+            on_progress(1.5)
+            assert job_ok.progress == 1.0
             on_total_steps(3)
             assert job_ok.total_steps == 3
             on_step(3)
             assert job_ok.step == 3
             assert job_ok.message is None
+            assert job_ok.progress is None
             on_preview("data:image/jpeg;base64,AA==")
             assert job_ok.preview == "data:image/jpeg;base64,AA=="
             return Image.new("RGB", (8, 8)), "FakeSampler"
         if p.seed == 2:
+            on_progress(0.4)
             on_status("Decoding image…")
             job_cancel.cancel = True
             return Image.new("RGB", (8, 8)), "FakeSampler"
+        on_progress(0.4)
         on_status("working…")
         raise RuntimeError("oom")
 
@@ -778,6 +786,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert len(save_calls) == 1
     assert job_ok.status == "done"
     assert job_ok.message is None
+    assert job_ok.progress is None
     assert job_ok.image == saved_meta
     assert job_ok.step == 3
     assert job_ok.total_steps == 3
@@ -785,10 +794,12 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
 
     assert job_cancel.status == "cancelled"
     assert job_cancel.message is None
+    assert job_cancel.progress is None
     assert job_cancel.image is None
 
     assert job_err.status == "error"
     assert job_err.message is None
+    assert job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
 
 

@@ -119,6 +119,7 @@ def _load(
     p: GenerateParams,
     on_status: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    on_progress: Callable[[float | None], None] | None = None,
 ):
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
@@ -149,11 +150,13 @@ def _load(
         torch.xpu.empty_cache()
 
     paths = model_downloads.ensure_components(
-        p.architecture, p.components, on_status=on_status, cancelled=cancelled
+        p.architecture, p.components, on_status=on_status, cancelled=cancelled, on_progress=on_progress
     )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
-    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled)
+    config_dir = model_downloads.ensure_config(
+        arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress
+    )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
@@ -177,9 +180,10 @@ def generate(
     on_status: Callable[[str], None] | None = None,
     on_total_steps: Callable[[int], None] | None = None,
     on_preview: Callable[[str], None] | None = None,
+    on_progress: Callable[[float | None], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
-    pipe = _load(p, on_status=on_status, cancelled=cancelled)
+    pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress)
     if cancelled():
         raise InterruptedError("cancelled")
     device = _device()

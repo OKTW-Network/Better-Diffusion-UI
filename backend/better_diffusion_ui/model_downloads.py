@@ -145,33 +145,45 @@ def ensure_components(
     components: dict[str, str],
     on_status: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    on_progress: Callable[[float | None], None] | None = None,
 ) -> dict[str, Path]:
     """Resolve component paths, automatically downloading any missing default .safetensors weights."""
     paths = models.resolve_components(architecture, components, allow_missing_defaults=True)
-    for slot in models.ARCHITECTURES[architecture].slots:
-        path = paths.get(slot.key)
-        if path is None or path.is_file():
-            continue
-        filename = models.validate_safetensors_relpath(components[slot.key])
-        last_report = 0.0
+    try:
+        for slot in models.ARCHITECTURES[architecture].slots:
+            path = paths.get(slot.key)
+            if path is None or path.is_file():
+                continue
+            filename = models.validate_safetensors_relpath(components[slot.key])
+            last_report = 0.0
+            if on_progress:
+                on_progress(0.0)
+            if on_status:
+                on_status(f"Downloading {filename}…")
 
-        def report(done: int, total: int, *, _fn: str = filename) -> None:
-            nonlocal last_report
-            if not on_status:
-                return
-            now = time.monotonic()
-            if total > 0 and done >= total or (now - last_report) >= 0.25 or last_report == 0.0:
-                last_report = now
-                size_text = (
-                    f"{_format_bytes(done)} / {_format_bytes(total)}"
-                    if total > 0
-                    else _format_bytes(done)
-                )
-                on_status(f"Downloading {_fn} ({size_text})…")
+            def report(done: int, total: int, *, _fn: str = filename) -> None:
+                nonlocal last_report
+                if not on_status and not on_progress:
+                    return
+                now = time.monotonic()
+                if total > 0 and done >= total or (now - last_report) >= 0.25 or last_report == 0.0:
+                    last_report = now
+                    if on_progress:
+                        on_progress(min(1.0, max(0.0, done / total)) if total > 0 else None)
+                    if on_status:
+                        size_text = (
+                            f"{_format_bytes(done)} / {_format_bytes(total)}"
+                            if total > 0
+                            else _format_bytes(done)
+                        )
+                        on_status(f"Downloading {_fn} ({size_text})…")
 
-        download_default_weight(
-            architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled
-        )
+            download_default_weight(
+                architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled
+            )
+    finally:
+        if on_progress:
+            on_progress(None)
     return paths
 
 
@@ -179,6 +191,7 @@ def ensure_config(
     arch: models.ArchitectureInfo,
     on_status: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    on_progress: Callable[[float | None], None] | None = None,
 ) -> Path:
     """Return the architecture folder after downloading any missing config/tokenizer files into it."""
     target = models.MODELS / arch.folder
@@ -186,12 +199,14 @@ def ensure_config(
     missing = {dst: repo_file for dst, repo_file in src.files.items() if not (target / dst).is_file()}
     if not missing:
         return target
+    if on_progress:
+        on_progress(0.0)
     if on_status:
         on_status(f"Downloading config for {arch.label}…")
 
     staging = target / ".hf_cfg"
     try:
-        for dst, repo_file in missing.items():
+        for idx, (dst, repo_file) in enumerate(missing.items(), start=1):
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             downloaded = hf_hub_download(
@@ -203,6 +218,10 @@ def ensure_config(
             )
             (target / dst).parent.mkdir(parents=True, exist_ok=True)
             os.replace(downloaded, target / dst)
+            if on_progress:
+                on_progress(idx / len(missing))
     finally:
+        if on_progress:
+            on_progress(None)
         shutil.rmtree(staging, ignore_errors=True)
     return target

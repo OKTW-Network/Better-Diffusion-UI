@@ -167,7 +167,7 @@ export function FloatingPromptBar({
                   Prompt
                 </span>
                 {busy && statusText && (
-                  <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                  <span className="min-w-0 truncate text-[11px] text-muted-foreground tabular-nums">
                     {statusText}
                   </span>
                 )}

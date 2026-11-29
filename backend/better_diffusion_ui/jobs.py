@@ -21,6 +21,9 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     message: str | None = None
+    progress: float | None = Field(
+        None, ge=0, le=1, description="Progress (0-1) of the current non-step phase, e.g. model download"
+    )
     preview: str | None = Field(None, description="JPEG data URL of the latest denoising step")
     image: store.ImageMeta | None = None
     error: str | None = None
@@ -50,10 +53,12 @@ async def worker() -> None:
             continue
         job.status = "running"
         job.message = None
+        job.progress = None
 
         def on_step(s: int) -> None:
             job.step = s
             job.message = None
+            job.progress = None
 
         def on_total_steps(total: int) -> None:
             job.total_steps = total
@@ -63,6 +68,9 @@ async def worker() -> None:
 
         def on_preview(url: str) -> None:
             job.preview = url
+
+        def on_progress(p: float | None) -> None:
+            job.progress = None if p is None else min(1.0, max(0.0, p))
 
         try:
             start = time.perf_counter()
@@ -74,9 +82,11 @@ async def worker() -> None:
                 on_status,
                 on_total_steps,
                 on_preview,
+                on_progress,
             )
             if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
                 job.message = None
+                job.progress = None
                 job.status = "cancelled"
                 continue
             job.message = "Saving image…"
@@ -87,9 +97,11 @@ async def worker() -> None:
             }
             job.image = await asyncio.to_thread(store.save, image, fields)
             job.message = None
+            job.progress = None
             job.status = "done"
         except Exception as e:  # one failed job must not kill the worker
             job.message = None
+            job.progress = None
             if job.cancel:
                 job.status = "cancelled"
             else:
