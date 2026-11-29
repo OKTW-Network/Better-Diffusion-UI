@@ -1,14 +1,16 @@
 """Single-GPU job queue: runs one generation job at a time."""
 
 import asyncio
+import logging
 import secrets
 import time
-import traceback
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from . import engine, store
+
+log = logging.getLogger(__name__)
 
 Status = Literal["queued", "running", "done", "error", "cancelled"]
 FINAL = ("done", "error", "cancelled")
@@ -105,7 +107,7 @@ async def worker() -> None:
             if job.cancel:
                 job.status = "cancelled"
             else:
-                traceback.print_exc()
+                log.exception("Job %s failed", job.id)
                 job.error = f"{type(e).__name__}: {e}"
                 job.status = "error"
         finally:

@@ -1,7 +1,7 @@
 import mimetypes
 from pathlib import Path
 
-from better_diffusion_ui.main import PrecompressedStaticFiles, _accepted_encodings
+from better_diffusion_ui.server import PrecompressedStaticFiles, _accepted_encodings
 
 
 def _scope(path: str, headers: dict[str, str] | None = None) -> dict:

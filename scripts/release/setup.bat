@@ -32,8 +32,6 @@ set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :setup_failed
 
 >"%MARKER%" echo %ROOT%
-echo.
-echo 環境安裝完成！
 exit /b 0
 
 :missing_uv

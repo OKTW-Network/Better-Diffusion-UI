@@ -25,7 +25,6 @@ set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 
 :launch
-echo 正在啟動 Better Diffusion UI，載入環境中請稍候...
 "%UV%" run --no-sync --project "%APP%\backend" better-diffusion-ui %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :start_failed

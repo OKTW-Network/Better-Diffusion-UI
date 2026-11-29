@@ -11,7 +11,7 @@ from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressRep
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import engine, main, model_downloads, models, pipelines
+from better_diffusion_ui import engine, model_downloads, models, pipelines, server
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
@@ -123,7 +123,7 @@ def test_resolve_components_and_create_job_validation(model_root):
 
     bad_params = engine.GenerateParams(architecture="sdxl", components={}, prompt="cat")
     with pytest.raises(HTTPException) as bad_exc:
-        main.create_job(bad_params)
+        server.create_job(bad_params)
     assert bad_exc.value.status_code == 400
 
     params = engine.GenerateParams(
@@ -132,7 +132,7 @@ def test_resolve_components_and_create_job_validation(model_root):
         prompt="a cat",
     )
     with pytest.raises(HTTPException) as exc:
-        main.create_job(params)
+        server.create_job(params)
     assert exc.value.status_code == 400
     assert "missing.safetensors" in exc.value.detail
 

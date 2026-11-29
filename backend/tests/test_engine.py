@@ -12,7 +12,7 @@ from diffusers import (
 )
 from PIL import Image
 
-from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, settings, store
+from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, server, settings, store
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 
 
@@ -656,9 +656,9 @@ def test_job_events_emits_final_status_during_yield(monkeypatch):
     async def _noop(_):
         return None
 
-    monkeypatch.setattr(main.asyncio, "sleep", _noop)
+    monkeypatch.setattr(server.asyncio, "sleep", _noop)
 
-    resp = _run_sync(main.job_events(job.id))
+    resp = _run_sync(server.job_events(job.id))
     it = resp.body_iterator
 
     first = _run_sync(it.__anext__())
@@ -804,15 +804,13 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
 
 
 def test_cli_ignores_unknown_args(monkeypatch):
-    from better_diffusion_ui import cli
-
     served: list[tuple[str, int]] = []
     monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
     monkeypatch.setattr(
-        main.engine,
+        engine,
         "device_info",
         lambda: engine.DeviceInfo(torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None),
     )
 
-    cli.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])
+    main.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])
     assert served == [("0.0.0.0", 9000)]
