@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Check, History, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   FINAL,
   cancelJob,
@@ -40,6 +40,7 @@ import { clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
+const MOBILE_LOADING_SLOTS = [0, 1, 2, 3]
 
 const LEGACY_SAMPLER_NAMES: Record<string, string> = {
   EulerDiscreteScheduler: 'Euler',
@@ -497,6 +498,70 @@ export default function App() {
 
   const activeSummary = `${activeArch?.label ?? params.architecture} · ${params.width}×${params.height}`
 
+  let mobileHistoryContent: ReactNode = null
+  if (mobilePanel === 'history') {
+    if (images.isLoading && imageList.length === 0) {
+      mobileHistoryContent = (
+        <div
+          aria-busy="true"
+          className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3"
+        >
+          {MOBILE_LOADING_SLOTS.map((slot) => (
+            <div
+              key={slot}
+              className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
+            />
+          ))}
+          <span className="sr-only">Loading history…</span>
+        </div>
+      )
+    } else if (imageList.length === 0) {
+      mobileHistoryContent = (
+        <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-5 text-center">
+          <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-5 py-8">
+            <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <History className="size-5" aria-hidden="true" />
+            </div>
+            <div className="grid gap-1">
+              <p className="text-sm font-medium">No history yet</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Generated images will appear here.
+              </p>
+            </div>
+          </div>
+        </div>
+      )
+    } else {
+      mobileHistoryContent = (
+        <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
+          {imageList.map((m) => (
+            <HistoryImageContextMenu
+              key={m.id}
+              imageId={m.id}
+              onDelete={() => handleDeleteImage(m.id)}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedHistoryId(m.id)
+                  setMobilePanel('none')
+                }}
+                className="aspect-square overflow-hidden rounded-lg border border-border/70"
+              >
+                <img
+                  src={imageUrl(m.id)}
+                  alt={m.prompt}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            </HistoryImageContextMenu>
+          ))}
+        </div>
+      )
+    }
+  }
+
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground desktop:flex-row">
       <div className="contents">
@@ -596,37 +661,7 @@ export default function App() {
                   <X />
                 </Button>
               </div>
-              <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
-                {imageList.length === 0 ? (
-                  <p className="col-span-2 py-8 text-center text-xs text-muted-foreground">
-                    No images yet
-                  </p>
-                ) : (
-                  imageList.map((m) => (
-                    <HistoryImageContextMenu
-                      key={m.id}
-                      imageId={m.id}
-                      onDelete={() => handleDeleteImage(m.id)}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedHistoryId(m.id)
-                          setMobilePanel('none')
-                        }}
-                        className="aspect-square overflow-hidden rounded-lg border border-border/70"
-                      >
-                        <img
-                          src={imageUrl(m.id)}
-                          alt={m.prompt}
-                          loading="lazy"
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    </HistoryImageContextMenu>
-                  ))
-                )}
-              </div>
+              {mobileHistoryContent}
             </div>
           )}
 
