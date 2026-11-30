@@ -9,6 +9,19 @@ export type GenerateParams = components['schemas']['GenerateParams']
 export type Job = components['schemas']['Job']
 export type ImageMeta = components['schemas']['ImageMeta']
 export type DeviceInfo = components['schemas']['DeviceInfo']
+export type SamplingOptions = components['schemas']['SamplingOptions']
+
+export const SAMPLING_OPTION_KEYS = [
+  'shift',
+  'clip_skip',
+  'prediction',
+  'cfg_rescale',
+  'skip_layers',
+  'slg_layers',
+  'slg_scale',
+  'skip_layer_start',
+  'skip_layer_stop',
+] as const satisfies readonly (keyof SamplingOptions)[]
 
 export const FINAL: Job['status'][] = ['done', 'error', 'cancelled']
 

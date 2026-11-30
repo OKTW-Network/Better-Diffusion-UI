@@ -2,6 +2,7 @@ import contextlib
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 from diffusers import (
@@ -19,6 +20,9 @@ from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
 class _DummyScheduler:
     def step(self, pred, t, latents, return_dict=False):
         return (latents + 1,)
+
+    def register_to_config(self, **kwargs):
+        self.config = kwargs
 
 
 def test_system_settings_persistence(tmp_path, monkeypatch):
@@ -363,6 +367,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
 
         def __call__(self, **kwargs):
             cb = kwargs["callback_on_step_end"]
+            self.scheduler.set_timesteps(kwargs["num_inference_steps"])
             for i, t in enumerate(self.scheduler.timesteps):
                 if self._interrupt:
                     break
@@ -569,6 +574,17 @@ def test_sdxl_chunked_prompts():
     assert set(out_no_cfg.keys()) == {"prompt_embeds", "pooled_prompt_embeds"}
 
 
+def test_sdxl_clip_skip_selects_layer():
+    pipe = _make_tiny_sdxl_pipe()
+    ids = torch.tensor([[61, 1, 2, 62] + [63] * 73])
+    with torch.no_grad():
+        out_l = pipe.text_encoder(ids, output_hidden_states=True)
+    assert not torch.allclose(out_l.hidden_states[-1], out_l.last_hidden_state)
+    for clip_skip, expected in ((1, out_l.hidden_states[-1]), (3, out_l.hidden_states[-3])):
+        out = sdxl._encode_chunked_prompts(pipe, "1 2", "", do_cfg=False, clip_skip=clip_skip)
+        assert torch.allclose(out["prompt_embeds"][..., :16], expected, atol=1e-6)
+
+
 def test_sdxl_runner_uses_chunked_embeddings():
     pipe = _make_tiny_sdxl_pipe()
     long_text = " ".join(str((i % 50) + 1) for i in range(100))
@@ -599,57 +615,92 @@ def test_sdxl_runner_uses_chunked_embeddings():
     assert "negative_pooled_prompt_embeds" not in pipe.last_kwargs
 
 
-def test_sdxl_sampler_selection_and_switching(monkeypatch):
-    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
-    initial_scheduler = sdxl._make_scheduler("Euler a")
+def test_sdxl_sampler_schedule_and_v_prediction(monkeypatch):
+    encode_kwargs: dict = {}
+    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: encode_kwargs.update(k) or {})
 
     class _DummyPipe:
         def __init__(self) -> None:
             self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None))
-            self.scheduler = initial_scheduler
+            self.scheduler = None
+            self.last_kwargs: dict = {}
 
         def __call__(self, **kwargs):
+            self.last_kwargs = kwargs
             return SimpleNamespace(images=[Image.new("RGB", (8, 8))])
+
+    def run(runner, **update):
+        params = engine.GenerateParams(
+            architecture="sdxl", components={"checkpoint": "sdxl.safetensors"}, prompt="cat", steps=2, seed=1, **update
+        )
+        return runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)[1]
 
     pipe = _DummyPipe()
     runner = sdxl.SDXLRunner(pipe, "cpu")
-    base = engine.GenerateParams(
-        architecture="sdxl",
-        components={"checkpoint": "sdxl.safetensors"},
-        prompt="cat",
-        steps=2,
-        seed=1,
-    )
+    assert run(runner) == "Euler a"
+    assert isinstance(pipe.scheduler, EulerAncestralDiscreteScheduler)
+    assert pipe.scheduler.config.timestep_spacing == "leading"
+    assert pipe.scheduler.config.prediction_type == "epsilon"
+    assert (encode_kwargs["clip_skip"], pipe.last_kwargs["guidance_rescale"]) == (2, 0.0)
 
-    _, used = runner.generate(base, on_step=lambda _: None, cancelled=lambda: False)
-    assert used == "Euler a"
-    assert pipe.scheduler is initial_scheduler
-
-    _, used = runner.generate(
-        base.model_copy(update={"sampler": "Euler"}), on_step=lambda _: None, cancelled=lambda: False
-    )
-    assert used == "Euler"
-    euler_sched = pipe.scheduler
-    assert isinstance(euler_sched, EulerDiscreteScheduler)
-
-    _, used = runner.generate(
-        base.model_copy(update={"sampler": "Euler"}), on_step=lambda _: None, cancelled=lambda: False
-    )
-    assert used == "Euler"
-    assert pipe.scheduler is euler_sched
-
-    _, used = runner.generate(
-        base.model_copy(update={"sampler": "DPM++ 2M Karras"}),
-        on_step=lambda _: None,
-        cancelled=lambda: False,
-    )
-    assert used == "DPM++ 2M Karras"
+    assert run(runner, sampler="DPM++ 2M", scheduler="Karras", clip_skip=1, cfg_rescale=0.7) == "DPM++ 2M"
     assert isinstance(pipe.scheduler, DPMSolverMultistepScheduler)
     assert pipe.scheduler.config.use_karras_sigmas is True
+    assert (encode_kwargs["clip_skip"], pipe.last_kwargs["guidance_rescale"]) == (1, 0.7)
 
-    _, used = runner.generate(base, on_step=lambda _: None, cancelled=lambda: False)
-    assert used == "Euler a"
-    assert isinstance(pipe.scheduler, EulerAncestralDiscreteScheduler)
+    run(runner, sampler="Euler", scheduler="SGM Uniform")
+    assert isinstance(pipe.scheduler, EulerDiscreteScheduler)
+    assert pipe.scheduler.config.timestep_spacing == "trailing"
+
+    vpred_runner = sdxl.SDXLRunner(pipe, "cpu", v_pred=True)
+    auto = engine.GenerateParams(
+        architecture="sdxl", components={"checkpoint": "sdxl.safetensors"}, prompt="cat", steps=2, seed=1
+    )
+    assert auto.prediction == "auto"
+    vpred_runner.generate(auto, on_step=lambda _: None, cancelled=lambda: False)
+    assert auto.prediction == "v_prediction"
+    assert pipe.scheduler.config.prediction_type == "v_prediction"
+    assert pipe.scheduler.config.rescale_betas_zero_snr is True
+    run(vpred_runner, prediction="epsilon")
+    assert pipe.scheduler.config.prediction_type == "epsilon"
+    run(runner, prediction="v_prediction")
+    assert pipe.scheduler.config.prediction_type == "v_prediction"
+
+    with pytest.raises(ValueError, match="does not support v-prediction"):
+        run(vpred_runner, sampler="Heun")
+
+
+def test_every_listed_sampler_and_schedule_runs():
+    sample = torch.randn(1, 4, 8, 8)
+    for name, schedules in models.SDXL_SAMPLERS.items():
+        for schedule in schedules:
+            for v_pred in (False, True):
+                if v_pred and name in models.SDXL_NO_V_PRED_SAMPLERS:
+                    with pytest.raises(ValueError, match="does not support v-prediction"):
+                        sdxl._make_scheduler(name, schedule, v_pred)
+                    continue
+                sched = sdxl._make_scheduler(name, schedule, v_pred)
+                sched.set_timesteps(4)
+                latents = sample * sched.init_noise_sigma
+                for t in sched.timesteps:
+                    latents = sched.step(torch.randn_like(latents), t, sched.scale_model_input(latents, t)).prev_sample
+                assert torch.isfinite(latents).all(), (name, schedule, v_pred)
+
+    for name, schedules in models.ANIMA_SAMPLERS.items():
+        for schedule in schedules:
+            sched = anima._make_scheduler(name, schedule, 3.0)
+            # mirrors Anima's set-timesteps block, which always passes custom sigmas
+            sched.set_timesteps(sigmas=np.linspace(1.0, 0.25, 4))
+            latents = sample
+            for t in sched.timesteps:
+                latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
+            assert torch.isfinite(latents).all(), (name, schedule)
+
+    moss = moss_image.MOSSImageScheduler()
+    moss.register_to_config(shift=2.0)
+    moss.set_timesteps(4)
+    assert moss.config.shift == 2.0
+    assert len(moss.timesteps) > 0
 
 
 def _run_sync(coro):

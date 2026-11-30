@@ -8,7 +8,6 @@ from pathlib import Path
 
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
-from pydantic import BaseModel
 
 from . import DATA, models
 
@@ -16,7 +15,7 @@ OUTPUTS = DATA / "outputs"
 _ID = re.compile(r"^(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}$")
 
 
-class ImageMeta(BaseModel):
+class ImageMeta(models.SamplingOptions):
     id: str
     created_at: str
     model: str
@@ -30,6 +29,7 @@ class ImageMeta(BaseModel):
     cfg: float
     seed: int
     sampler: str
+    scheduler: str | None = None
     duration_sec: float
 
 
@@ -45,10 +45,14 @@ def a1111_parameters(m: ImageMeta) -> str:
     lines = [m.prompt]
     if m.negative_prompt:
         lines.append(f"Negative prompt: {m.negative_prompt}")
-    summary = (
-        f"Steps: {m.steps}, Sampler: {m.sampler}, CFG scale: {m.cfg}, Seed: {m.seed}, "
-        f"Size: {m.width}x{m.height}, Model: {m.model}"
-    )
+    summary = f"Steps: {m.steps}, Sampler: {m.sampler}, "
+    if m.scheduler:
+        summary += f"Schedule type: {m.scheduler}, "
+    summary += f"CFG scale: {m.cfg}, Seed: {m.seed}, Size: {m.width}x{m.height}, Model: {m.model}"
+    if m.shift is not None:
+        summary += f", Shift: {m.shift}"
+    if m.clip_skip is not None:
+        summary += f", Clip skip: {m.clip_skip}"
     if vae := m.components.get("vae"):
         summary += f", VAE: {vae}"
     lines.append(summary)

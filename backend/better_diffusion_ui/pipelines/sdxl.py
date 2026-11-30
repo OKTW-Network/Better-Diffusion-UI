@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,11 +10,16 @@ from typing import Any
 import torch
 from diffusers import (
     AutoencoderKL,
+    DDIMScheduler,
     DPMSolverMultistepScheduler,
     EulerAncestralDiscreteScheduler,
     EulerDiscreteScheduler,
+    HeunDiscreteScheduler,
+    KDPM2DiscreteScheduler,
+    LCMScheduler,
     StableDiffusionXLPipeline,
     UNet2DConditionModel,
+    UniPCMultistepScheduler,
 )
 from diffusers.loaders.single_file_utils import (
     convert_ldm_unet_checkpoint,
@@ -202,8 +208,13 @@ def _encode_chunked_prompts(
     negative_prompt: str,
     *,
     do_cfg: bool,
+    clip_skip: int = 2,
 ) -> dict[str, torch.Tensor]:
-    """Encode positive/negative SDXL prompts in 77-token CLIP chunks without truncation."""
+    """Encode positive/negative SDXL prompts in 77-token CLIP chunks without truncation.
+
+    clip_skip counts CLIP layers from the end (1 = last, 2 = penultimate), without the final layer norm,
+    matching ComfyUI and A1111 for SDXL.
+    """
     force_zeros = getattr(getattr(pipe, "config", None), "force_zeros_for_empty_prompt", True)
     zero_neg = do_cfg and not negative_prompt and force_zeros
     encode_neg = do_cfg and not zero_neg
@@ -243,7 +254,7 @@ def _encode_chunked_prompts(
                 batch_ids = pos_ids
 
             out = encoder(batch_ids.to(get_module_execution_device(encoder)), output_hidden_states=True)
-            hidden = out.hidden_states[-2]
+            hidden = out.hidden_states[-clip_skip]
             pos_embeds_list.append(hidden[:num_chunks].reshape(1, num_chunks * max_len, -1))
             if encode_neg:
                 neg_embeds_list.append(hidden[num_chunks:].reshape(1, num_chunks * max_len, -1))
@@ -281,28 +292,45 @@ _BASE_SCHEDULER_CONFIG = {
 }
 
 
-def _make_scheduler(name: str):
-    if name == "Euler a":
-        return EulerAncestralDiscreteScheduler(**_BASE_SCHEDULER_CONFIG)
-    if name == "Euler":
-        return EulerDiscreteScheduler(**_BASE_SCHEDULER_CONFIG)
-    if name == "DPM++ 2M Karras":
-        return DPMSolverMultistepScheduler(
-            **_BASE_SCHEDULER_CONFIG,
-            algorithm_type="dpmsolver++",
-            solver_order=2,
-            use_karras_sigmas=True,
-        )
-    raise ValueError(f"Unsupported SDXL sampler: {name}")
+_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
+    "Euler a": (EulerAncestralDiscreteScheduler, {}),
+    "Euler": (EulerDiscreteScheduler, {}),
+    "Heun": (HeunDiscreteScheduler, {}),
+    "DPM2": (KDPM2DiscreteScheduler, {}),
+    "DPM++ 2M": (DPMSolverMultistepScheduler, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
+    "DPM++ 2M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2}),
+    "DPM++ 3M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
+    "UniPC": (UniPCMultistepScheduler, {}),
+    "DDIM": (DDIMScheduler, {}),
+    "LCM": (LCMScheduler, {}),
+}
+_SCHEDULES: dict[str, dict[str, Any]] = {
+    "Automatic": {},
+    "Karras": {"use_karras_sigmas": True},
+    "Exponential": {"use_exponential_sigmas": True},
+    "SGM Uniform": {"timestep_spacing": "trailing"},
+}
+
+
+def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False):
+    cls, sampler_kwargs = _SAMPLERS[sampler]
+    kwargs = {**_BASE_SCHEDULER_CONFIG, **sampler_kwargs, **_SCHEDULES[schedule]}
+    if v_pred:
+        if "rescale_betas_zero_snr" not in inspect.signature(cls.__init__).parameters:
+            raise ValueError(f"{sampler} does not support v-prediction models")
+        # shortcut: assumes v-prediction SDXL models use zero terminal SNR (NoobAI, Illustrious);
+        # read the checkpoint's "ztsnr" key separately if a v-pred model without it shows up
+        kwargs |= {"prediction_type": "v_prediction", "rescale_betas_zero_snr": True, "timestep_spacing": "trailing"}
+    return cls(**kwargs)
 
 
 class SDXLRunner:
     """Adapter around StableDiffusionXLPipeline adding step tracking, cancellation, and cleanup."""
 
-    def __init__(self, pipe: Any, device: str) -> None:
+    def __init__(self, pipe: Any, device: str, v_pred: bool = False) -> None:
         self.pipe = pipe
         self.device = device
-        self._active_sampler = models.DEFAULT_SDXL_SAMPLER
+        self.v_pred = v_pred  # detected from the checkpoint, used when prediction is "auto"
 
     def generate(
         self,
@@ -313,10 +341,9 @@ class SDXLRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
-        target = p.sampler or models.DEFAULT_SDXL_SAMPLER
-        if target != self._active_sampler:
-            self.pipe.scheduler = _make_scheduler(target)
-            self._active_sampler = target
+        v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
+        p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
+        self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred)
 
         tracker = common.StepTracker(
             p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
@@ -336,13 +363,14 @@ class SDXLRunner:
             unet_cfg = getattr(getattr(self.pipe, "unet", None), "config", None)
             do_cfg = p.cfg > 1.0 and getattr(unet_cfg, "time_cond_proj_dim", None) is None
             prompt_kwargs = _encode_chunked_prompts(
-                self.pipe, p.prompt, p.negative_prompt, do_cfg=do_cfg
+                self.pipe, p.prompt, p.negative_prompt, do_cfg=do_cfg, clip_skip=p.clip_skip
             )
             image = self.pipe(
                 width=p.width,
                 height=p.height,
                 num_inference_steps=p.steps,
                 guidance_scale=p.cfg,
+                guidance_rescale=p.cfg_rescale,
                 generator=torch.Generator(self.device).manual_seed(p.seed),
                 callback_on_step_end=callback,
                 **prompt_kwargs,
@@ -351,7 +379,7 @@ class SDXLRunner:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise
-        return image, target
+        return image, p.sampler
 
 
 def _build_pipeline(
@@ -362,6 +390,7 @@ def _build_pipeline(
     config_dir: Path,
     device: str,
     offload: models.CpuOffloadMode,
+    v_pred: bool,
 ) -> SDXLRunner:
     tokenizer_dir = str(config_dir / "text_encoder")
     pipe = StableDiffusionXLPipeline(
@@ -377,7 +406,7 @@ def _build_pipeline(
         scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
     )
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
-    return SDXLRunner(pipe, device)
+    return SDXLRunner(pipe, device, v_pred)
 
 
 def load(
@@ -397,6 +426,7 @@ def load(
         config_dir,
         device,
         offload,
+        "v_pred" in ckpt,  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
     )
 
 
@@ -408,12 +438,17 @@ def load_split(
     offload: models.CpuOffloadMode = "off",
 ) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
+    unet_sd = common.load_safetensors(paths["diffusion_model"])
+    v_pred = "v_pred" in unet_sd
+    unet = _load_unet(unet_sd, dtype)
+    del unet_sd
     return _build_pipeline(
-        _load_unet(common.load_safetensors(paths["diffusion_model"]), dtype),
+        unet,
         _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), dtype),
         _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), dtype),
         _load_vae(common.load_safetensors(paths["vae"]), dtype),
         config_dir,
         device,
         offload,
+        v_pred,
     )

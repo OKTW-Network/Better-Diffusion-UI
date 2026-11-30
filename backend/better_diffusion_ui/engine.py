@@ -37,7 +37,9 @@ def _dtype() -> torch.dtype:
     return torch.bfloat16
 
 
-class GenerateParams(BaseModel):
+class GenerateParams(models.SamplingOptions):
+    """Omitted sampler, schedule type and sampling options are filled with the architecture defaults."""
+
     architecture: models.ArchitectureId = "sdxl"
     components: dict[str, str] = Field(default_factory=dict)
     prompt: str = Field(min_length=1)
@@ -47,6 +49,7 @@ class GenerateParams(BaseModel):
     steps: int = Field(25, ge=1, le=150)
     cfg: float = Field(7.0, ge=0, le=30)
     sampler: str | None = None
+    scheduler: str | None = Field(None, description="Schedule type, e.g. Karras")
     seed: int | None = Field(None, ge=0, lt=2**32, description="random if omitted")
 
     @model_validator(mode="after")
@@ -57,19 +60,40 @@ class GenerateParams(BaseModel):
             if v.strip()
         }
 
-        if self.sampler is not None:
-            stripped = self.sampler.strip()
-            self.sampler = stripped or None
+        self.sampler = (self.sampler or "").strip() or None
+        self.scheduler = (self.scheduler or "").strip() or None
 
         arch = models.ARCHITECTURES[self.architecture]
-        if self.sampler is not None:
-            if arch.samplers:
-                if self.sampler not in arch.samplers:
-                    raise ValueError(
-                        f"{arch.label} does not support sampler '{self.sampler}'; choose one of: {', '.join(arch.samplers)}"
-                    )
-            else:
-                raise ValueError(f"{arch.label} does not support custom samplers")
+        if arch.samplers:
+            self.sampler = self.sampler or arch.default_sampler
+            if self.sampler not in arch.samplers:
+                raise ValueError(
+                    f"{arch.label} does not support sampler '{self.sampler}'; choose one of: {', '.join(arch.samplers)}"
+                )
+            schedules = arch.schedulers[self.sampler]
+            self.scheduler = self.scheduler or schedules[0]
+            if self.scheduler not in schedules:
+                raise ValueError(
+                    f"{self.sampler} does not support schedule type '{self.scheduler}'; choose one of: {', '.join(schedules)}"
+                )
+        elif self.sampler is not None:
+            raise ValueError(f"{arch.label} does not support custom samplers")
+        else:
+            self.scheduler = None
+
+        for name, default in arch.defaults.model_dump().items():
+            if default is None:
+                setattr(self, name, None)
+            elif getattr(self, name) is None:
+                setattr(self, name, default)
+        if self.skip_layer_start is not None and self.skip_layer_start > self.skip_layer_stop:
+            raise ValueError("skip_layer_start must not exceed skip_layer_stop")
+        if self.prediction == "v_prediction" and self.sampler in arch.v_pred_unsupported_samplers:
+            raise ValueError(f"{self.sampler} does not support v-prediction models")
+        if arch.dit_layers is not None:
+            for layer in (*(self.skip_layers or ()), *(self.slg_layers or ())):
+                if layer >= arch.dit_layers:
+                    raise ValueError(f"{arch.label} skip layers must be 0-{arch.dit_layers - 1}, got {layer}")
 
         mult = arch.dimension_multiple
         if self.width % mult != 0 or self.height % mult != 0:

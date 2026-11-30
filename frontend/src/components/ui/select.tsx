@@ -5,7 +5,17 @@ import { CheckIcon, ChevronDownIcon } from "lucide-react"
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
 ) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+  const { onValueChange } = props
+  // Base UI re-emits the displayed value when the selected item leaves `items`; dropping it keeps the caller's stored value.
+  return (
+    <SelectPrimitive.Root
+      data-slot="select"
+      {...props}
+      onValueChange={(value, details) => {
+        if (value !== props.value) onValueChange?.(value, details)
+      }}
+    />
+  )
 }
 
 function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {

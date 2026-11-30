@@ -7,14 +7,35 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NonNegativeInt
 
 from . import MODELS
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
-SDXL_SAMPLERS: tuple[str, ...] = ("Euler a", "Euler", "DPM++ 2M Karras")
+
+_SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "SGM Uniform"]
+_SPACING_SCHEDULES = ["Automatic", "SGM Uniform"]
+# sampler -> supported schedule types (first is the default)
+SDXL_SAMPLERS: dict[str, list[str]] = {
+    "Euler a": _SPACING_SCHEDULES,
+    "Euler": _SIGMA_SCHEDULES,
+    "Heun": _SIGMA_SCHEDULES,
+    "DPM2": _SIGMA_SCHEDULES,
+    "DPM++ 2M": _SIGMA_SCHEDULES,
+    "DPM++ 2M SDE": _SIGMA_SCHEDULES,
+    "DPM++ 3M SDE": _SIGMA_SCHEDULES,
+    "UniPC": _SIGMA_SCHEDULES,
+    "DDIM": _SPACING_SCHEDULES,
+    "LCM": ["Automatic"],
+}
 DEFAULT_SDXL_SAMPLER = "Euler a"
+# diffusers' Heun / KDPM2 schedulers lack rescale_betas_zero_snr, which v-prediction SDXL needs
+SDXL_NO_V_PRED_SAMPLERS = ["Heun", "DPM2"]
+ANIMA_SAMPLERS: dict[str, list[str]] = {
+    "Euler": ["Simple", "Karras", "Exponential"],
+    "UniPC": ["Simple"],
+}
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 # Pinned: the loader understands this snapshot's unsloth_prequant formats
@@ -48,6 +69,24 @@ class ComponentSlot(BaseModel):
     default_files: list[str] = Field(default_factory=list)
 
 
+class SamplingOptions(BaseModel):
+    """Architecture-specific options; None means the architecture does not use it."""
+
+    shift: float | None = Field(None, gt=0, le=20, description="Flow-matching timestep shift")
+    clip_skip: int | None = Field(None, ge=1, le=12, description="1 = last CLIP layer, 2 = penultimate")
+    prediction: Literal["auto", "epsilon", "v_prediction"] | None = Field(
+        None, description="auto detects v-prediction from the checkpoint"
+    )
+    cfg_rescale: float | None = Field(None, ge=0, le=1)
+    skip_layers: list[NonNegativeInt] | None = Field(
+        None, description="DiT blocks skipped in the negative CFG branch"
+    )
+    slg_layers: list[NonNegativeInt] | None = Field(None, description="Skip Layer Guidance blocks")
+    slg_scale: float | None = Field(None, ge=0, le=10)
+    skip_layer_start: float | None = Field(None, ge=0, le=1, description="Fraction of steps where skipping starts")
+    skip_layer_stop: float | None = Field(None, ge=0, le=1, description="Fraction of steps where skipping stops")
+
+
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str
@@ -58,6 +97,14 @@ class ArchitectureInfo(BaseModel):
     slots: list[ComponentSlot]
     samplers: list[str] = Field(default_factory=list)
     default_sampler: str | None = None
+    schedulers: dict[str, list[str]] = Field(
+        default_factory=dict, description="Schedule types per sampler; the first is the default"
+    )
+    defaults: SamplingOptions = Field(
+        default_factory=SamplingOptions, description="Default sampling options; unset ones are unsupported"
+    )
+    v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
+    dit_layers: int | None = Field(None, description="DiT block count; skip layer indices must be below it")
 
 
 class ModelsCatalog(BaseModel):
@@ -229,6 +276,8 @@ def _slot(
     )
 
 
+_SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0)
+
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
         id="sdxl",
@@ -243,6 +292,9 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         ],
         samplers=list(SDXL_SAMPLERS),
         default_sampler=DEFAULT_SDXL_SAMPLER,
+        schedulers=SDXL_SAMPLERS,
+        defaults=_SDXL_DEFAULTS,
+        v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
     ),
     "sdxl_split": ArchitectureInfo(
         id="sdxl_split",
@@ -259,6 +311,9 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         ],
         samplers=list(SDXL_SAMPLERS),
         default_sampler=DEFAULT_SDXL_SAMPLER,
+        schedulers=SDXL_SAMPLERS,
+        defaults=_SDXL_DEFAULTS,
+        v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
     ),
     "anima": ArchitectureInfo(
         id="anima",
@@ -272,6 +327,10 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("anima", "text_encoder", "Text Encoder (Qwen3-0.6B)", "anima/text_encoder"),
             _slot("anima", "vae", "VAE (Qwen-Image)", "anima/vae"),
         ],
+        samplers=list(ANIMA_SAMPLERS),
+        default_sampler="Euler",
+        schedulers=ANIMA_SAMPLERS,
+        defaults=SamplingOptions(shift=3.0),
     ),
     "moss_image": ArchitectureInfo(
         id="moss_image",
@@ -285,6 +344,15 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("moss_image", "text_encoder", "Text Encoder (Qwen3.5-9B)", "moss_image/text_encoder"),
             _slot("moss_image", "vae", "VAE (FLUX.2)", "moss_image/vae"),
         ],
+        defaults=SamplingOptions(
+            shift=5.0,
+            skip_layers=[22],
+            slg_layers=[],
+            slg_scale=0.0,
+            skip_layer_start=0.0,
+            skip_layer_stop=1.0,
+        ),
+        dit_layers=42,
     ),
 }
 

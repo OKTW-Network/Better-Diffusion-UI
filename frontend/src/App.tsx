@@ -12,6 +12,7 @@ import {
   getSettings,
   imageUrl,
   jobEventsUrl,
+  SAMPLING_OPTION_KEYS,
   updateSettings,
   type ArchitectureInfo,
   type GenerateParams,
@@ -36,35 +37,63 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { clampDimension } from '@/lib/utils'
+import { availableSamplers, clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
 const MOBILE_LOADING_SLOTS = [0, 1, 2, 3]
 
-const LEGACY_SAMPLER_NAMES: Record<string, string> = {
-  EulerDiscreteScheduler: 'Euler',
+// Names saved by older versions -> [sampler, schedule type]
+const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
+  EulerDiscreteScheduler: ['Euler', null],
+  FlowMatchEulerDiscreteScheduler: ['Euler', null],
+  'DPM++ 2M Karras': ['DPM++ 2M', 'Karras'],
 }
 
 function matchHistorySampler(
-  sampler: string | null | undefined,
+  image: ImageMeta,
   arch: ArchitectureInfo | undefined,
-): string | null {
-  const samplers = arch?.samplers ?? []
-  if (!sampler || samplers.length === 0) return null
-  const normalized = LEGACY_SAMPLER_NAMES[sampler] ?? sampler
-  return samplers.includes(normalized) ? normalized : null
+): Pick<GenerateParams, 'sampler' | 'scheduler'> | null {
+  const [sampler, scheduler] = LEGACY_SAMPLER_NAMES[image.sampler] ?? [
+    image.sampler,
+    image.scheduler ?? null,
+  ]
+  return arch?.samplers?.includes(sampler) ? { sampler, scheduler } : null
 }
 
 function resolveSamplerForArch(
   sampler: string | null | undefined,
   arch: ArchitectureInfo | undefined,
+  prediction?: string | null,
 ): string | null {
   if (!arch) return sampler ?? null
-  const samplers = arch.samplers ?? []
+  const samplers = availableSamplers(arch, prediction)
   if (samplers.length === 0) return null
-  return matchHistorySampler(sampler, arch) ?? arch.default_sampler ?? samplers[0]
+  if (sampler && samplers.includes(sampler)) return sampler
+  return arch.default_sampler && samplers.includes(arch.default_sampler)
+    ? arch.default_sampler
+    : samplers[0]
 }
+
+function resolveSchedulerForArch(
+  sampler: string | null,
+  scheduler: string | null | undefined,
+  arch: ArchitectureInfo | undefined,
+): string | null {
+  if (!arch) return scheduler ?? null
+  const schedules = (sampler && arch.schedulers?.[sampler]) || []
+  return scheduler && schedules.includes(scheduler) ? scheduler : (schedules[0] ?? null)
+}
+
+const RESET_SAMPLING_OPTIONS = Object.fromEntries(
+  SAMPLING_OPTION_KEYS.map((k) => [k, null]),
+) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
+
+const pickSamplingOptions = (m: ImageMeta) =>
+  Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
+    GenerateParams,
+    (typeof SAMPLING_OPTION_KEYS)[number]
+  >
 
 function defaultComponentForSlot(
   slot: ArchitectureInfo['slots'][number],
@@ -86,6 +115,7 @@ const FIELD_LABELS: Record<string, string> = {
   model: 'Model',
   size: 'Size',
   sampler: 'Sampler',
+  options: 'Sampling Options',
   steps: 'Steps',
   cfg: 'CFG Scale',
   seed: 'Seed',
@@ -183,11 +213,12 @@ export default function App() {
       }
     }
   }
-  const effectiveSampler = resolveSamplerForArch(params.sampler, activeArch)
+  const effectiveSampler = resolveSamplerForArch(params.sampler, activeArch, params.prediction)
   const effectiveParams: GenerateParams = {
     ...params,
     components: effectiveComponents,
     sampler: effectiveSampler,
+    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch),
   }
 
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
@@ -337,6 +368,8 @@ export default function App() {
         steps: arch.default_steps,
         cfg: arch.default_cfg,
         sampler: arch.default_sampler ?? null,
+        scheduler: null,
+        ...RESET_SAMPLING_OPTIONS,
         width: clampDimension(p.width, arch.dimension_multiple),
         height: clampDimension(p.height, arch.dimension_multiple),
       }
@@ -350,26 +383,30 @@ export default function App() {
     }))
   }
 
-  function applyField<K extends keyof GenerateParams>(
-    k: K,
-    v: GenerateParams[K],
-    feedbackKey?: string,
-  ) {
-    set(k, v)
-    if (k === 'negative_prompt' && typeof v === 'string' && v.trim()) {
+  function applyFields(patch: Partial<GenerateParams>, feedbackKey: string) {
+    setParams((p) => ({ ...p, ...patch }))
+    if (patch.negative_prompt?.trim()) {
       setShowNegative(true)
     }
-    triggerFeedback(feedbackKey ?? String(k))
+    triggerFeedback(feedbackKey)
   }
 
   function applyModel(m: ImageMeta) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
-    setParams((p) => ({
-      ...p,
-      architecture: m.architecture,
-      components: { ...m.components },
-      sampler: resolveSamplerForArch(p.sampler, targetArch),
-    }))
+    setParams((p) => {
+      // options such as shift have per-architecture defaults, so drop them when the architecture changes
+      const options = p.architecture === m.architecture ? {} : RESET_SAMPLING_OPTIONS
+      const prediction = p.architecture === m.architecture ? p.prediction : null
+      const sampler = resolveSamplerForArch(p.sampler, targetArch, prediction)
+      return {
+        ...p,
+        ...options,
+        architecture: m.architecture,
+        components: { ...m.components },
+        sampler,
+        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch),
+      }
+    })
     triggerFeedback('model')
   }
 
@@ -380,6 +417,7 @@ export default function App() {
 
   function applyAll(m: ImageMeta) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
+    const sampling = matchHistorySampler(m, targetArch)
     setParams((p) => ({
       ...p,
       architecture: m.architecture,
@@ -390,7 +428,9 @@ export default function App() {
       height: m.height,
       steps: m.steps,
       cfg: m.cfg,
-      sampler: resolveSamplerForArch(m.sampler, targetArch),
+      sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch),
+      scheduler: sampling?.scheduler ?? null,
+      ...pickSamplingOptions(m),
       seed: m.seed,
     }))
     if (m.negative_prompt.trim()) {
@@ -572,8 +612,9 @@ export default function App() {
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
-                applicableSampler={matchHistorySampler(selectedHistory.sampler, activeArch)}
-                onApplyField={applyField}
+                applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+                optionDefaults={activeArch?.defaults}
+                onApplyFields={applyFields}
                 onApplyModel={applyModel}
                 onApplySize={applySize}
                 onApplyAll={applyAll}
@@ -671,8 +712,9 @@ export default function App() {
               <HistoryInspectorPanel
                 image={selectedHistory}
                 recentlyApplied={recentlyApplied}
-                applicableSampler={matchHistorySampler(selectedHistory.sampler, activeArch)}
-                onApplyField={applyField}
+                applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+                optionDefaults={activeArch?.defaults}
+                onApplyFields={applyFields}
                 onApplyModel={applyModel}
                 onApplySize={applySize}
                 onApplyAll={applyAll}

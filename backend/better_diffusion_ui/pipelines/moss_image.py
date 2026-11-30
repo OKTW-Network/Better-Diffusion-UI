@@ -94,6 +94,7 @@ class MossImageRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
+        self.pipe.scheduler.register_to_config(shift=p.shift)
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,
@@ -113,6 +114,11 @@ class MossImageRunner:
                     num_inference_steps=p.steps,
                     guidance_scale=p.cfg,
                     generator=torch.Generator(self.device).manual_seed(p.seed),
+                    uncond_skip_layers=p.skip_layers,
+                    slg_layers=p.slg_layers,
+                    slg_scale=p.slg_scale,
+                    slg_start=p.skip_layer_start,
+                    slg_stop=p.skip_layer_stop,
                 ).images[0]
         except BaseException:
             if hasattr(self.pipe, "maybe_free_model_hooks"):

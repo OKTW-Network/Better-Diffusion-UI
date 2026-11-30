@@ -1,18 +1,32 @@
 import { ArrowRightToLine, Check, SlidersHorizontal, X } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { GenerateParams, ImageMeta } from '@/api/client'
+import {
+  SAMPLING_OPTION_KEYS,
+  type GenerateParams,
+  type ImageMeta,
+  type SamplingOptions,
+} from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+
+const OPTION_LABELS: Record<(typeof SAMPLING_OPTION_KEYS)[number], string> = {
+  shift: 'Shift',
+  clip_skip: 'Clip Skip',
+  prediction: 'Prediction',
+  cfg_rescale: 'CFG Rescale',
+  skip_layers: 'Skip Layers',
+  slg_layers: 'SLG Layers',
+  slg_scale: 'SLG Scale',
+  skip_layer_start: 'Skip Start',
+  skip_layer_stop: 'Skip End',
+}
 
 interface HistoryInspectorPanelProps {
   image: ImageMeta
   recentlyApplied: string | null
-  applicableSampler?: string | null
-  onApplyField: <K extends keyof GenerateParams>(
-    key: K,
-    value: GenerateParams[K],
-    feedbackKey?: string,
-  ) => void
+  applicableSampler?: Pick<GenerateParams, 'sampler' | 'scheduler'> | null
+  optionDefaults?: SamplingOptions
+  onApplyFields: (patch: Partial<GenerateParams>, feedbackKey: string) => void
   onApplyModel: (image: ImageMeta) => void
   onApplySize: (width: number, height: number) => void
   onApplyAll: (image: ImageMeta) => void
@@ -23,7 +37,7 @@ interface HistoryInspectorPanelProps {
 interface ParamCardProps {
   label: string
   applied: boolean
-  onApply: () => void
+  onApply?: () => void
   children: ReactNode
 }
 
@@ -32,28 +46,30 @@ function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
     <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-background/70 p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
-        <Button
-          type="button"
-          variant={applied ? 'secondary' : 'outline'}
-          size="xs"
-          onClick={onApply}
-          className={cn(
-            'h-8 shrink-0 gap-1 px-2.5 desktop:h-6 desktop:px-2',
-            applied && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
-          )}
-        >
-          {applied ? (
-            <>
-              <Check className="size-3" />
-              Applied
-            </>
-          ) : (
-            <>
-              <ArrowRightToLine className="size-3" />
-              Apply
-            </>
-          )}
-        </Button>
+        {onApply && (
+          <Button
+            type="button"
+            variant={applied ? 'secondary' : 'outline'}
+            size="xs"
+            onClick={onApply}
+            className={cn(
+              'h-8 shrink-0 gap-1 px-2.5 desktop:h-6 desktop:px-2',
+              applied && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+            )}
+          >
+            {applied ? (
+              <>
+                <Check className="size-3" />
+                Applied
+              </>
+            ) : (
+              <>
+                <ArrowRightToLine className="size-3" />
+                Apply
+              </>
+            )}
+          </Button>
+        )}
       </div>
       <div>{children}</div>
     </div>
@@ -64,7 +80,8 @@ export function HistoryInspectorPanel({
   image,
   recentlyApplied,
   applicableSampler = null,
-  onApplyField,
+  optionDefaults,
+  onApplyFields,
   onApplyModel,
   onApplySize,
   onApplyAll,
@@ -73,6 +90,13 @@ export function HistoryInspectorPanel({
 }: HistoryInspectorPanelProps) {
   const isApplied = (key: string) => recentlyApplied === key || recentlyApplied === 'all'
   const componentEntries = Object.entries(image.components)
+  const samplerLabel = image.scheduler ? `${image.sampler} · ${image.scheduler}` : image.sampler
+  const optionEntries = SAMPLING_OPTION_KEYS.flatMap((k) => {
+    const v = image[k]
+    return v === null || v === undefined ? [] : [[k, v] as const]
+  })
+  const isApplicable = (k: keyof SamplingOptions) => optionDefaults?.[k] != null
+  const applicableOptions = optionEntries.filter(([k]) => isApplicable(k))
 
   return (
     <aside
@@ -130,7 +154,7 @@ export function HistoryInspectorPanel({
         <ParamCard
           label="Prompt"
           applied={isApplied('prompt')}
-          onApply={() => onApplyField('prompt', image.prompt, 'prompt')}
+          onApply={() => onApplyFields({ prompt: image.prompt }, 'prompt')}
         >
           <p className="thin-scrollbar max-h-28 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap">
             {image.prompt}
@@ -140,7 +164,9 @@ export function HistoryInspectorPanel({
         <ParamCard
           label="Negative Prompt"
           applied={isApplied('negative_prompt')}
-          onApply={() => onApplyField('negative_prompt', image.negative_prompt, 'negative_prompt')}
+          onApply={() =>
+            onApplyFields({ negative_prompt: image.negative_prompt }, 'negative_prompt')
+          }
         >
           <p
             className={cn(
@@ -181,16 +207,46 @@ export function HistoryInspectorPanel({
           <ParamCard
             label="Sampler"
             applied={isApplied('sampler')}
-            onApply={() => onApplyField('sampler', applicableSampler, 'sampler')}
+            onApply={() => onApplyFields(applicableSampler, 'sampler')}
           >
-            <p className="text-xs font-medium">{image.sampler}</p>
+            <p className="text-xs font-medium">{samplerLabel}</p>
+          </ParamCard>
+        )}
+
+        {optionEntries.length > 0 && (
+          <ParamCard
+            label="Sampling Options"
+            applied={isApplied('options')}
+            onApply={
+              applicableOptions.length > 0
+                ? () => onApplyFields(Object.fromEntries(applicableOptions), 'options')
+                : undefined
+            }
+          >
+            <div className="grid gap-0.5 text-xs">
+              {optionEntries.map(([k, v]) => (
+                <div
+                  key={k}
+                  title={isApplicable(k) ? undefined : 'Not used by the current architecture'}
+                  className={cn(
+                    'flex items-center justify-between gap-2',
+                    !isApplicable(k) && 'opacity-50',
+                  )}
+                >
+                  <span className="text-muted-foreground">{OPTION_LABELS[k]}</span>
+                  <span className="font-medium tabular-nums">
+                    {Array.isArray(v) ? v.join(', ') || 'None' : String(v)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </ParamCard>
         )}
 
         <ParamCard
           label="Steps"
           applied={isApplied('steps')}
-          onApply={() => onApplyField('steps', image.steps, 'steps')}
+          onApply={() => onApplyFields({ steps: image.steps }, 'steps')}
         >
           <p className="text-xs font-medium tabular-nums">{image.steps}</p>
         </ParamCard>
@@ -198,7 +254,7 @@ export function HistoryInspectorPanel({
         <ParamCard
           label="CFG Scale"
           applied={isApplied('cfg')}
-          onApply={() => onApplyField('cfg', image.cfg, 'cfg')}
+          onApply={() => onApplyFields({ cfg: image.cfg }, 'cfg')}
         >
           <p className="text-xs font-medium tabular-nums">{image.cfg}</p>
         </ParamCard>
@@ -206,7 +262,7 @@ export function HistoryInspectorPanel({
         <ParamCard
           label="Seed"
           applied={isApplied('seed')}
-          onApply={() => onApplyField('seed', image.seed, 'seed')}
+          onApply={() => onApplyFields({ seed: image.seed }, 'seed')}
         >
           <p className="font-mono text-xs tabular-nums">{image.seed}</p>
         </ParamCard>
@@ -216,7 +272,7 @@ export function HistoryInspectorPanel({
             <div className="flex items-center justify-between gap-2">
               <span>Sampler</span>
               <span className="truncate font-mono text-[11px] text-foreground/80">
-                {image.sampler}
+                {samplerLabel}
               </span>
             </div>
           )}

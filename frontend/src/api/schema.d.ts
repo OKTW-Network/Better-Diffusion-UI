@@ -39,6 +39,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Collect Garbage */
+        post: operations["collect_garbage_api_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Shutdown Server */
+        delete: operations["shutdown_server_api_server_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models": {
         parameters: {
             query?: never;
@@ -145,6 +179,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Image */
+        delete: operations["delete_image_api_images__image_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -172,6 +223,22 @@ export interface components {
             samplers?: string[];
             /** Default Sampler */
             default_sampler?: string | null;
+            /**
+             * Schedulers
+             * @description Schedule types per sampler; the first is the default
+             */
+            schedulers?: {
+                [key: string]: string[];
+            };
+            /** @description Default sampling options; unset ones are unsupported */
+            defaults?: components["schemas"]["SamplingOptions"];
+            /** V Pred Unsupported Samplers */
+            v_pred_unsupported_samplers?: string[];
+            /**
+             * Dit Layers
+             * @description DiT block count; skip layer indices must be below it
+             */
+            dit_layers?: number | null;
         };
         /** ComponentSlot */
         ComponentSlot: {
@@ -202,8 +269,50 @@ export interface components {
             /** Gpu */
             gpu: string | null;
         };
-        /** GenerateParams */
+        /**
+         * GenerateParams
+         * @description Omitted sampler, schedule type and sampling options are filled with the architecture defaults.
+         */
         GenerateParams: {
+            /**
+             * Shift
+             * @description Flow-matching timestep shift
+             */
+            shift?: number | null;
+            /**
+             * Clip Skip
+             * @description 1 = last CLIP layer, 2 = penultimate
+             */
+            clip_skip?: number | null;
+            /**
+             * Prediction
+             * @description auto detects v-prediction from the checkpoint
+             */
+            prediction?: ("auto" | "epsilon" | "v_prediction") | null;
+            /** Cfg Rescale */
+            cfg_rescale?: number | null;
+            /**
+             * Skip Layers
+             * @description DiT blocks skipped in the negative CFG branch
+             */
+            skip_layers?: number[] | null;
+            /**
+             * Slg Layers
+             * @description Skip Layer Guidance blocks
+             */
+            slg_layers?: number[] | null;
+            /** Slg Scale */
+            slg_scale?: number | null;
+            /**
+             * Skip Layer Start
+             * @description Fraction of steps where skipping starts
+             */
+            skip_layer_start?: number | null;
+            /**
+             * Skip Layer Stop
+             * @description Fraction of steps where skipping stops
+             */
+            skip_layer_stop?: number | null;
             /**
              * Architecture
              * @default sdxl
@@ -244,6 +353,11 @@ export interface components {
             /** Sampler */
             sampler?: string | null;
             /**
+             * Scheduler
+             * @description Schedule type, e.g. Karras
+             */
+            scheduler?: string | null;
+            /**
              * Seed
              * @description random if omitted
              */
@@ -256,6 +370,45 @@ export interface components {
         };
         /** ImageMeta */
         ImageMeta: {
+            /**
+             * Shift
+             * @description Flow-matching timestep shift
+             */
+            shift?: number | null;
+            /**
+             * Clip Skip
+             * @description 1 = last CLIP layer, 2 = penultimate
+             */
+            clip_skip?: number | null;
+            /**
+             * Prediction
+             * @description auto detects v-prediction from the checkpoint
+             */
+            prediction?: ("auto" | "epsilon" | "v_prediction") | null;
+            /** Cfg Rescale */
+            cfg_rescale?: number | null;
+            /**
+             * Skip Layers
+             * @description DiT blocks skipped in the negative CFG branch
+             */
+            skip_layers?: number[] | null;
+            /**
+             * Slg Layers
+             * @description Skip Layer Guidance blocks
+             */
+            slg_layers?: number[] | null;
+            /** Slg Scale */
+            slg_scale?: number | null;
+            /**
+             * Skip Layer Start
+             * @description Fraction of steps where skipping starts
+             */
+            skip_layer_start?: number | null;
+            /**
+             * Skip Layer Stop
+             * @description Fraction of steps where skipping stops
+             */
+            skip_layer_stop?: number | null;
             /** Id */
             id: string;
             /** Created At */
@@ -287,6 +440,8 @@ export interface components {
             seed: number;
             /** Sampler */
             sampler: string;
+            /** Scheduler */
+            scheduler?: string | null;
             /** Duration Sec */
             duration_sec: number;
         };
@@ -334,6 +489,51 @@ export interface components {
             files: {
                 [key: string]: string[];
             };
+        };
+        /**
+         * SamplingOptions
+         * @description Architecture-specific options; None means the architecture does not use it.
+         */
+        SamplingOptions: {
+            /**
+             * Shift
+             * @description Flow-matching timestep shift
+             */
+            shift?: number | null;
+            /**
+             * Clip Skip
+             * @description 1 = last CLIP layer, 2 = penultimate
+             */
+            clip_skip?: number | null;
+            /**
+             * Prediction
+             * @description auto detects v-prediction from the checkpoint
+             */
+            prediction?: ("auto" | "epsilon" | "v_prediction") | null;
+            /** Cfg Rescale */
+            cfg_rescale?: number | null;
+            /**
+             * Skip Layers
+             * @description DiT blocks skipped in the negative CFG branch
+             */
+            skip_layers?: number[] | null;
+            /**
+             * Slg Layers
+             * @description Skip Layer Guidance blocks
+             */
+            slg_layers?: number[] | null;
+            /** Slg Scale */
+            slg_scale?: number | null;
+            /**
+             * Skip Layer Start
+             * @description Fraction of steps where skipping starts
+             */
+            skip_layer_start?: number | null;
+            /**
+             * Skip Layer Stop
+             * @description Fraction of steps where skipping stops
+             */
+            skip_layer_stop?: number | null;
         };
         /** SystemSettings */
         SystemSettings: {
@@ -463,6 +663,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    collect_garbage_api_gc_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    shutdown_server_api_server_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -643,6 +879,35 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_image_api_images__image_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

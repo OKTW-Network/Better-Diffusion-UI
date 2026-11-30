@@ -12,6 +12,7 @@ from diffusers import (
     AutoencoderKLQwenImage,
     CosmosTransformer3DModel,
     FlowMatchEulerDiscreteScheduler,
+    UniPCMultistepScheduler,
 )
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import (
@@ -121,6 +122,17 @@ def _apply_offload(
     return []
 
 
+def _make_scheduler(sampler: str, schedule: str, shift: float):
+    # Anima's set-timesteps block always passes custom sigmas, so only schedulers accepting them work
+    if sampler == "UniPC":
+        return UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=shift)
+    return FlowMatchEulerDiscreteScheduler(
+        shift=shift,
+        use_karras_sigmas=schedule == "Karras",
+        use_exponential_sigmas=schedule == "Exponential",
+    )
+
+
 class AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
@@ -138,7 +150,10 @@ class AnimaRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
-        self.pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=p.cfg))
+        self.pipe.update_components(
+            guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
+            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift),
+        )
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,
@@ -162,7 +177,7 @@ class AnimaRunner:
         finally:
             for hook in self._offload_hooks:
                 hook.offload()
-        return images[0], type(self.pipe.scheduler).__name__
+        return images[0], p.sampler
 
 
 def load(
@@ -209,7 +224,7 @@ def load(
     t5_tokenizer = T5TokenizerFast.from_pretrained(
         str(config_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
-    scheduler = FlowMatchEulerDiscreteScheduler(shift=3.0)
+    scheduler = _make_scheduler("Euler", "Simple", models.ARCHITECTURES["anima"].defaults.shift)
 
     pipe = AnimaAutoBlocks().init_pipeline()
     pipe.update_components(

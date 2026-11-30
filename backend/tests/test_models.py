@@ -64,14 +64,32 @@ def test_rejects_unsafe_paths_and_invalid_params():
     assert p.components == {"checkpoint": "sdxl.safetensors"}
     assert p.model_summary() == "sdxl: sdxl.safetensors"
 
-    assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="  Euler a  ").sampler == "Euler a"
-    assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="   ").sampler is None
+    assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="  DDIM  ").sampler == "DDIM"
+    sdxl_default = engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="   ", shift=2.0)
+    assert (sdxl_default.sampler, sdxl_default.scheduler) == ("Euler a", "Automatic")
+    assert (sdxl_default.clip_skip, sdxl_default.prediction, sdxl_default.shift) == (2, "auto", None)
+
+    moss = engine.GenerateParams(architecture="moss_image", prompt="cat", clip_skip=1, slg_layers=[24])
+    assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip, moss.scheduler) == (5.0, [22], [24], None, None)
 
     with pytest.raises(ValueError, match="does not support sampler"):
-        engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="DDIM")
+        engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="DPM++ 2M Karras")
+
+    with pytest.raises(ValueError, match="does not support schedule type"):
+        engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Euler a", scheduler="Karras")
 
     with pytest.raises(ValueError, match="does not support custom samplers"):
-        engine.GenerateParams(architecture="anima", prompt="cat", sampler="Euler a")
+        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="Euler")
+
+    with pytest.raises(ValueError, match="skip_layer_start"):
+        engine.GenerateParams(architecture="moss_image", prompt="cat", skip_layer_start=0.8, skip_layer_stop=0.2)
+
+    with pytest.raises(ValueError, match="does not support v-prediction"):
+        engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Heun", prediction="v_prediction")
+
+    assert engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[41]).slg_layers == [41]
+    with pytest.raises(ValueError, match="must be 0-41"):
+        engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[42])
 
     with pytest.raises(ValueError, match="divisible by 16"):
         engine.GenerateParams(
@@ -503,6 +521,9 @@ class _DummyScheduler:
     def step(self, pred, t, latents, return_dict=False):
         return (latents + 1,)
 
+    def register_to_config(self, **kwargs):
+        self.config = kwargs
+
 
 class _DummyMossPipe:
     def __init__(self):
@@ -552,13 +573,15 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
 
     pipe = _DummyMossPipe()
     runner = moss_image.MossImageRunner(pipe, "cpu")
-    params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42)
+    params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42, shift=2.5, slg_layers=[24])
     steps: list[int] = []
     _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
     assert steps == [1, 2, 3]
     assert sampler == "_DummyScheduler"
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"
+    assert pipe.scheduler.config == {"shift": 2.5}
+    assert (pipe.last_kwargs["uncond_skip_layers"], pipe.last_kwargs["slg_layers"]) == ([22], [24])
     assert pipe.scheduler.step.__func__ is orig_step_func
 
     cancel_steps: list[int] = []
@@ -569,14 +592,16 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
 
     anima_pipe = _DummyAnimaPipe()
     anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
-    anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7)
+    anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7, scheduler="Karras")
     anima_steps: list[int] = []
     _, anima_sampler = anima_runner.generate(
         anima_params, on_step=anima_steps.append, cancelled=lambda: False
     )
     assert anima_steps == [1, 2]
-    assert anima_sampler == "_DummyScheduler"
+    assert anima_sampler == "Euler"
     assert anima_pipe.updated["guider"].guidance_scale == 4.5
+    anima_sched = anima_pipe.updated["scheduler"]
+    assert (anima_sched.config.shift, anima_sched.config.use_karras_sigmas) == (3.0, True)
     assert anima_pipe.last_kwargs["output"] == "images"
     assert anima_pipe.scheduler.step.__func__ is orig_step_func
 

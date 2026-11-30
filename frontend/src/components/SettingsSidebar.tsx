@@ -1,7 +1,8 @@
-import { Fragment, useId, useState } from 'react'
+import { Fragment, useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
+  ChevronDown,
   Dices,
   Moon,
   Power,
@@ -20,6 +21,7 @@ import {
   type DeviceInfo,
   type GenerateParams,
   type ModelsCatalog,
+  type SamplingOptions,
   type SystemSettings,
 } from '@/api/client'
 import { Button } from '@/components/ui/button'
@@ -42,7 +44,7 @@ import {
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { clampDimension, cn } from '@/lib/utils'
+import { availableSamplers, clampDimension, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
 
 interface SettingsSidebarProps {
@@ -164,6 +166,206 @@ const CPU_OFFLOAD_OPTIONS: Array<{
 
 const first = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
 
+const stepDecimals = (step: number) => String(step).split('.')[1]?.length ?? 0
+
+function NumberInput({
+  value,
+  step,
+  onChange,
+  onBlur,
+  ...props
+}: Omit<ComponentProps<typeof Input>, 'value' | 'step' | 'onChange' | 'type'> & {
+  value: number
+  step: number
+  onChange: (v: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <Input
+      {...props}
+      type="number"
+      inputMode="decimal"
+      step={step}
+      value={draft ?? value.toFixed(Math.max(stepDecimals(step), stepDecimals(value)))}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        const v = e.target.valueAsNumber
+        if (Number.isFinite(v)) onChange(v)
+      }}
+      onBlur={(e) => {
+        setDraft(null)
+        onBlur?.(e)
+      }}
+    />
+  )
+}
+
+const PREDICTION_OPTIONS = [
+  { value: 'auto', label: 'Auto (from checkpoint)' },
+  { value: 'epsilon', label: 'Epsilon' },
+  { value: 'v_prediction', label: 'V-Prediction' },
+]
+
+function NumberSetting({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  sliderMax = max,
+  description,
+  disabled = false,
+  className,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  sliderMax?: number
+  description?: string
+  disabled?: boolean
+  className?: string
+  onChange: (v: number) => void
+}) {
+  const clamp = (v: number) => {
+    const n = Math.min(max, Math.max(min, Number.isFinite(v) ? v : min))
+    return Number.isInteger(step) ? Math.round(n) : n
+  }
+  return (
+    <section className={cn('grid gap-2.5', className)}>
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={id} className="text-xs text-muted-foreground">
+          {label}
+        </Label>
+        <NumberInput
+          id={id}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+          onBlur={(e) => onChange(clamp(e.target.valueAsNumber))}
+          className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
+        />
+      </div>
+      <Slider
+        min={min}
+        max={sliderMax}
+        step={step}
+        disabled={disabled}
+        value={[Math.min(sliderMax, Math.max(min, value))]}
+        onValueChange={(v) => onChange(first(v))}
+      />
+      {description && <p className="text-[11px] text-muted-foreground">{description}</p>}
+    </section>
+  )
+}
+
+function GroupHeading({ children }: { children: ReactNode }) {
+  return (
+    <h2 className="-mb-2 border-t pt-4 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase first:border-t-0 first:pt-0">
+      {children}
+    </h2>
+  )
+}
+
+function AdvancedOptions({
+  changed,
+  forceOpen,
+  children,
+}: {
+  changed: number
+  forceOpen: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  if (forceOpen && !open) setOpen(true)
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="group/advanced rounded-lg border border-dashed px-3 py-2 open:pb-3"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+        Advanced options
+        <span className="flex items-center gap-1.5 text-[11px]">
+          {changed > 0 && !open && `${changed} changed`}
+          <ChevronDown className="size-3.5 transition-transform group-open/advanced:rotate-180" />
+        </span>
+      </summary>
+      <div className="mt-3 grid gap-5">{children}</div>
+    </details>
+  )
+}
+
+const MODEL_ADVANCED_KEYS = ['clip_skip', 'prediction'] as const
+const SAMPLING_ADVANCED_KEYS = [
+  'cfg_rescale',
+  'shift',
+  'skip_layers',
+  'slg_layers',
+  'slg_scale',
+  'skip_layer_start',
+  'skip_layer_stop',
+] as const
+
+const parseLayers =(text: string, max: number) => [
+  ...new Set(
+    text
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n >= 0 && n < max),
+  ),
+]
+
+function LayerListInput({
+  id,
+  label,
+  value,
+  maxLayers,
+  disabled = false,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number[]
+  maxLayers: number
+  disabled?: boolean
+  onChange: (v: number[]) => void
+}) {
+  return (
+    <div className="grid gap-1">
+      <Label htmlFor={id} className="text-[11px] text-muted-foreground">
+        {label}
+      </Label>
+      <Input
+        // remount on value change so the uncontrolled field resyncs
+        key={value.join(',')}
+        id={id}
+        inputMode="numeric"
+        placeholder="None"
+        defaultValue={value.join(', ')}
+        disabled={disabled}
+        onBlur={(e) => {
+          const next = parseLayers(e.target.value, maxLayers)
+          e.target.value = next.join(', ')
+          onChange(next)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+        }}
+        className="font-mono tabular-nums"
+      />
+    </div>
+  )
+}
+
 export function SettingsSidebar({
   params,
   onChange,
@@ -227,6 +429,31 @@ export function SettingsSidebar({
   const activeOffload =
     CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
     CPU_OFFLOAD_OPTIONS[0]
+  const activeSampler = params.sampler ?? activeArch?.default_sampler ?? activeArch?.samplers?.[0]
+  const schedules = (activeSampler && activeArch?.schedulers?.[activeSampler]) || []
+  const defaults: SamplingOptions = activeArch?.defaults ?? {}
+  const option = <K extends keyof SamplingOptions>(k: K) =>
+    defaults[k] == null ? null : (params[k] ?? defaults[k])
+  const shift = option('shift')
+  const clipSkip = option('clip_skip')
+  const prediction = option('prediction')
+  const cfgRescale = option('cfg_rescale')
+  const skipLayers = option('skip_layers')
+  const slgLayers = option('slg_layers') ?? []
+  const slgScale = option('slg_scale') ?? 0
+  const skipStart = option('skip_layer_start') ?? 0
+  const skipStop = option('skip_layer_stop') ?? 1
+  const samplerItems = availableSamplers(activeArch, prediction)
+  const maxLayers = activeArch?.dit_layers ?? Infinity
+  const optionsHighlighted = highlightedField === 'options' || highlightedField === 'all'
+  const hasAny = (keys: readonly (keyof SamplingOptions)[]) => keys.some((k) => defaults[k] != null)
+  const countChanged = (keys: readonly (keyof SamplingOptions)[]) =>
+    keys.filter(
+      (k) =>
+        params[k] != null &&
+        defaults[k] != null &&
+        JSON.stringify(params[k]) !== JSON.stringify(defaults[k]),
+    ).length
 
   return (
     <aside
@@ -327,6 +554,7 @@ export function SettingsSidebar({
       >
         {activeTab === 'generation' ? (
           <Fragment key="generation">
+        <GroupHeading>Model</GroupHeading>
         <section className={cn('grid gap-3', hl('model'))}>
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
@@ -412,6 +640,60 @@ export function SettingsSidebar({
           })}
         </section>
 
+        {hasAny(MODEL_ADVANCED_KEYS) && (
+          <AdvancedOptions
+            changed={countChanged(MODEL_ADVANCED_KEYS)}
+            forceOpen={optionsHighlighted}
+          >
+            {clipSkip != null && (
+              <NumberSetting
+                id={`${id}-clip-skip`}
+                label="Clip Skip"
+                value={clipSkip}
+                min={1}
+                max={12}
+                step={1}
+                sliderMax={4}
+                description="CLIP layer used for the prompt, counted from the end. SDXL default is 2"
+                className={hl('options')}
+                onChange={(v) => onChange('clip_skip', v)}
+              />
+            )}
+
+            {prediction != null && (
+              <section className={cn('grid gap-1.5', hl('options'))}>
+                <Label htmlFor={`${id}-prediction`} className="text-xs text-muted-foreground">
+                  Prediction Type
+                </Label>
+                <Select
+                  value={prediction}
+                  items={PREDICTION_OPTIONS}
+                  onValueChange={(v) => {
+                    if (v) onChange('prediction', v as SamplingOptions['prediction'])
+                  }}
+                >
+                  <SelectTrigger id={`${id}-prediction`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PREDICTION_OPTIONS.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  V-prediction uses zero terminal SNR; pick it for v-pred models without the
+                  checkpoint marker. {activeArch?.v_pred_unsupported_samplers?.join(' / ')} can't
+                  run v-prediction models
+                </p>
+              </section>
+            )}
+          </AdvancedOptions>
+        )}
+
+        <GroupHeading>Image</GroupHeading>
         <section className={cn('grid gap-2.5', hl('size'))}>
           <div className="flex items-center justify-between gap-2">
             <Label className="text-xs text-muted-foreground">Dimensions (W × H)</Label>
@@ -511,14 +793,15 @@ export function SettingsSidebar({
           </div>
         </section>
 
-        {activeArch?.samplers && activeArch.samplers.length > 0 && (
+        <GroupHeading>Sampling</GroupHeading>
+        {samplerItems.length > 0 && (
           <section className={cn('grid gap-1.5', hl('sampler'))}>
             <Label htmlFor={`${id}-sampler`} className="text-xs text-muted-foreground">
               Sampler
             </Label>
             <Select
-              value={params.sampler ?? activeArch.default_sampler ?? activeArch.samplers[0]}
-              items={activeArch.samplers.map((s) => ({ value: s, label: s }))}
+              value={params.sampler ?? samplerItems[0]}
+              items={samplerItems.map((s) => ({ value: s, label: s }))}
               onValueChange={(v) => {
                 if (v) onChange('sampler', v)
               }}
@@ -527,7 +810,33 @@ export function SettingsSidebar({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {activeArch.samplers.map((s) => (
+                {samplerItems.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </section>
+        )}
+
+        {schedules.length > 1 && (
+          <section className={cn('grid gap-1.5', hl('sampler'))}>
+            <Label htmlFor={`${id}-scheduler`} className="text-xs text-muted-foreground">
+              Schedule Type
+            </Label>
+            <Select
+              value={params.scheduler ?? schedules[0]}
+              items={schedules.map((s) => ({ value: s, label: s }))}
+              onValueChange={(v) => {
+                if (v) onChange('scheduler', v)
+              }}
+            >
+              <SelectTrigger id={`${id}-scheduler`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {schedules.map((s) => (
                   <SelectItem key={s} value={s}>
                     {s}
                   </SelectItem>
@@ -574,18 +883,13 @@ export function SettingsSidebar({
             <Label htmlFor={`${id}-cfg`} className="text-xs text-muted-foreground">
               CFG Scale
             </Label>
-            <Input
+            <NumberInput
               id={`${id}-cfg`}
-              type="number"
-              inputMode="decimal"
               min={0}
               max={30}
               step={0.5}
               value={params.cfg}
-              onChange={(e) => {
-                const v = e.target.valueAsNumber
-                if (Number.isFinite(v)) onChange('cfg', v)
-              }}
+              onChange={(v) => onChange('cfg', v)}
               onBlur={(e) => {
                 const v = e.target.valueAsNumber
                 const next = Math.min(30, Math.max(0, Number.isFinite(v) ? v : 0))
@@ -640,6 +944,111 @@ export function SettingsSidebar({
             className="font-mono text-base tabular-nums desktop:text-xs"
           />
         </section>
+
+        {hasAny(SAMPLING_ADVANCED_KEYS) && (
+          <AdvancedOptions
+            changed={countChanged(SAMPLING_ADVANCED_KEYS)}
+            forceOpen={optionsHighlighted}
+          >
+              {cfgRescale != null && (
+                <NumberSetting
+                  id={`${id}-cfg-rescale`}
+                  label="CFG Rescale"
+                  value={cfgRescale}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  disabled={params.cfg <= 1}
+                  description={
+                    params.cfg <= 1
+                      ? 'No effect when CFG Scale is 1 or lower'
+                      : 'Reduces overexposure at high CFG; 0.7 is typical for v-prediction models'
+                  }
+                  className={hl('options')}
+                  onChange={(v) => onChange('cfg_rescale', v)}
+                />
+              )}
+
+              {shift != null && (
+                <NumberSetting
+                  id={`${id}-shift`}
+                  label="Shift"
+                  value={shift}
+                  min={0.1}
+                  max={20}
+                  step={0.1}
+                  sliderMax={10}
+                  description="Higher values spend more steps on composition, lower on detail"
+                  className={hl('options')}
+                  onChange={(v) => onChange('shift', v)}
+                />
+              )}
+
+              {skipLayers != null && (
+                <section className={cn('grid gap-2', hl('options'))}>
+                  <span className="text-xs text-muted-foreground">Skip Layers</span>
+                  <LayerListInput
+                    id={`${id}-skip-layers`}
+                    label={
+                      params.cfg === 1
+                        ? 'Negative branch (off: CFG Scale is 1)'
+                        : 'Negative branch (CFG)'
+                    }
+                    value={skipLayers}
+                    maxLayers={maxLayers}
+                    disabled={params.cfg === 1}
+                    onChange={(v) => onChange('skip_layers', v)}
+                  />
+                  <LayerListInput
+                    id={`${id}-slg-layers`}
+                    label="Skip Layer Guidance (extra pass)"
+                    value={slgLayers}
+                    maxLayers={maxLayers}
+                    onChange={(v) => onChange('slg_layers', v)}
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['slg_scale', 'SLG Scale', slgScale, 10],
+                        ['skip_layer_start', 'Start', skipStart, skipStop],
+                        ['skip_layer_stop', 'End', skipStop, 1],
+                      ] as const
+                    ).map(([key, label, value, max]) => (
+                      <div key={key} className="grid gap-1">
+                        <Label
+                          htmlFor={`${id}-${key}`}
+                          className="text-[11px] text-muted-foreground"
+                        >
+                          {label}
+                        </Label>
+                        <NumberInput
+                          id={`${id}-${key}`}
+                          min={key === 'skip_layer_stop' ? skipStart : 0}
+                          max={max}
+                          step={key === 'slg_scale' ? 0.5 : 0.05}
+                          value={value}
+                          disabled={key === 'slg_scale' && slgLayers.length === 0}
+                          onChange={(v) => onChange(key, v)}
+                          onBlur={(e) => {
+                            const v = e.target.valueAsNumber
+                            const lo = key === 'skip_layer_stop' ? skipStart : 0
+                            onChange(key, Math.min(max, Math.max(lo, Number.isFinite(v) ? v : lo)))
+                          }}
+                          className="tabular-nums"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Zero-based DiT block indices
+                    {Number.isFinite(maxLayers) ? ` (0–${maxLayers - 1})` : ''}, comma separated.
+                    SLG runs only with layers and a scale above 0. Start / End limit both to that
+                    fraction of the steps
+                  </p>
+                </section>
+              )}
+          </AdvancedOptions>
+        )}
           </Fragment>
         ) : (
           <Fragment key="system">

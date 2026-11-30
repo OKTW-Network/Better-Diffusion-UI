@@ -1,4 +1,15 @@
+import type { ArchitectureInfo } from '@/api/client'
+
 export { cn } from 'cn'
+
+export function availableSamplers(
+  arch: ArchitectureInfo | undefined,
+  prediction: string | null | undefined,
+): string[] {
+  const samplers = arch?.samplers ?? []
+  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_samplers ?? []) : []
+  return samplers.filter((s) => !unsupported.includes(s))
+}
 
 export function clampDimension(n: number, multiple = 8): number {
   const clamped = Math.min(2048, Math.max(256, Number.isFinite(n) ? n : 1024))

@@ -36,6 +36,13 @@ def test_save_roundtrip(tmp_path, monkeypatch):
     )
 
 
+def test_a1111_parameters_sampling_options():
+    meta = store.ImageMeta(id="x", created_at="", **FIELDS | {"sampler": "DPM++ 2M"}, scheduler="Karras", clip_skip=2)
+    params = store.a1111_parameters(meta)
+    assert "Sampler: DPM++ 2M, Schedule type: Karras, CFG scale: 0.0" in params
+    assert params.endswith(", Clip skip: 2, VAE: sdxl-vae.safetensors")
+
+
 def test_foreign_png_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "OUTPUTS", tmp_path)
     (tmp_path / "x").mkdir()
