@@ -134,6 +134,7 @@ export default function App() {
           vae_tiling: true,
           vae_tile_size: 512,
           torch_compile: false,
+          quant_matmul: false,
           tunable_op: false,
         })
 

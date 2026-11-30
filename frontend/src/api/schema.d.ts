@@ -360,6 +360,12 @@ export interface components {
              */
             torch_compile: boolean;
             /**
+             * Quant Matmul
+             * @description INT8 / FP8 matmul for quantized layers; needs torch_compile
+             * @default false
+             */
+            quant_matmul: boolean;
+            /**
              * Tunable Op
              * @default false
              */

@@ -4,8 +4,9 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from better_diffusion_ui.pipelines import quant
 from better_diffusion_ui.pipelines.common import instantiate_and_load, load_safetensors
-from better_diffusion_ui.pipelines.quant import QuantLinear
+from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
 
 N, K, ROT = 32, 64, 16
 
@@ -111,17 +112,27 @@ def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path) -> None:
         assert (layer.weight - w).norm() / w.norm() < tol, name
         torch.testing.assert_close(layer(x), x @ layer.weight.T + dense[f"{name}.bias"])
 
+    rows = torch.randn(2, 16, K)  # 32 rows: above _int_mm's minimum
+    expected = {name: getattr(model, name)(rows) for name in _LAYERS}
+    enable_quant_matmul(model, "cpu")
+    for name in _LAYERS:
+        layer = getattr(model, name)
+        assert layer.quant_matmul, name
+        y = layer(rows)
+        tol = 0.05 if name == "fp8" else 0.02  # e4m3 activations keep 3 mantissa bits vs int8's 7
+        assert y.shape == expected[name].shape and (y - expected[name]).norm() / expected[name].norm() < tol, name
 
-def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path) -> None:
+
+def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path, monkeypatch) -> None:
     torch.manual_seed(0)
     w_int8, w_fp8 = torch.randn(N, K), torch.randn(N, K)
     wr = _rotate(w_int8)
-    int8_scale = wr.abs().amax(1, keepdim=True) / 127
+    int8_scale = wr.abs().amax(1, keepdim=True) / 126
     fp8_scale = w_fp8.abs().amax(1, keepdim=True) / 448
     sd = {
-        "int8._weight_qdata": (wr / int8_scale).round().to(torch.int8),
+        "int8._weight_qdata": ((wr / int8_scale).round() + 1).to(torch.int8),
         "int8._weight_scale": int8_scale,
-        "int8._weight_zero_point": torch.zeros(N, 1, dtype=torch.int8),
+        "int8._weight_zero_point": torch.ones(N, 1, dtype=torch.int8),
         "fp8._weight_qdata": (w_fp8 / fp8_scale).to(torch.float8_e4m3fn),
         "fp8._weight_scale": fp8_scale,
         **{f"{n}.bias": torch.zeros(N) for n in _LAYERS},
@@ -140,6 +151,13 @@ def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path) -> None
         layer = getattr(model, name)
         assert isinstance(layer, QuantLinear)
         assert (layer.weight - w).norm() / w.norm() < tol, name
+
+    def no_fp8(*_):
+        raise RuntimeError("no FP8 on this GPU")
+
+    monkeypatch.setattr(quant, "_fp8_mm", no_fp8)
+    enable_quant_matmul(model, "cpu")
+    assert not model.int8.quant_matmul and not model.fp8.quant_matmul  # zero point and missing FP8 keep the dense path
 
 
 def test_scaled_weights_without_a_known_marker_are_rejected(tmp_path) -> None:

@@ -713,6 +713,27 @@ export function SettingsSidebar({
 
             <section className="grid gap-1.5">
               <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-quant-matmul`} className="text-xs text-muted-foreground">
+                  INT8 / FP8 Matmul
+                </Label>
+                <Switch
+                  id={`${id}-quant-matmul`}
+                  checked={systemSettings.torch_compile && systemSettings.quant_matmul}
+                  disabled={settingsDisabled || !systemSettings.torch_compile}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, quant_matmul: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Run quantized models with INT8 / FP8 math instead of restoring bf16 weights. Faster,
+                with slightly different images. FP8 needs RTX 40 or newer on NVIDIA, RDNA4 on AMD.
+                Requires torch.compile
+              </p>
+            </section>
+
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <Label htmlFor={`${id}-tunable-op`} className="text-xs text-muted-foreground">
                   TunableOp
                 </Label>

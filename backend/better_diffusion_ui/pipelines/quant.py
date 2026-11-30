@@ -47,6 +47,12 @@ def _unrotate(w: torch.Tensor, group: int, dtype: torch.dtype) -> torch.Tensor:
     return (w.to(dtype).view(n, k // group, group) @ _hadamard(group, w.device, dtype)).view(n, k)
 
 
+def _fp8_mm(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """fp32 a @ b.T; unit tensorwise scales because ROCm and pre-12.9 CUDA reject rowwise ones."""
+    one = torch.ones((), device=a.device)
+    return torch._scaled_mm(a, b.t(), scale_a=one, scale_b=one, out_dtype=torch.float32)
+
+
 def _unplane(packed: torch.Tensor, width: int) -> torch.Tensor:
     """Bit plane -> codes: column c lives in byte c // (8/width) at bit width * (c % (8/width))."""
     shifts = torch.arange(0, 8, width, device=packed.device, dtype=torch.int32)
@@ -63,32 +69,38 @@ def _grouped_codes(q: torch.Tensor, k: int, bits: int) -> torch.Tensor:
     return codes
 
 
-def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype: torch.dtype) -> torch.Tensor:
-    """Rebuild the dense [N, K] weight of one quantized layer, matching comfy-kitchen's eager decode."""
+def _decode(
+    fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor]
+) -> tuple[torch.Tensor, torch.Tensor | None, int | None]:
+    """(unscaled fp32 [N, K] weight, per-row or per-tensor scale, rotation group); integer-valued unless fp8."""
     q = t["weight"]
+    rotation = int(_option(conf, "convrot_groupsize", 256))
     if fmt in _FP8 or fmt == "int8_tensorwise":
-        scale, zero_point = t.get("weight_scale"), t.get("weight_zero_point")
+        zero_point = t.get("weight_zero_point")
         w = q.float() if zero_point is None else q.float() - zero_point.float().view(-1, 1)
-        if scale is not None:
-            w = w * scale.float().view(-1, 1)
-        if _option(conf, "convrot", False):
-            w = _unrotate(w, int(_option(conf, "convrot_groupsize", 256)), dtype)
-    elif fmt == "convrot_w4a4":
+        return w, t.get("weight_scale"), rotation if _option(conf, "convrot", False) else None
+    if fmt == "convrot_w4a4":
         x = q.to(torch.int32)
         nibbles = torch.stack((x & 0xF, (x >> 4) & 0xF), dim=-1).flatten(1)  # low nibble = even column
-        w = torch.where(nibbles >= 8, nibbles - 16, nibbles).float() * t["weight_scale"].float().view(-1, 1)
-        w = _unrotate(w, int(_option(conf, "convrot_groupsize", 256)), dtype)
-    else:
-        bits = _GROUPED_BITS[fmt]
-        s_rel = t["weight_s_rel"].float()
-        n, groups = s_rel.shape
-        group = int(_option(conf, "group_size", 16))
-        codes = _grouped_codes(q, groups * group, bits)
-        codebook = t.get("weight_codebook")
-        values = codebook.float()[codes] if codebook is not None else (codes - (1 << (bits - 1))).float()
-        grid = (values.view(n, groups, group) * s_rel.unsqueeze(-1)).round_().clamp_(-127, 127)
-        w = (grid * t["weight_s_channel"].float().view(n, 1, 1)).view(n, groups * group)
-        w = _unrotate(w, int(_option(conf, "convrot_groupsize", 256)), dtype)
+        return torch.where(nibbles >= 8, nibbles - 16, nibbles).float(), t["weight_scale"], rotation
+    bits = _GROUPED_BITS[fmt]
+    s_rel = t["weight_s_rel"].float()
+    n, groups = s_rel.shape
+    group = int(_option(conf, "group_size", 16))
+    codes = _grouped_codes(q, groups * group, bits)
+    codebook = t.get("weight_codebook")
+    values = codebook.float()[codes] if codebook is not None else (codes - (1 << (bits - 1))).float()
+    grid = (values.view(n, groups, group) * s_rel.unsqueeze(-1)).round_().clamp_(-127, 127)
+    return grid.view(n, groups * group), t["weight_s_channel"], rotation
+
+
+def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype: torch.dtype) -> torch.Tensor:
+    """Rebuild the dense [N, K] weight of one quantized layer, matching comfy-kitchen's eager decode."""
+    w, scale, rotation = _decode(fmt, conf, t)
+    if scale is not None:
+        w = w * scale.float().view(-1, 1)
+    if rotation:
+        w = _unrotate(w, rotation, dtype)
     return w.to(dtype)
 
 
@@ -181,15 +193,38 @@ class QuantLinear(torch.nn.Module):
             if key != "weight":
                 self.register_buffer(key, tensor)
         self.bias = bias
+        self.quant_matmul = False
+
+    def _tensors(self) -> dict[str, torch.Tensor]:
+        tensors = {k: getattr(self, k) for k in _TENSOR_KEYS[1:] if hasattr(self, k)}
+        tensors["weight"] = self.qweight.view(self._fp8) if self._fp8 else self.qweight
+        return tensors
 
     @property
     def weight(self) -> torch.Tensor:
-        tensors = {k: getattr(self, k) for k in _TENSOR_KEYS[1:] if hasattr(self, k)}
-        tensors["weight"] = self.qweight.view(self._fp8) if self._fp8 else self.qweight
-        return dequantize(self.format, self.conf, tensors, self.dtype)
+        return dequantize(self.format, self.conf, self._tensors(), self.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.linear(x, self.weight, self.bias)
+        # _int_mm needs more than 16 rows; tiny inputs such as timestep embeddings stay on the dense path
+        if not self.quant_matmul or x.numel() // self.in_features <= 16:
+            return F.linear(x, self.weight, self.bias)
+        w, scale, rotation = _decode(self.format, self.conf, self._tensors())
+        rows = x.reshape(-1, self.in_features)
+        if rotation:  # W = W' @ H per group and H is symmetric, so x @ W.T == (x @ H) @ W'.T
+            rows = (rows.view(-1, self.in_features // rotation, rotation)
+                    @ _hadamard(rotation, x.device, x.dtype)).view(-1, self.in_features)
+        if self._fp8:
+            x_scale = rows.abs().amax(1, keepdim=True).float().clamp_min(1e-12) / 448
+            xq = (rows.float() / x_scale).to(torch.float8_e4m3fn)
+            y = _fp8_mm(xq, self.qweight.view(self._fp8)) * x_scale
+        else:
+            x_scale = rows.abs().amax(1, keepdim=True).float().clamp_min(1e-12) / 127
+            xq = (rows.float() / x_scale).round().clamp(-127, 127).to(torch.int8)
+            y = torch._int_mm(xq, w.to(torch.int8).t()).float() * x_scale
+        if scale is not None:
+            y = y * scale.float().view(1, -1)
+        y = y.to(x.dtype).view(*x.shape[:-1], self.out_features)
+        return y if self.bias is None else y + self.bias
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, format={self.format}"
@@ -238,6 +273,29 @@ def group_quantized_layers(state_dict: dict[str, torch.Tensor], metadata: dict[s
     if stray := [k for k in state_dict if k.endswith((".weight_scale", ".scale_weight", ".weight_zero_point"))]:
         raise ValueError(f"unrecognized quantization format: {stray[0]} has no comfy_quant / torchao marker")
     return state_dict
+
+
+def enable_quant_matmul(module: torch.nn.Module, device: str) -> None:
+    """Run QuantLinear layers as W8A8 INT8 / FP8 matmuls where the format and device allow it.
+
+    Only worth it under torch.compile: eager, the activation quantization costs more than it saves.
+    """
+    fp8_works: dict[torch.dtype, bool] = {}
+    for layer in module.modules():
+        if not isinstance(layer, QuantLinear) or layer.in_features % 16 or layer.out_features % 16:
+            continue
+        if fp8 := layer._fp8:
+            if fp8 not in fp8_works:
+                probe = torch.zeros(16, 16, device=device)
+                try:  # FP8 matmul needs RTX 40+ on NVIDIA, RDNA4 on AMD
+                    _fp8_mm(probe.to(torch.float8_e4m3fn), probe.to(fp8))
+                    fp8_works[fp8] = True
+                except (RuntimeError, NotImplementedError, ValueError):
+                    fp8_works[fp8] = False
+            layer.quant_matmul = fp8_works[fp8]
+        else:
+            zero_point = getattr(layer, "weight_zero_point", None)
+            layer.quant_matmul = zero_point is None or not zero_point.any()
 
 
 def install_quantized_layers(

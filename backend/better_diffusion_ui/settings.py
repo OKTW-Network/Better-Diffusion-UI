@@ -16,6 +16,7 @@ class SystemSettings(BaseModel):
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
     torch_compile: bool = False
+    quant_matmul: bool = Field(False, description="INT8 / FP8 matmul for quantized layers; needs torch_compile")
     tunable_op: bool = False
 
 

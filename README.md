@@ -9,7 +9,7 @@
 - **即時進度與預覽**：生成時即時顯示下載進度、生成步數與去噪預覽，可隨時取消。
 - **桌機與手機皆好用**：支援深色／淺色模式、可收合／展開的懸浮提示詞列（`Ctrl + Enter` 觸發生成）、常用比例尺寸預設，並在重整頁面時保留當次設定。
 - **歷史圖庫與參數還原**：生成的 PNG 內嵌生成參數（相容 A1111 格式）；點擊歷史圖片可開啟檢視器（支援鍵盤 `←` / `→` / `Esc`），一鍵套用單項或全部參數，右鍵可刪除圖片。
-- **記憶體與效能調校**：可在 System 分頁調整 CPU Offload（`Off` / `Model` / `Sequential`）、VAE Tiling 與區塊大小、`torch.compile`、`TunableOp`（NVIDIA / AMD）。
+- **記憶體與效能調校**：可在 System 分頁調整 CPU Offload（`Off` / `Model` / `Sequential`）、VAE Tiling 與區塊大小、`torch.compile`、INT8 / FP8 Matmul（量化模型用）、`TunableOp`（NVIDIA / AMD）。
 
 ## 支援的顯示卡（Windows x64）
 
@@ -65,6 +65,8 @@ setup.bat --gpu amd
 ## 量化模型
 
 量化過的 `.safetensors` 放進對應的元件資料夾即可選用，任何元件（diffusion model、text encoder）都適用，格式會自動辨識。量化層會以量化狀態留在記憶體中、運算時才還原成 bf16 / fp16，因此能**減少 RAM 與 VRAM 用量，但生成速度會比 bf16 / fp16 慢**（每次運算都要還原權重，ConvRot 格式最明顯）。
+
+建議同時開啟 System 分頁的 `torch.compile`，可讓量化模型接近 bf16 的速度。還可再開啟 **INT8 / FP8 Matmul**（需先開 `torch.compile`）：輸入也量化成 INT8 / FP8 並直接以低精度矩陣運算，不再還原權重，速度可能比 bf16 更快，但圖片會與原本略有差異。FP8 格式在 NVIDIA 需 RTX 40 系列以上、AMD 需 RDNA4（Intel 依驅動而定），不支援時自動改回還原權重；帶 zero point 的 INT8 層也一樣。
 
 | 來源 | 支援的格式 |
 | --- | --- |

@@ -249,13 +249,18 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     assert third is not first
     assert loads == [("sdxl", "off"), ("sdxl", "model")]
 
-    compiled: list[object] = []
-    monkeypatch.setattr(pipelines, "compile_denoiser", compiled.append)
+    compiled: list[tuple[object, bool]] = []
+    monkeypatch.setattr(pipelines, "compile_denoiser", lambda pipe, _device, qmm: compiled.append((pipe, qmm)))
+    settings.save(settings.SystemSettings(cpu_offload="model", quant_matmul=True))
+    assert engine._load(params) is third  # quant matmul alone is ignored without torch.compile
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
     fourth = engine._load(params)
     assert fourth is not third
-    assert compiled == [fourth]
+    assert compiled == [(fourth, False)]
     assert engine._load(params) is fourth
+    settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
+    fifth = engine._load(params)
+    assert compiled == [(fourth, False), (fifth, True)]
 
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):

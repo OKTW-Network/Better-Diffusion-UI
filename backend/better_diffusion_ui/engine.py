@@ -128,12 +128,14 @@ def _load(
     device = _device()
     s = settings.load()
     offload = s.cpu_offload
+    quant_matmul = s.torch_compile and s.quant_matmul
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
         str(config_dir),
         offload,
         s.torch_compile,
+        quant_matmul,
     )
     if _loaded_key == cache_key and _pipe is not None:
         return _pipe
@@ -162,13 +164,13 @@ def _load(
 
     if on_status:
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""
-        suffix += " (torch.compile)" if s.torch_compile else ""
+        suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if s.torch_compile else ""
         on_status(f"Loading {arch.label}{suffix}…")
     pipe = pipelines.load_pipeline(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
     )
     if s.torch_compile:
-        pipelines.compile_denoiser(pipe)
+        pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
     return _pipe
 
