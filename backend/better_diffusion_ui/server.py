@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from huggingface_hub.utils._xet import abort_xet_session
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
@@ -66,6 +67,7 @@ def shutdown_server(request: Request) -> None:
         raise HTTPException(503, "shutdown is only available when started via better-diffusion-ui")
     for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
         job.cancel = True
+    abort_xet_session()
     srv.should_exit = True
 
 
@@ -92,6 +94,9 @@ def get_job(job_id: str) -> jobs.Job:
 def cancel_job(job_id: str) -> jobs.Job:
     job = _job(job_id)
     job.cancel = True
+    # hf_xet ignores exceptions from its progress callback, so a running model download must be aborted here
+    if job.status == "running":
+        abort_xet_session()
     return job
 
 

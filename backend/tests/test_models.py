@@ -162,11 +162,9 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
 
     def fake_hf_hub_download(**kwargs):
         seen_calls.append(kwargs)
-        local_dir = Path(kwargs["local_dir"])
-        cache_dir = local_dir / ".cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        (cache_dir / "download.incomplete").write_bytes(b"part")
-        downloaded = local_dir / kwargs["filename"]
+        downloaded = Path(kwargs["local_dir"]) / kwargs["filename"]
+        if downloaded.is_file():  # local_dir downloads skip files that already finished
+            return str(downloaded)
         downloaded.parent.mkdir(parents=True, exist_ok=True)
         payload = b"0123456789"
         bar = kwargs["tqdm_class"](unit="B", total=len(payload), initial=0)
@@ -200,31 +198,36 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     )
     assert len(seen_calls) == 1
 
-    # Cancellation preserves hidden staging .incomplete cache for resume without exposing it in catalog
-    checks = {"n": 0}
+    # Cancel mid-transfer leaves no target; the partial file belongs to huggingface_hub, which deletes it
+    def cancel_after(n: int):
+        checks = {"n": 0}
 
-    def cancel_midway():
-        checks["n"] += 1
-        return checks["n"] >= 3
+        def cancelled():
+            checks["n"] += 1
+            return checks["n"] >= n
 
+        return cancelled
+
+    turbo = {"architecture": "anima", "slot_key": "diffusion_model", "filename": "anima-turbo-v1.1.safetensors"}
     with pytest.raises(InterruptedError):
-        model_downloads.download_default_weight(
-            "anima",
-            "diffusion_model",
-            filename="anima-turbo-v1.1.safetensors",
-            cancelled=cancel_midway,
-        )
-    staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.1"
+        model_downloads.download_default_weight(**turbo, cancelled=cancel_after(3))
     turbo_target = anima_dir / "anima-turbo-v1.1.safetensors"
     assert not turbo_target.exists()
-    assert (staging_dir / ".cache" / "download.incomplete").is_file()
+
+    # Cancel after the transfer finished keeps the file hidden in staging and reuses it on retry
+    staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.1"
+    with pytest.raises(InterruptedError):
+        model_downloads.download_default_weight(**turbo, cancelled=cancel_after(5))
+    assert not turbo_target.exists()
+    assert len(list(staging_dir.rglob("*.safetensors"))) == 1
     assert models.catalog().files["anima/transformer"] == ["anima-aesthetic-v1.1.safetensors"]
 
-    resumed = model_downloads.download_default_weight(
-        "anima", "diffusion_model", filename="anima-turbo-v1.1.safetensors"
-    )
+    calls_before = len(seen_calls)
+    progress.clear()
+    resumed = model_downloads.download_default_weight(**turbo, on_progress=lambda d, t: progress.append((d, t)))
     assert resumed == turbo_target
     assert resumed.read_bytes() == b"0123456789"
+    assert len(seen_calls) == calls_before + 1 and progress == []
     assert not staging_dir.exists()
 
 

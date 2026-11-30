@@ -16,3 +16,18 @@ def test_shutdown_cancels_jobs_and_stops_server(monkeypatch):
     monkeypatch.setattr(server.app.state, "uvicorn_server", srv, raising=False)
     assert client.delete("/api/server").status_code == 204
     assert srv.should_exit and job.cancel
+
+
+def test_cancel_aborts_xet_download_only_for_running_job(monkeypatch):
+    params = engine.GenerateParams(architecture="sdxl", prompt="x")
+    running = jobs.Job(id="r", params=params, status="running")
+    queued = jobs.Job(id="q", params=params)
+    monkeypatch.setattr(jobs, "jobs", {"r": running, "q": queued})
+    aborts: list[None] = []
+    monkeypatch.setattr(server, "abort_xet_session", lambda: aborts.append(None))
+    client = TestClient(server.app)
+
+    client.delete("/api/jobs/q")
+    assert queued.cancel and aborts == []
+    client.delete("/api/jobs/r")
+    assert running.cancel and len(aborts) == 1

@@ -100,7 +100,8 @@ def download_default_weight(
         raise InterruptedError("download cancelled")
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Stage inside a hidden sibling folder on the same volume so scans skip .incomplete files and interrupted downloads resume.
+    # Stage inside a hidden sibling folder on the same volume so scans skip in-progress files and files finished before a
+    # cancel (e.g. completed shards) are reused; huggingface_hub deletes partial files, so a single file never resumes.
     staging = target.parent / f".hf_dl_{target.stem}"
 
     def fetch(repo_file: str, progress: Callable[[int, int], None] | None) -> Path:
