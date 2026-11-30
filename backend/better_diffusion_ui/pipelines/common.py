@@ -66,7 +66,13 @@ def instantiate_and_load(
         sample = ", ".join(missing_meta[:5])
         raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")
 
-    return model.to(dtype=dtype)
+    # diffusers' ModelMixin.to() warns on every dtype cast, so honor _keep_in_fp32_modules here instead
+    keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
+    for name, tensor in [*model.named_parameters(), *model.named_buffers()]:
+        if tensor.is_floating_point():
+            keep = any(k in name.split(".") for k in keep_fp32)
+            tensor.data = tensor.data.to(torch.float32 if keep else dtype)
+    return model
 
 
 def apply_diffusion_pipeline_offload(
