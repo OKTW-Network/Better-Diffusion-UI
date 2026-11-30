@@ -198,7 +198,10 @@ def generate(
         if decode is not None and on_preview is not None and latents is not None:
             on_preview(preview.to_data_url(decode(latents)))
 
-    with _tunable_op(s.tunable_op and device == "cuda" and torch.cuda.is_available(), p):
+    with (
+        torch.inference_mode(),
+        _tunable_op(s.tunable_op and device == "cuda" and torch.cuda.is_available(), p),
+    ):
         return pipe.generate(
             p,
             on_step,
