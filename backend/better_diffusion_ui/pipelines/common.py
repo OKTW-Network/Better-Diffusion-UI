@@ -52,7 +52,6 @@ def instantiate_and_load(
     state_dict: dict[str, torch.Tensor] | Callable[[Any], dict[str, torch.Tensor]],
     dtype: torch.dtype,
     label: str,
-    ignore_meta_prefixes: tuple[str, ...] = (),
 ) -> Any:
     """Instantiate a model on the meta device, load/verify its weights, and cast to dtype."""
     with init_empty_weights():
@@ -62,11 +61,7 @@ def instantiate_and_load(
     if hasattr(model, "tie_weights"):
         model.tie_weights()
 
-    missing_meta = [
-        name
-        for name, param in model.named_parameters()
-        if param.device.type == "meta" and not name.startswith(ignore_meta_prefixes)
-    ]
+    missing_meta = [name for name, param in model.named_parameters() if param.device.type == "meta"]
     if missing_meta:
         sample = ", ".join(missing_meta[:5])
         raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")

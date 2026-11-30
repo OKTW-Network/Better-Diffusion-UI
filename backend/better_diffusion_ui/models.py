@@ -61,41 +61,26 @@ class ModelsCatalog(BaseModel):
     files: dict[str, list[str]]
 
 
-_CLIP_TOKENIZER_FILES = ("merges.txt", "special_tokens_map.json", "tokenizer_config.json", "vocab.json")
-
 CONFIG_SOURCES: dict[str, ConfigSource] = {
     "sdxl": ConfigSource(
         "stabilityai/stable-diffusion-xl-base-1.0",
         {
-            "unet/config.json": "unet/config.json",
-            "text_encoder/config.json": "text_encoder/config.json",
-            **{f"text_encoder/{n}": f"tokenizer/{n}" for n in _CLIP_TOKENIZER_FILES},
-            "text_encoder_2/config.json": "text_encoder_2/config.json",
-            **{f"text_encoder_2/{n}": f"tokenizer_2/{n}" for n in _CLIP_TOKENIZER_FILES},
-            "vae/config.json": "vae/config.json",
+            "text_encoder/vocab.json": "tokenizer/vocab.json",
+            "text_encoder/merges.txt": "tokenizer/merges.txt",
         },
     ),
     "anima": ConfigSource(
         "circlestone-labs/Anima-Base-v1.0-Diffusers",
         {
-            "transformer/config.json": "transformer/config.json",
-            "text_encoder/config.json": "text_encoder/config.json",
             "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
-            "text_encoder/tokenizer_config.json": "tokenizer/tokenizer_config.json",
             "text_encoder/t5_tokenizer/tokenizer.json": "t5_tokenizer/tokenizer.json",
-            "text_encoder/t5_tokenizer/tokenizer_config.json": "t5_tokenizer/tokenizer_config.json",
-            "vae/config.json": "vae/config.json",
         },
     ),
     "moss_image": ConfigSource(
         "OpenMOSS-Team/MOSS-Image-SFT",
         {
-            "transformer/config.json": "transformer/config.json",
-            "text_encoder/config.json": "text_encoder/config.json",
             "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
-            "text_encoder/tokenizer_config.json": "tokenizer/tokenizer_config.json",
             "text_encoder/chat_template.jinja": "tokenizer/chat_template.jinja",
-            "vae/config.json": "vae/config.json",
         },
         revision=MOSS_CONFIG_REVISION,
     ),

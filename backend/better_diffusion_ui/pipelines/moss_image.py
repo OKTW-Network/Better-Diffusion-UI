@@ -1,4 +1,4 @@
-"""MOSS-Image state-dict adapters, VLM cleanup, component loader, and runner."""
+"""MOSS-Image state-dict adapters, component loader, and runner."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import torch
-import transformers
 from diffusers import AutoencoderKLFlux2
 from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
-from transformers import AutoConfig, AutoModel, Qwen2Tokenizer
+from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
 
 from .. import models
 from ..vendor.pipeline_moss_image import (
@@ -20,6 +19,11 @@ from ..vendor.pipeline_moss_image import (
     MOSSImageTransformer,
 )
 from . import common
+
+# Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
+# Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
+_TEXT_ENCODER_CONFIG = {"rope_parameters": {"rope_theta": 10000000, "partial_rotary_factor": 0.25, "rope_type": "default"}}
+_VAE_DECODER_BLOCK_OUT_CHANNELS = (96, 192, 384, 384)
 
 
 def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> dict[str, torch.Tensor]:
@@ -74,18 +78,6 @@ def adapt_llm_text_encoder_state_dict(
     return adapted
 
 
-def _clear_unused_vlm_heads(model: Any) -> None:
-    """Drop the vision tower (prompts are text-only) and any lm_head left on meta."""
-    if hasattr(model, "model") and hasattr(model.model, "visual"):
-        model.model.visual = torch.nn.Module()
-    elif hasattr(model, "visual"):
-        model.visual = torch.nn.Module()
-    if hasattr(model, "lm_head"):
-        lm_head = getattr(model, "lm_head")
-        if hasattr(lm_head, "weight") and lm_head.weight.device.type == "meta":
-            model.lm_head = torch.nn.Identity()
-
-
 class MossImageRunner:
     """Adapter around MOSSImagePipeline adding step progress/cancel via scheduler.step."""
 
@@ -138,40 +130,33 @@ def load(
 ) -> MossImageRunner:
     """Load MOSS-Image component safetensors into a MossImageRunner."""
     transformer = common.instantiate_and_load(
-        lambda: MOSSImageTransformer.from_config(str(config_dir / "transformer")),
+        MOSSImageTransformer,
         adapt_transformer_state_dict(common.load_safetensors(paths["diffusion_model"])),
         dtype,
         "MOSS-Image Transformer",
     )
 
-    te_cfg = AutoConfig.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
-    arch_names = getattr(te_cfg, "architectures", None) or []
-    te_cls = next(
-        (cls for name in arch_names if (cls := getattr(transformers, name, None)) is not None),
-        None,
-    )
-    visual_prefixes = ("visual.", "model.visual.")
+    # Prompts are text-only, so the vision tower in the checkpoint is never built
     text_encoder = common.instantiate_and_load(
-        lambda: te_cls(te_cfg) if te_cls is not None else AutoModel.from_config(te_cfg),
+        lambda: Qwen3_5TextModel(Qwen3_5TextConfig(**_TEXT_ENCODER_CONFIG)),
         lambda m: adapt_llm_text_encoder_state_dict(
-            common.load_safetensors(paths["text_encoder"]),
-            {k for k in m.state_dict() if not k.startswith(visual_prefixes)},
+            common.load_safetensors(paths["text_encoder"]), set(m.state_dict())
         ),
         dtype,
         "MOSS-Image Text Encoder",
-        ignore_meta_prefixes=(*visual_prefixes, "lm_head."),
     )
-    _clear_unused_vlm_heads(text_encoder)
 
     vae = common.instantiate_and_load(
-        lambda: AutoencoderKLFlux2.from_config(str(config_dir / "vae")),
+        lambda: AutoencoderKLFlux2(decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS),
         lambda m: adapt_flux2_vae_state_dict(common.load_safetensors(paths["vae"]), m.config),
         # upstream uses fp32, doubling decode VRAM; bf16 decodes fine, fp16 may overflow so keep fp32 there
         dtype if dtype == torch.bfloat16 else torch.float32,
         "MOSS-Image FLUX.2 VAE",
     )
 
-    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    tokenizer = Qwen2Tokenizer.from_pretrained(
+        str(config_dir / "text_encoder"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
+    )
     scheduler = MOSSImageScheduler()
 
     pipe = MOSSImagePipeline(

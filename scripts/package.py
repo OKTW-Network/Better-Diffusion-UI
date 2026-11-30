@@ -65,7 +65,7 @@ Better Diffusion UI - Windows 免安裝版
 - data\\models\\anima\\        Anima：transformer\\、text_encoder\\、vae\\
 - data\\models\\moss_image\\   MOSS-Image：transformer\\、text_encoder\\、vae\\
 - data\\outputs\\              生成的 PNG 圖片（參數內嵌於 PNG metadata）
-各元件資料夾放 .safetensors 權重，config.json 與 tokenizer 會自動下載到同一資料夾
+各元件資料夾放 .safetensors 權重，tokenizer 會自動下載到 text_encoder\\
 
 資料夾結構
 ----------

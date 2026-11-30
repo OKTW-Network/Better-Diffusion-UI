@@ -236,7 +236,7 @@ def test_progress_tqdm_tracks_xet_transfer_bar_only():
 def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
     models.ensure_model_dirs()
     calls: list[dict] = []
-    fail_at = {"call": 3}
+    fail_at = {"call": 2}
 
     def fake_hf_hub_download(**kwargs):
         calls.append(kwargs)
@@ -251,7 +251,6 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
 
     moss = models.ARCHITECTURES["moss_image"]
     arch_dir = model_root / "moss_image"
-    (arch_dir / "text_encoder" / "config.json").write_text("edited")
 
     cfg_progress: list[float | None] = []
     with pytest.raises(RuntimeError, match="network drop"):
@@ -261,21 +260,16 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
     assert not (arch_dir / ".hf_cfg").exists()
     assert {c["repo_id"] for c in calls} == {"OpenMOSS-Team/MOSS-Image-SFT"}
     assert {c["revision"] for c in calls} == {models.MOSS_CONFIG_REVISION}
-    first_run = [c["filename"] for c in calls]
-    assert "text_encoder/config.json" not in first_run
+    assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "tokenizer/tokenizer.json"
+    (arch_dir / "text_encoder" / "tokenizer.json").write_text("edited")
 
     fail_at["call"] = None
     calls.clear()
     cfg_progress.clear()
     assert model_downloads.ensure_config(moss, on_progress=cfg_progress.append) == arch_dir
-    assert cfg_progress[0] == 0.0
-    assert cfg_progress[-2:] == [1.0, None]
-    fractions = [p for p in cfg_progress if p is not None]
-    assert all(a < b for a, b in zip(fractions, fractions[1:]))
-    expected = set(models.CONFIG_SOURCES["moss_image"].files.values()) - {"text_encoder/config.json"}
-    assert {c["filename"] for c in calls} == expected - set(first_run[:-1])
-    assert (arch_dir / "text_encoder" / "config.json").read_text() == "edited"
-    assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "tokenizer/tokenizer.json"
+    assert cfg_progress == [0.0, 1.0, None]
+    assert [c["filename"] for c in calls] == ["tokenizer/chat_template.jinja"]
+    assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "edited"
     assert sorted(p.relative_to(arch_dir).as_posix() for p in arch_dir.rglob("*") if p.is_file()) == sorted(
         models.CONFIG_SOURCES["moss_image"].files
     )
@@ -425,7 +419,7 @@ def test_state_dict_adapters():
     assert all(torch.equal(passthrough[k], split_sd[k]) for k in split_sd)
 
 
-def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
+def test_load_sdxl_clip_l_and_clip_g_formats():
     cfg = CLIPTextConfig(
         vocab_size=32,
         hidden_size=16,
@@ -438,8 +432,6 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         eos_token_id=1,
         pad_token_id=1,
     )
-    cfg_dir = tmp_path / "cfg"
-    cfg.save_pretrained(cfg_dir)
 
     def holds(model, expected):
         sd = model.state_dict()
@@ -447,7 +439,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
 
     clip_l_ref = CLIPTextModel(cfg).state_dict()
     clip_l_sd = {f"cond_stage_model.transformer.text_model.{k}": v for k, v in clip_l_ref.items()}
-    assert holds(sdxl._load_clip_l(clip_l_sd, cfg_dir, torch.float32), clip_l_ref)
+    assert holds(sdxl._load_clip_l(clip_l_sd, cfg, torch.float32), clip_l_ref)
 
     with pytest.raises(ValueError, match="missing"):
         common.instantiate_and_load(
@@ -462,7 +454,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         {f"text_encoder_2.{k}": v for k, v in clip_g_ref.items()},
         {k.removeprefix("text_model."): v for k, v in clip_g_ref.items()},
     ):
-        assert holds(sdxl._load_clip_g(sd, cfg_dir, torch.float32), clip_g_ref)
+        assert holds(sdxl._load_clip_g(sd, cfg, torch.float32), clip_g_ref)
 
     shapes = {
         "token_embedding.weight": (32, 16),
@@ -491,7 +483,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         "text_model.encoder.layers.0.self_attn.v_proj.weight": in_proj[32:],
         "text_projection.weight": openclip["text_projection"].T,
     }
-    clip_g = sdxl._load_clip_g({f"clip_g.{k}": v for k, v in openclip.items()}, cfg_dir, torch.float32)
+    clip_g = sdxl._load_clip_g({f"clip_g.{k}": v for k, v in openclip.items()}, cfg, torch.float32)
     assert holds(clip_g, openclip_expected)
     assert [n for n, p in clip_g.named_parameters() if p.device.type == "meta"] == []
 
@@ -501,8 +493,8 @@ def test_load_sdxl_clip_l_and_clip_g_formats(tmp_path):
         "model.diffusion_model.input_blocks.0.0.weight": torch.zeros(1),
         "first_stage_model.encoder.conv_in.weight": torch.zeros(1),
     }
-    assert holds(sdxl._load_clip_l(full_checkpoint, cfg_dir, torch.float32), clip_l_ref)
-    assert holds(sdxl._load_clip_g(full_checkpoint, cfg_dir, torch.float32), openclip_expected)
+    assert holds(sdxl._load_clip_l(full_checkpoint, cfg, torch.float32), clip_l_ref)
+    assert holds(sdxl._load_clip_g(full_checkpoint, cfg, torch.float32), openclip_expected)
 
 
 class _DummyScheduler:

@@ -202,7 +202,7 @@ def ensure_config(
     if on_progress:
         on_progress(0.0)
     if on_status:
-        on_status(f"Downloading config for {arch.label}…")
+        on_status(f"Downloading tokenizer for {arch.label}…")
 
     staging = target / ".hf_cfg"
     try:

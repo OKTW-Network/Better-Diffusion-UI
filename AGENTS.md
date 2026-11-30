@@ -5,7 +5,7 @@
 - `backend/`: FastAPI + diffusers + PyTorch (CUDA / ROCm / XPU), Python 3.14, managed with `uv`
 - `frontend/`: React 19 + Vite + Tailwind CSS v4 + shadcn/ui (Base UI) + TanStack Query, managed with `pnpm`
 - `scripts/`: Windows x64 portable packager (`package.py`) and release launcher batch files (`release/`)
-- `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights, `config.json`, tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `.hf_cache/` (HF cache such as TAESD preview decoders)
+- `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights and auto-downloaded tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`; model configs are built into `pipelines/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `.hf_cache/` (HF cache such as TAESD preview decoders)
 
 ## Development
 

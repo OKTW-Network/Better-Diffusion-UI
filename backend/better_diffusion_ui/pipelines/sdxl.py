@@ -15,7 +15,11 @@ from diffusers import (
     StableDiffusionXLPipeline,
     UNet2DConditionModel,
 )
-from diffusers.loaders.single_file_utils import convert_open_clip_checkpoint
+from diffusers.loaders.single_file_utils import (
+    convert_ldm_unet_checkpoint,
+    convert_ldm_vae_checkpoint,
+    convert_open_clip_checkpoint,
+)
 from diffusers.utils.torch_utils import get_module_execution_device
 from PIL import Image
 from transformers import (
@@ -28,16 +32,57 @@ from transformers import (
 from .. import models
 from . import common
 
+# Non-default values from stabilityai/stable-diffusion-xl-base-1.0 config.json files
+_UNET_CONFIG = {
+    "sample_size": 128,
+    "down_block_types": ("DownBlock2D", "CrossAttnDownBlock2D", "CrossAttnDownBlock2D"),
+    "up_block_types": ("CrossAttnUpBlock2D", "CrossAttnUpBlock2D", "UpBlock2D"),
+    "block_out_channels": (320, 640, 1280),
+    "cross_attention_dim": 2048,
+    "transformer_layers_per_block": (1, 2, 10),
+    "attention_head_dim": (5, 10, 20),
+    "use_linear_projection": True,
+    "addition_embed_type": "text_time",
+    "addition_time_embed_dim": 256,
+    "upcast_attention": None,
+    "projection_class_embeddings_input_dim": 2816,
+}
+_VAE_CONFIG = {
+    "down_block_types": ("DownEncoderBlock2D",) * 4,
+    "up_block_types": ("UpDecoderBlock2D",) * 4,
+    "block_out_channels": (128, 256, 512, 512),
+    "layers_per_block": 2,
+    "sample_size": 1024,
+    "scaling_factor": 0.13025,
+}
+_CLIP_L_CONFIG = {
+    "hidden_size": 768,
+    "intermediate_size": 3072,
+    "projection_dim": 768,
+    "num_attention_heads": 12,
+    "bos_token_id": 0,
+    "eos_token_id": 2,
+}
+_CLIP_G_CONFIG = {
+    "hidden_size": 1280,
+    "intermediate_size": 5120,
+    "projection_dim": 1280,
+    "num_hidden_layers": 32,
+    "num_attention_heads": 20,
+    "hidden_act": "gelu",
+    "bos_token_id": 0,
+    "eos_token_id": 2,
+}
 
-def _load_vae(raw_sd: dict[str, torch.Tensor], vae_config_dir: Path, dtype: torch.dtype) -> AutoencoderKL:
-    if "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd:
-        return common.instantiate_and_load(
-            lambda: AutoencoderKL.from_config(str(vae_config_dir)),
-            raw_sd,
-            dtype,
-            "SDXL VAE",
-        )
-    return AutoencoderKL.from_single_file(raw_sd, config=str(vae_config_dir), local_files_only=True, dtype=dtype)
+
+def _load_vae(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> AutoencoderKL:
+    is_diffusers = "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd
+    return common.instantiate_and_load(
+        lambda: AutoencoderKL(**_VAE_CONFIG),
+        lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
+        dtype,
+        "SDXL VAE",
+    )
 
 
 def _adapt_clip_l_state_dict(
@@ -62,8 +107,7 @@ def _adapt_clip_l_state_dict(
     return adapted
 
 
-def _load_clip_l(raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype) -> CLIPTextModel:
-    cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
+def _load_clip_l(raw_sd: dict[str, torch.Tensor], cfg: CLIPTextConfig, dtype: torch.dtype) -> CLIPTextModel:
     return common.instantiate_and_load(
         lambda: CLIPTextModel(cfg),
         lambda model: _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys())),
@@ -107,9 +151,8 @@ def _adapt_clip_g_state_dict(
 
 
 def _load_clip_g(
-    raw_sd: dict[str, torch.Tensor], config_dir: Path, dtype: torch.dtype
+    raw_sd: dict[str, torch.Tensor], cfg: CLIPTextConfig, dtype: torch.dtype
 ) -> CLIPTextModelWithProjection:
-    cfg = CLIPTextConfig.from_pretrained(str(config_dir), local_files_only=True)
     return common.instantiate_and_load(
         lambda: CLIPTextModelWithProjection(cfg),
         lambda model: _adapt_clip_g_state_dict(raw_sd, model),
@@ -118,25 +161,16 @@ def _load_clip_g(
     )
 
 
-def _load_unet(
-    raw_sd: dict[str, torch.Tensor], unet_config_dir: Path, dtype: torch.dtype
-) -> UNet2DConditionModel:
-    if "down_blocks.0.resnets.0.conv1.weight" in raw_sd:
-        return common.instantiate_and_load(
-            lambda: UNet2DConditionModel.from_config(str(unet_config_dir)),
-            raw_sd,
-            dtype,
-            "SDXL UNet",
-        )
+def _load_unet(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> UNet2DConditionModel:
+    def adapt(model: UNet2DConditionModel) -> dict[str, torch.Tensor]:
+        if "down_blocks.0.resnets.0.conv1.weight" in raw_sd:
+            return raw_sd
+        sd = raw_sd
+        if not any(k.startswith("model.diffusion_model.") for k in sd):
+            sd = {f"model.diffusion_model.{common.strip_any_prefix(k, ('diffusion_model.',))}": v for k, v in sd.items()}
+        return convert_ldm_unet_checkpoint(sd, model.config)
 
-    if not any(k.startswith("model.diffusion_model.") for k in raw_sd):
-        raw_sd = {
-            f"model.diffusion_model.{common.strip_any_prefix(k, ('diffusion_model.',))}": v
-            for k, v in raw_sd.items()
-        }
-    return UNet2DConditionModel.from_single_file(
-        raw_sd, config=str(unet_config_dir), local_files_only=True, dtype=dtype
-    )
+    return common.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
 
 
 def _chunk_count(token_len: int, max_len: int) -> int:
@@ -329,12 +363,16 @@ def _build_pipeline(
     device: str,
     offload: models.CpuOffloadMode,
 ) -> SDXLRunner:
+    tokenizer_dir = str(config_dir / "text_encoder")
     pipe = StableDiffusionXLPipeline(
         vae=vae,
         text_encoder=text_encoder,
         text_encoder_2=text_encoder_2,
-        tokenizer=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True),
-        tokenizer_2=CLIPTokenizer.from_pretrained(str(config_dir / "text_encoder_2"), local_files_only=True),
+        tokenizer=CLIPTokenizer.from_pretrained(tokenizer_dir, local_files_only=True, model_max_length=77),
+        # CLIP-G shares CLIP-L's vocab and merges and only pads with "!"
+        tokenizer_2=CLIPTokenizer.from_pretrained(
+            tokenizer_dir, local_files_only=True, model_max_length=77, pad_token="!"
+        ),
         unet=unet,
         scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
     )
@@ -352,10 +390,10 @@ def load(
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
     ckpt = common.load_safetensors(paths["checkpoint"])
     return _build_pipeline(
-        _load_unet(ckpt, config_dir / "unet", dtype),
-        _load_clip_l(ckpt, config_dir / "text_encoder", dtype),
-        _load_clip_g(ckpt, config_dir / "text_encoder_2", dtype),
-        _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, config_dir / "vae", dtype),
+        _load_unet(ckpt, dtype),
+        _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), dtype),
+        _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), dtype),
+        _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, dtype),
         config_dir,
         device,
         offload,
@@ -371,10 +409,10 @@ def load_split(
 ) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
     return _build_pipeline(
-        _load_unet(common.load_safetensors(paths["diffusion_model"]), config_dir / "unet", dtype),
-        _load_clip_l(common.load_safetensors(paths["text_encoder"]), config_dir / "text_encoder", dtype),
-        _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), config_dir / "text_encoder_2", dtype),
-        _load_vae(common.load_safetensors(paths["vae"]), config_dir / "vae", dtype),
+        _load_unet(common.load_safetensors(paths["diffusion_model"]), dtype),
+        _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), dtype),
+        _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), dtype),
+        _load_vae(common.load_safetensors(paths["vae"]), dtype),
         config_dir,
         device,
         offload,

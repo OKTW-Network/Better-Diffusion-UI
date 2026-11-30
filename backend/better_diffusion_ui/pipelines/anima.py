@@ -33,6 +33,17 @@ from . import common
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
 
+# Non-default values from circlestone-labs/Anima-Base-v1.0-Diffusers config.json files; its VAE uses all defaults
+_TRANSFORMER_CONFIG = {"num_attention_heads": 16, "rope_scale": (1.0, 4.0, 4.0), "extra_pos_embed_type": None}
+_TEXT_ENCODER_CONFIG = {
+    "hidden_size": 1024,
+    "intermediate_size": 3072,
+    "num_hidden_layers": 28,
+    "num_attention_heads": 16,
+    "num_key_value_heads": 8,
+    "rope_parameters": {"rope_theta": 1000000.0, "rope_type": "default"},
+}
+
 
 def split_diffusion_state_dict(
     raw_sd: dict[str, torch.Tensor],
@@ -163,7 +174,7 @@ def load(
         common.load_safetensors(paths["diffusion_model"])
     )
     transformer = common.instantiate_and_load(
-        lambda: CosmosTransformer3DModel.from_config(str(config_dir / "transformer")),
+        lambda: CosmosTransformer3DModel(**_TRANSFORMER_CONFIG),
         transformer_sd,
         dtype,
         "Anima Transformer",
@@ -175,22 +186,23 @@ def load(
         "Anima Text Conditioner",
     )
 
-    te_cfg = Qwen3Config.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
     text_encoder = common.instantiate_and_load(
-        lambda: Qwen3Model(te_cfg),
+        lambda: Qwen3Model(Qwen3Config(**_TEXT_ENCODER_CONFIG)),
         adapt_qwen3_state_dict(common.load_safetensors(paths["text_encoder"])),
         dtype,
         "Anima Qwen3 Text Encoder",
     )
 
     vae = common.instantiate_and_load(
-        lambda: AutoencoderKLQwenImage.from_config(str(config_dir / "vae")),
+        AutoencoderKLQwenImage,
         adapt_qwen_image_vae_state_dict(common.load_safetensors(paths["vae"])),
         dtype,
         "Anima VAE",
     )
 
-    tokenizer = Qwen2Tokenizer.from_pretrained(str(config_dir / "text_encoder"), local_files_only=True)
+    tokenizer = Qwen2Tokenizer.from_pretrained(
+        str(config_dir / "text_encoder"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
+    )
     t5_tokenizer = T5TokenizerFast.from_pretrained(
         str(config_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
