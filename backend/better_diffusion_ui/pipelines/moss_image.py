@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from diffusers import AutoencoderKLFlux2
+from diffusers import AutoencoderKLFlux2, LTXEulerAncestralRFScheduler, UniPCMultistepScheduler
 from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
 from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
@@ -83,13 +83,50 @@ class MOSSImageERSDEScheduler(FlowMatchERSDEScheduler, MOSSImageScheduler):
     """ER-SDE on MOSS-Image's snapped sigma grid."""
 
 
-def _make_scheduler(sampler: str, shift: float, seed: int) -> MOSSImageScheduler:
-    if sampler == "ER SDE":
-        scheduler = MOSSImageERSDEScheduler(shift=shift)
-        # MOSSImagePipeline never passes its generator to step()
-        scheduler.generator = torch.Generator().manual_seed(seed)
+def _moss_sigmas(steps: int, shift: float) -> torch.Tensor:
+    grid = MOSSImageScheduler(shift=shift)
+    grid.set_timesteps(steps)
+    return grid.sigmas
+
+
+class MOSSImageUniPCScheduler(UniPCMultistepScheduler):
+    """UniPC on MOSS-Image's snapped sigma grid."""
+
+    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, **_: Any) -> None:
+        super().set_timesteps(device=device, sigmas=_moss_sigmas(num_inference_steps, self.config.shift)[:-1].numpy())
+        # UniPC truncates timesteps to int; the transformer is conditioned on the float value
+        self.timesteps = (self.sigmas[:-1] * self.config.num_train_timesteps).to(device)
+
+
+class MOSSImageEulerAncestralScheduler(LTXEulerAncestralRFScheduler):
+    """Euler ancestral (ComfyUI RF variant) on MOSS-Image's snapped sigma grid."""
+
+    generator: torch.Generator | None = None
+
+    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, **_: Any) -> None:
+        super().set_timesteps(device=device, sigmas=_moss_sigmas(num_inference_steps, self.config.shift))
+        # the terminal sigma 0 is not a model step
+        self.timesteps = self.timesteps[:-1]
+
+    def step(self, model_output: Any, timestep: Any, sample: Any, generator: Any = None, return_dict: bool = True) -> Any:
+        return super().step(model_output, timestep, sample, generator or self.generator, return_dict)
+
+
+def _make_scheduler(sampler: str, shift: float, seed: int) -> Any:
+    if sampler == "UniPC":
+        scheduler = MOSSImageUniPCScheduler(prediction_type="flow_prediction", use_flow_sigmas=True)
+        scheduler.register_to_config(shift=shift)
         return scheduler
-    return MOSSImageScheduler(shift=shift)
+    if sampler == "Euler a":
+        scheduler = MOSSImageEulerAncestralScheduler()
+        scheduler.register_to_config(shift=shift)
+    elif sampler == "ER SDE":
+        scheduler = MOSSImageERSDEScheduler(shift=shift)
+    else:
+        return MOSSImageScheduler(shift=shift)
+    # MOSSImagePipeline never passes its generator to step()
+    scheduler.generator = torch.Generator().manual_seed(seed)
+    return scheduler
 
 
 class MossImageRunner:

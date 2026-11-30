@@ -706,10 +706,17 @@ def test_every_listed_sampler_and_schedule_runs():
         for t in sched.timesteps:
             latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
         assert torch.isfinite(latents).all(), name
-    euler, er = (moss_image._make_scheduler(name, 5.0, seed=1) for name in ("Euler", "ER SDE"))
+    euler = moss_image._make_scheduler("Euler", 5.0, seed=1)
     euler.set_timesteps(20)
-    er.set_timesteps(20)
-    assert torch.equal(euler.sigmas, er.sigmas)
+    for name in models.MOSS_IMAGE_SAMPLERS:
+        sched = moss_image._make_scheduler(name, 5.0, seed=1)
+        sched.set_timesteps(20)
+        assert torch.allclose(sched.sigmas.cpu(), euler.sigmas, atol=1e-5), name
+        assert torch.allclose(sched.timesteps.float(), euler.timesteps, atol=1e-2), name
+        twin = moss_image._make_scheduler(name, 5.0, seed=1)
+        twin.set_timesteps(20)
+        t = sched.timesteps[0]
+        assert torch.equal(sched.step(sample, t, sample).prev_sample, twin.step(sample, t, sample).prev_sample), name
 
     # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
     s = 0.5

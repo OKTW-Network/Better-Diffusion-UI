@@ -39,7 +39,12 @@ ANIMA_SAMPLERS: dict[str, list[str]] = {
     "UniPC": ["Simple"],
 }
 # MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
-MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {"Euler": ["Simple"], "ER SDE": ["Simple"]}
+MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {
+    "Euler": ["Simple"],
+    "Euler a": ["Simple"],
+    "ER SDE": ["Simple"],
+    "UniPC": ["Simple"],
+}
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 # Pinned: the loader understands this snapshot's unsloth_prequant formats
