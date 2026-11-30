@@ -117,6 +117,7 @@ class DeviceInfo(BaseModel):
     hip: str | None
     xpu: str | None
     gpu: str | None
+    triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
 
 
 _pipe = None
@@ -136,7 +137,14 @@ def device_info() -> DeviceInfo:
         hip=torch.version.hip,
         xpu=getattr(torch.version, "xpu", None),
         gpu=gpu,
+        triton=_triton_available(),
     )
+
+
+def _triton_available() -> bool:
+    from torch.utils._triton import has_triton  # cached; checks the package and per-device backend support
+
+    return has_triton()
 
 
 def free_memory() -> None:
@@ -159,13 +167,14 @@ def _load(
     device = _device()
     s = settings.load()
     offload = s.cpu_offload
-    quant_matmul = s.torch_compile and s.quant_matmul
+    compile_ = s.torch_compile and _triton_available()
+    quant_matmul = compile_ and s.quant_matmul
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
         str(config_dir),
         offload,
-        s.torch_compile,
+        compile_,
         quant_matmul,
     )
     if _loaded_key == cache_key and _pipe is not None:
@@ -191,12 +200,12 @@ def _load(
 
     if on_status:
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""
-        suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if s.torch_compile else ""
+        suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if compile_ else ""
         on_status(f"Loading {arch.label}{suffix}…")
     pipe = pipelines.load_pipeline(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
     )
-    if s.torch_compile:
+    if compile_:
         if offload == "group":
             # every offloaded layer's hook breaks the graph, so each layer recompiles one shared hook function
             torch._dynamo.config.recompile_limit = torch._dynamo.config.accumulated_recompile_limit = 100_000

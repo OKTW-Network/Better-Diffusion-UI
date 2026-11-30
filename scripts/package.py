@@ -54,6 +54,9 @@ Better Diffusion UI - Windows 免安裝版
   setup.bat --gpu amd
   setup.bat --gpu intel
 
+若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile）：
+  setup.bat --no-triton
+
 若 AMD 架構偵測錯誤或有多張 AMD 顯示卡，可先設定環境變數再執行 setup.bat：
   set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
   setup.bat --gpu amd

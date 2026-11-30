@@ -16,6 +16,7 @@ torch and torchvision are not in uv.lock; they are installed per GPU vendor:
   (Arc A/B-Series discrete GPUs and Core Ultra integrated Arc graphics; latest Intel graphics driver recommended).
 
 Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
+Use --no-triton to skip (and remove) Triton; the app then disables torch.compile.
 """
 
 import argparse
@@ -60,6 +61,9 @@ SUPPORTED_INTEL_DEVICE_RANGES = (
     (0xB600, 0xB6FF),  # Arrow Lake / Xe2-lite variants
     (0xE200, 0xE2FF),  # Arc B-Series / Battlemage (BMG)
 )
+
+# triton-windows (NVIDIA / AMD extra) plus triton-xpu, a dependency of Intel's XPU torch
+TRITON_PACKAGES = ("triton-windows", "triton-xpu")
 
 ROOT = Path(__file__).resolve().parent
 UV = os.environ.get("UV", "uv")
@@ -340,7 +344,9 @@ def select_backend(choice: str) -> tuple[str, list]:
     )
 
 
-def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[str | Path]]:
+def build_install_commands(
+    root: Path, vendor: str, targets: list, triton: bool = True
+) -> list[list[str | Path]]:
     # Install locked packages first so shared deps (filelock etc.) already satisfy torch
     # and pip won't replace them with vendor-mirrored versions
     sync_cmd: list[str | Path] = ["sync", "--inexact", "--project", root]
@@ -359,7 +365,8 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision=={NVIDIA_TORCHVISION}",
             ]
         )
-        sync_cmd.extend(["--extra", "triton-windows"])
+        if triton:
+            sync_cmd.extend(["--extra", "triton-windows"])
         mod, label, attr = ("cuda", "CUDA", "cuda")
     elif vendor == "amd":
         extras = ",".join(f"device-{t}" for t in targets)
@@ -371,7 +378,8 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
                 f"torchvision[{extras}]=={AMD_TORCHVISION}",
             ]
         )
-        sync_cmd.extend(["--extra", "triton-windows"])
+        if triton:
+            sync_cmd.extend(["--extra", "triton-windows"])
         mod, label, attr = ("cuda", "HIP", "hip")
     elif vendor == "intel":
         # Exact sync removes triton-windows (and the triton-xpu it overwrote) left by an older install;
@@ -399,7 +407,10 @@ def build_install_commands(root: Path, vendor: str, targets: list) -> list[list[
         f"print('Devices:', [torch.{mod}.get_device_name(i) for i in range(torch.{mod}.device_count())])"
     )
     verify_cmd: list[str | Path] = ["run", "--no-sync", "--project", root, "python", "-c", verify_code]
-    return [sync_cmd, pip_cmd, verify_cmd]
+    if triton:
+        return [sync_cmd, pip_cmd, verify_cmd]
+    uninstall_cmd: list[str | Path] = ["pip", "uninstall", "--python", root / ".venv", *TRITON_PACKAGES]
+    return [sync_cmd, pip_cmd, uninstall_cmd, verify_cmd]
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -409,6 +420,11 @@ def main(argv: list[str] | None = None) -> None:
         choices=("auto", "nvidia", "amd", "intel"),
         default="auto",
         help="GPU vendor to install PyTorch for (default: auto-detect, preferring NVIDIA > AMD > Intel)",
+    )
+    parser.add_argument(
+        "--no-triton",
+        action="store_true",
+        help="Skip Triton (and remove an installed one); disables torch.compile",
     )
     args, _ = parser.parse_known_args(argv)
 
@@ -429,13 +445,16 @@ def main(argv: list[str] | None = None) -> None:
     elif targets:
         print("Detected Intel GPU(s):", "; ".join(_format_intel_gpu(g) for g in targets), flush=True)
 
-    step_labels = (
-        "[1/3] Installing Python dependencies...",
-        f"[2/3] Installing PyTorch for {vendor.upper()}...",
-        "[3/3] Verifying PyTorch and GPU...",
-    )
-    for label, cmd in zip(step_labels, build_install_commands(ROOT, vendor, targets), strict=True):
-        print(f"\n{label}", flush=True)
+    step_labels = [
+        "Installing Python dependencies...",
+        f"Installing PyTorch for {vendor.upper()}...",
+        "Verifying PyTorch and GPU...",
+    ]
+    if args.no_triton:
+        step_labels.insert(2, "Removing Triton...")
+    cmds = build_install_commands(ROOT, vendor, targets, triton=not args.no_triton)
+    for i, (label, cmd) in enumerate(zip(step_labels, cmds, strict=True), 1):
+        print(f"\n[{i}/{len(cmds)}] {label}", flush=True)
         run(*cmd)
 
     print("\nInstallation complete.", flush=True)

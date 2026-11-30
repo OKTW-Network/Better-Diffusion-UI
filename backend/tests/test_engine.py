@@ -269,6 +269,10 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     monkeypatch.setattr(pipelines, "compile_denoiser", lambda pipe, _device, qmm: compiled.append((pipe, qmm)))
     settings.save(settings.SystemSettings(cpu_offload="model", quant_matmul=True))
     assert engine._load(params) is third  # quant matmul alone is ignored without torch.compile
+    settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
+    monkeypatch.setattr(engine, "_triton_available", lambda: False)
+    assert engine._load(params) is third and compiled == []  # no Triton: compile settings are ignored
+    monkeypatch.setattr(engine, "_triton_available", lambda: True)
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
     fourth = engine._load(params)
     assert fourth is not third
@@ -921,7 +925,7 @@ def test_cli_ignores_unknown_args(monkeypatch):
     monkeypatch.setattr(
         engine,
         "device_info",
-        lambda: engine.DeviceInfo(torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None),
+        lambda: engine.DeviceInfo(torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, triton=False),
     )
 
     main.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])

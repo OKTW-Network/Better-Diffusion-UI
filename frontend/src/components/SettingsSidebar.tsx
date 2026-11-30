@@ -405,6 +405,8 @@ export function SettingsSidebar({
       : 'transition-all'
 
   const gpuName = deviceInfo?.gpu
+  const noTriton = deviceInfo?.triton === false
+  const torchCompile = systemSettings.torch_compile && !noTriton
   let backendLabel = '—'
   if (deviceInfo?.cuda) {
     backendLabel = `CUDA ${deviceInfo.cuda}`
@@ -1131,8 +1133,8 @@ export function SettingsSidebar({
                 </Label>
                 <Switch
                   id={`${id}-torch-compile`}
-                  checked={systemSettings.torch_compile}
-                  disabled={settingsDisabled}
+                  checked={torchCompile}
+                  disabled={settingsDisabled || noTriton}
                   onCheckedChange={(checked) =>
                     onSystemSettingsChange({ ...systemSettings, torch_compile: checked })
                   }
@@ -1141,6 +1143,7 @@ export function SettingsSidebar({
               <p className="text-[11px] text-muted-foreground">
                 Compile the model into optimized GPU code for faster generation. The first image at
                 each size is slower while it compiles
+                {noTriton && '. Unavailable: Triton is not installed or does not support this GPU'}
               </p>
             </section>
 
@@ -1151,8 +1154,8 @@ export function SettingsSidebar({
                 </Label>
                 <Switch
                   id={`${id}-quant-matmul`}
-                  checked={systemSettings.torch_compile && systemSettings.quant_matmul}
-                  disabled={settingsDisabled || !systemSettings.torch_compile}
+                  checked={torchCompile && systemSettings.quant_matmul}
+                  disabled={settingsDisabled || !torchCompile}
                   onCheckedChange={(checked) =>
                     onSystemSettingsChange({ ...systemSettings, quant_matmul: checked })
                   }

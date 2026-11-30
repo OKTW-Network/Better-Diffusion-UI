@@ -268,6 +268,11 @@ export interface components {
             xpu: string | null;
             /** Gpu */
             gpu: string | null;
+            /**
+             * Triton
+             * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
+             */
+            triton: boolean;
         };
         /**
          * GenerateParams

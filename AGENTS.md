@@ -37,6 +37,7 @@ When `frontend/dist` exists, FastAPI serves it directly on the single backend po
   - AMD: AMD ROCm 10.2.0 (`whl-next`) + `triton-windows` extra
   - Intel: PyTorch XPU (`xpu`, pinned to `2.14.1+xpu` to avoid Arc Alchemist crash) + bundled `triton-xpu`
 - `triton-windows` and `triton-xpu` share the `triton/` package directory and cannot coexist.
+- `--no-triton` skips the Triton extra and uninstalls any Triton package; at runtime `engine._triton_available()` (torch's `has_triton()`) gates torch.compile / INT8-FP8 matmul and is exposed as `triton` in `/api/health` so the UI disables those switches.
 - Override GPU detection with `--gpu nvidia|amd|intel` (auto priority: NVIDIA > AMD > Intel) or `ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201`.
 - **`uv sync` and `uv remove` remove `torch`, `torchvision`, and Triton** (keeping only locked packages). Re-run `install_torch.py` afterward, or use `uv sync --inexact`. `uv run` and `uv add` are unaffected.
 

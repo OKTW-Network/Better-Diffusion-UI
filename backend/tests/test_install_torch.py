@@ -189,3 +189,13 @@ def test_main_ignores_unknown_args(monkeypatch):
 
     install_torch.main(["--host", "0.0.0.0", "--gpu", "intel", "--port", "9000"])
     assert seen == ["intel"]
+
+
+@pytest.mark.parametrize("vendor, targets", [("nvidia", []), ("amd", ["gfx1201"]), ("intel", [])])
+def test_no_triton_skips_extra_and_removes_triton(vendor, targets):
+    root = Path("app")
+    with_triton = install_torch.build_install_commands(root, vendor, targets)
+    sync, _, uninstall, _ = install_torch.build_install_commands(root, vendor, targets, triton=False)
+    assert ("triton-windows" in with_triton[0]) == (vendor != "intel")
+    assert "triton-windows" not in sync
+    assert uninstall[:2] == ["pip", "uninstall"] and set(install_torch.TRITON_PACKAGES) <= set(uninstall)
