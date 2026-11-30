@@ -1,23 +1,36 @@
-import { Fragment, useId } from 'react'
+import { Fragment, useId, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
   Dices,
   Moon,
+  Power,
   RefreshCw,
   Settings,
   SlidersHorizontal,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react'
-import type {
-  ArchitectureInfo,
-  CpuOffloadMode,
-  DeviceInfo,
-  GenerateParams,
-  ModelsCatalog,
-  SystemSettings,
+import {
+  collectGarbage,
+  shutdownServer,
+  type ArchitectureInfo,
+  type CpuOffloadMode,
+  type DeviceInfo,
+  type GenerateParams,
+  type ModelsCatalog,
+  type SystemSettings,
 } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -178,7 +191,13 @@ export function SettingsSidebar({
   className,
 }: SettingsSidebarProps) {
   const id = useId()
-  const hl = (field: string) =>
+  const [confirmShutdown, setConfirmShutdown] = useState(false)
+  const gcMutation = useMutation({ mutationFn: collectGarbage })
+  const shutdownMutation = useMutation({
+    mutationFn: shutdownServer,
+    onSettled: () => setConfirmShutdown(false),
+  })
+  const hl =(field: string) =>
     highlightedField === field || highlightedField === 'all'
       ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-all'
       : 'transition-all'
@@ -799,6 +818,79 @@ export function SettingsSidebar({
                 </div>
               </div>
             </section>
+
+            <section className="grid gap-1.5">
+              <span className="text-xs text-muted-foreground">Server</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={gcMutation.isPending || shutdownMutation.isSuccess}
+                  onClick={() => gcMutation.mutate()}
+                  title="Run garbage collection and release cached GPU / pinned memory"
+                >
+                  <Trash2 />
+                  {gcMutation.isPending ? 'Freeing…' : 'Free Memory'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={shutdownMutation.isPending || shutdownMutation.isSuccess}
+                  onClick={() => setConfirmShutdown(true)}
+                >
+                  <Power />
+                  Shut Down
+                </Button>
+              </div>
+              {gcMutation.isSuccess && !shutdownMutation.isSuccess && (
+                <p className="text-[11px] text-muted-foreground">Unused memory released</p>
+              )}
+              {shutdownMutation.isSuccess && (
+                <p className="text-[11px] text-muted-foreground">Server stopped</p>
+              )}
+              {(gcMutation.error ?? shutdownMutation.error) && (
+                <p className="text-[11px] text-destructive">
+                  {String(gcMutation.error ?? shutdownMutation.error)}
+                </p>
+              )}
+            </section>
+
+            <Dialog
+              open={confirmShutdown}
+              onOpenChange={(open) => {
+                if (!open && !shutdownMutation.isPending) setConfirmShutdown(false)
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Shut down server?</DialogTitle>
+                  <DialogDescription>
+                    Running and queued jobs will be cancelled. You will need to start the server
+                    again to keep using the UI.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={shutdownMutation.isPending}
+                    onClick={() => setConfirmShutdown(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={shutdownMutation.isPending}
+                    onClick={() => shutdownMutation.mutate()}
+                  >
+                    {shutdownMutation.isPending ? 'Shutting down…' : 'Shut Down'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </Fragment>
         )}
       </div>

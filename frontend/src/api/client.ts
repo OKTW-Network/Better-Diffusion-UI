@@ -27,6 +27,8 @@ export const updateSettings = (s: SystemSettings) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(s),
   })
+export const collectGarbage = () => api<void>('/gc', { method: 'POST' })
+export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')
 export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })

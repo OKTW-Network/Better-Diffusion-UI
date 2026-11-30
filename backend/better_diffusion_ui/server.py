@@ -6,7 +6,7 @@ import stat
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
@@ -51,6 +51,22 @@ def get_settings() -> settings.SystemSettings:
 @app.put("/api/settings")
 def update_settings(body: settings.SystemSettings) -> settings.SystemSettings:
     return settings.save(body)
+
+
+@app.post("/api/gc", status_code=204)
+def collect_garbage() -> None:
+    engine.free_memory()
+
+
+# DELETE, not POST: a cross-site page cannot send it without a CORS preflight, which this app never allows
+@app.delete("/api/server", status_code=204)
+def shutdown_server(request: Request) -> None:
+    srv = getattr(request.app.state, "uvicorn_server", None)
+    if srv is None:
+        raise HTTPException(503, "shutdown is only available when started via better-diffusion-ui")
+    for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
+        job.cancel = True
+    srv.should_exit = True
 
 
 @app.get("/api/models")

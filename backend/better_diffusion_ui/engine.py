@@ -115,6 +115,13 @@ def device_info() -> DeviceInfo:
     )
 
 
+def free_memory() -> None:
+    gc.collect()
+    if torch.accelerator.is_available():
+        torch.accelerator.empty_cache()
+        torch.accelerator.empty_host_cache()  # group offload's pinned RAM, shown as shared GPU memory
+
+
 def _load(
     p: GenerateParams,
     on_status: Callable[[str], None] | None = None,
@@ -145,10 +152,7 @@ def _load(
 
     # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
     _pipe = _loaded_key = None
-    gc.collect()
-    if torch.accelerator.is_available():
-        torch.accelerator.empty_cache()
-        torch.accelerator.empty_host_cache()  # group offload's pinned RAM, shown as shared GPU memory
+    free_memory()
 
     paths = model_downloads.ensure_components(
         p.architecture, p.components, on_status=on_status, cancelled=cancelled, on_progress=on_progress
