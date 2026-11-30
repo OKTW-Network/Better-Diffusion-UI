@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from . import MODELS
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
-CpuOffloadMode = Literal["off", "model", "sequential"]
+CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 SDXL_SAMPLERS: tuple[str, ...] = ("Euler a", "Euler", "DPM++ 2M Karras")
 DEFAULT_SDXL_SAMPLER = "Euler a"
 

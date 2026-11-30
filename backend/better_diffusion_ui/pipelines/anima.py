@@ -110,6 +110,9 @@ def _apply_offload(
             _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
             hooks.append(prev_hook)
         return hooks
+    if offload == "group":
+        common.apply_group_offload(pipe, exec_device)
+        return []
 
     for name in _OFFLOAD_ORDER:
         mod = getattr(pipe, name, None)

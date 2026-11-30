@@ -342,7 +342,7 @@ export interface components {
              * @default off
              * @enum {string}
              */
-            cpu_offload: "off" | "model" | "sequential";
+            cpu_offload: "off" | "model" | "group" | "sequential";
             /**
              * Vae Tiling
              * @default true

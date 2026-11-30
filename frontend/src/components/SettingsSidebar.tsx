@@ -138,6 +138,11 @@ const CPU_OFFLOAD_OPTIONS: Array<{
     description: 'Move one component to GPU at a time',
   },
   {
+    value: 'group',
+    label: 'Group CPU Offload',
+    description: 'Offload layers with async prefetch (low VRAM, faster than sequential)',
+  },
+  {
     value: 'sequential',
     label: 'Sequential CPU Offload',
     description: 'Offload individual layers (lowest VRAM, slowest)',

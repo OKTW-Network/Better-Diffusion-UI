@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 import torch
 from accelerate import init_empty_weights
+from diffusers.hooks import apply_group_offloading
 from PIL import Image
 from safetensors import safe_open
 
@@ -91,8 +92,22 @@ def apply_diffusion_pipeline_offload(
         pipe.enable_model_cpu_offload(device=device)
     elif offload == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
         pipe.enable_sequential_cpu_offload(device=device)
+    elif offload == "group":
+        apply_group_offload(pipe, torch.device(device))
     else:
         pipe.to(device)
+
+
+def apply_group_offload(pipe: Any, device: torch.device) -> None:
+    """Per-layer offload from pinned RAM, prefetching the next layer on a side stream while this one runs."""
+    for name, mod in pipe.components.items():
+        if not isinstance(mod, torch.nn.Module):
+            continue
+        if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
+            mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
+        else:
+            # leaf_level, since block_level only splits top-level ModuleLists and keeps CLIP / VAE whole
+            apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)
 
 
 def set_vae_tiling(vae: Any, tile: int | None) -> None:

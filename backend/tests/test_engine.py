@@ -60,6 +60,16 @@ def test_set_vae_tiling():
     assert (qwen.tile_sample_min_height, qwen.tile_sample_stride_width) == (512, 384)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="group offload needs a CUDA stream")
+def test_group_offload_fp16_vae_upcast():
+    from diffusers import AutoencoderKL
+
+    vae = AutoencoderKL(block_out_channels=(32, 32), norm_num_groups=32).to(torch.float16)
+    common.apply_group_offload(SimpleNamespace(components={"vae": vae}), torch.device("cuda"))
+    vae.to(dtype=torch.float32)  # StableDiffusionXLPipeline.upcast_vae on fp16-only GPUs
+    vae.decode(torch.randn(1, 4, 8, 8, device="cuda"))
+
+
 def test_anima_offload_and_runner_cleanup():
     class CompositeModule(torch.nn.Sequential):
         @property
