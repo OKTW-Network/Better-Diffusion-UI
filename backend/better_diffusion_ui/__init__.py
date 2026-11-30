@@ -14,6 +14,8 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 # the user DB (~/.miopen), so turn off both lookups instead of letting them fail with a warning every run
 os.environ.setdefault("MIOPEN_DEBUG_DISABLE_SYSTEM_DB", "1")
 os.environ.setdefault("MIOPEN_DEBUG_LGBM_PCFG", "0")
+# Triton 3.9 warns when this is unset; adopt the 3.10 default (fusion off) now
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "0")
 
 # diffusers 0.43 always passes the deprecated local_dir_use_symlinks to hf_hub_download; nothing to fix on our side
 warnings.filterwarnings("ignore", "The `local_dir_use_symlinks` argument is deprecated", UserWarning)
