@@ -31,6 +31,7 @@ from transformers import (
 
 from .. import models
 from . import common
+from .schedulers import FlowMatchERSDEScheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
 
@@ -122,15 +123,19 @@ def _apply_offload(
     return []
 
 
-def _make_scheduler(sampler: str, schedule: str, shift: float):
+def _make_scheduler(sampler: str, schedule: str, shift: float, seed: int = 0):
     # Anima's set-timesteps block always passes custom sigmas, so only schedulers accepting them work
     if sampler == "UniPC":
         return UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=shift)
-    return FlowMatchEulerDiscreteScheduler(
+    scheduler = (FlowMatchERSDEScheduler if sampler == "ER SDE" else FlowMatchEulerDiscreteScheduler)(
         shift=shift,
         use_karras_sigmas=schedule == "Karras",
         use_exponential_sigmas=schedule == "Exponential",
     )
+    if isinstance(scheduler, FlowMatchERSDEScheduler):
+        # the modular pipeline never passes its generator to step()
+        scheduler.generator = torch.Generator().manual_seed(seed)
+    return scheduler
 
 
 class AnimaRunner:
@@ -152,7 +157,7 @@ class AnimaRunner:
     ) -> tuple[Image.Image, str]:
         self.pipe.update_components(
             guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
-            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift),
+            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift, p.seed),
         )
         try:
             with common.track_scheduler_steps(

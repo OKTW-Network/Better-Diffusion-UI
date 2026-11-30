@@ -70,7 +70,8 @@ def test_rejects_unsafe_paths_and_invalid_params():
     assert (sdxl_default.clip_skip, sdxl_default.prediction, sdxl_default.shift) == (2, "auto", None)
 
     moss = engine.GenerateParams(architecture="moss_image", prompt="cat", clip_skip=1, slg_layers=[24])
-    assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip, moss.scheduler) == (5.0, [22], [24], None, None)
+    assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip) == (5.0, [22], [24], None)
+    assert (moss.sampler, moss.scheduler) == ("Euler", "Simple")
 
     with pytest.raises(ValueError, match="does not support sampler"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="DPM++ 2M Karras")
@@ -78,8 +79,8 @@ def test_rejects_unsafe_paths_and_invalid_params():
     with pytest.raises(ValueError, match="does not support schedule type"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Euler a", scheduler="Karras")
 
-    with pytest.raises(ValueError, match="does not support custom samplers"):
-        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="Euler")
+    with pytest.raises(ValueError, match="does not support sampler"):
+        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M")
 
     with pytest.raises(ValueError, match="skip_layer_start"):
         engine.GenerateParams(architecture="moss_image", prompt="cat", skip_layer_start=0.8, skip_layer_stop=0.2)
@@ -527,13 +528,14 @@ class _DummyScheduler:
 
 class _DummyMossPipe:
     def __init__(self):
-        self.scheduler = _DummyScheduler()
+        self.scheduler = None
         self.last_kwargs = None
 
     def __call__(self, **kwargs):
         self.last_kwargs = kwargs
         latents = torch.zeros(1)
-        for t in range(kwargs["num_inference_steps"]):
+        self.scheduler.set_timesteps(kwargs["num_inference_steps"])
+        for t in self.scheduler.timesteps:
             latents = self.scheduler.step(latents, t, latents, return_dict=False)[0]
         return type("Out", (), {"images": [latents]})()
 
@@ -577,18 +579,18 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     steps: list[int] = []
     _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
     assert steps == [1, 2, 3]
-    assert sampler == "_DummyScheduler"
+    assert sampler == "Euler"
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"
-    assert pipe.scheduler.config == {"shift": 2.5}
+    assert pipe.scheduler.config.shift == 2.5
     assert (pipe.last_kwargs["uncond_skip_layers"], pipe.last_kwargs["slg_layers"]) == ([22], [24])
-    assert pipe.scheduler.step.__func__ is orig_step_func
+    assert pipe.scheduler.step.__func__ is moss_image.MOSSImageScheduler.step
 
     cancel_steps: list[int] = []
     with pytest.raises(InterruptedError):
         runner.generate(params, on_step=cancel_steps.append, cancelled=lambda: len(cancel_steps) >= 2)
     assert cancel_steps == [1, 2]
-    assert pipe.scheduler.step.__func__ is orig_step_func
+    assert pipe.scheduler.step.__func__ is moss_image.MOSSImageScheduler.step
 
     anima_pipe = _DummyAnimaPipe()
     anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
@@ -598,7 +600,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
         anima_params, on_step=anima_steps.append, cancelled=lambda: False
     )
     assert anima_steps == [1, 2]
-    assert anima_sampler == "Euler"
+    assert anima_sampler == "ER SDE"
     assert anima_pipe.updated["guider"].guidance_scale == 4.5
     anima_sched = anima_pipe.updated["scheduler"]
     assert (anima_sched.config.shift, anima_sched.config.use_karras_sigmas) == (3.0, True)

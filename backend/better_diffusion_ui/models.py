@@ -25,6 +25,7 @@ SDXL_SAMPLERS: dict[str, list[str]] = {
     "DPM++ 2M": _SIGMA_SCHEDULES,
     "DPM++ 2M SDE": _SIGMA_SCHEDULES,
     "DPM++ 3M SDE": _SIGMA_SCHEDULES,
+    "ER SDE": _SIGMA_SCHEDULES,
     "UniPC": _SIGMA_SCHEDULES,
     "DDIM": _SPACING_SCHEDULES,
     "LCM": ["Automatic"],
@@ -34,8 +35,11 @@ DEFAULT_SDXL_SAMPLER = "Euler a"
 SDXL_NO_V_PRED_SAMPLERS = ["Heun", "DPM2"]
 ANIMA_SAMPLERS: dict[str, list[str]] = {
     "Euler": ["Simple", "Karras", "Exponential"],
+    "ER SDE": ["Simple", "Karras", "Exponential"],
     "UniPC": ["Simple"],
 }
+# MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
+MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {"Euler": ["Simple"], "ER SDE": ["Simple"]}
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 # Pinned: the loader understands this snapshot's unsloth_prequant formats
@@ -328,7 +332,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("anima", "vae", "VAE (Qwen-Image)", "anima/vae"),
         ],
         samplers=list(ANIMA_SAMPLERS),
-        default_sampler="Euler",
+        default_sampler="ER SDE",
         schedulers=ANIMA_SAMPLERS,
         defaults=SamplingOptions(shift=3.0),
     ),
@@ -344,6 +348,9 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("moss_image", "text_encoder", "Text Encoder (Qwen3.5-9B)", "moss_image/text_encoder"),
             _slot("moss_image", "vae", "VAE (FLUX.2)", "moss_image/vae"),
         ],
+        samplers=list(MOSS_IMAGE_SAMPLERS),
+        default_sampler="Euler",
+        schedulers=MOSS_IMAGE_SAMPLERS,
         defaults=SamplingOptions(
             shift=5.0,
             skip_layers=[22],

@@ -11,6 +11,7 @@ from diffusers import (
     EulerDiscreteScheduler,
     HeunDiscreteScheduler,
 )
+from diffusers.modular_pipelines.anima.before_denoise import retrieve_timesteps
 from PIL import Image
 
 from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, server, settings, store
@@ -150,14 +151,15 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
 
     class DummyMossPipe:
         def __init__(self):
-            self.scheduler = _DummyScheduler()
+            self.scheduler = None
             self.free_calls = 0
 
         def maybe_free_model_hooks(self):
             self.free_calls += 1
 
         def __call__(self, **kwargs):
-            self.scheduler.step(torch.zeros(1), 0, torch.zeros(1), return_dict=False)
+            self.scheduler.set_timesteps(kwargs["num_inference_steps"])
+            self.scheduler.step(torch.zeros(1), self.scheduler.timesteps[0], torch.zeros(1), return_dict=False)
             return type("Out", (), {"images": [object()]})()
 
     moss_pipe = DummyMossPipe()
@@ -696,11 +698,43 @@ def test_every_listed_sampler_and_schedule_runs():
                 latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
             assert torch.isfinite(latents).all(), (name, schedule)
 
-    moss = moss_image.MOSSImageScheduler()
-    moss.register_to_config(shift=2.0)
-    moss.set_timesteps(4)
-    assert moss.config.shift == 2.0
-    assert len(moss.timesteps) > 0
+    for name in models.MOSS_IMAGE_SAMPLERS:
+        sched = moss_image._make_scheduler(name, 2.0, seed=1)
+        sched.set_timesteps(4)
+        assert sched.config.shift == 2.0
+        latents = sample
+        for t in sched.timesteps:
+            latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
+        assert torch.isfinite(latents).all(), name
+    euler, er = (moss_image._make_scheduler(name, 5.0, seed=1) for name in ("Euler", "ER SDE"))
+    euler.set_timesteps(20)
+    er.set_timesteps(20)
+    assert torch.equal(euler.sigmas, er.sigmas)
+
+    # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
+    s = 0.5
+    flow = anima._make_scheduler("ER SDE", "Simple", 3.0)
+    retrieve_timesteps(flow, sigmas=np.linspace(1.0, 1 / 30, 30))
+    cases = [(flow, "flow", lambda sigma: 1 - sigma)]
+    for v_pred in (False, True):
+        sched = sdxl._make_scheduler("ER SDE", v_pred=v_pred)
+        sched.set_timesteps(30)
+        cases.append((sched, sched.config.prediction_type, lambda sigma: 1.0))
+    for sched, kind, alpha in cases:
+        gen = torch.Generator().manual_seed(1)
+        sigmas = sched.sigmas.tolist()
+        marginal_std = [(alpha(sigma) ** 2 * s**2 + sigma**2) ** 0.5 for sigma in sigmas]
+        latents = torch.randn(1, 1, 256, 256, generator=gen) * marginal_std[0]
+        # the last step returns the posterior mean, whose std is below s by design
+        for i, t in enumerate(sched.timesteps[:-1]):
+            sigma = sigmas[i]
+            x0 = alpha(sigma) * s**2 / marginal_std[i] ** 2 * latents
+            if kind == "v_prediction":
+                output = (latents / (sigma**2 + 1) - x0) * (sigma**2 + 1) ** 0.5 / sigma
+            else:
+                output = (latents - x0) / sigma
+            latents = sched.step(output, t, latents, generator=gen).prev_sample
+            assert latents.std().item() == pytest.approx(marginal_std[i + 1], rel=0.03), (kind, i)
 
 
 def _run_sync(coro):

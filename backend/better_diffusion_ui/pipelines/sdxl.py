@@ -37,6 +37,7 @@ from transformers import (
 
 from .. import models
 from . import common
+from .schedulers import ERSDEScheduler
 
 # Non-default values from stabilityai/stable-diffusion-xl-base-1.0 config.json files
 _UNET_CONFIG = {
@@ -300,6 +301,7 @@ _SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
     "DPM++ 2M": (DPMSolverMultistepScheduler, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
     "DPM++ 2M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2}),
     "DPM++ 3M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
+    "ER SDE": (ERSDEScheduler, {}),
     "UniPC": (UniPCMultistepScheduler, {}),
     "DDIM": (DDIMScheduler, {}),
     "LCM": (LCMScheduler, {}),

@@ -19,6 +19,7 @@ from ..vendor.pipeline_moss_image import (
     MOSSImageTransformer,
 )
 from . import common
+from .schedulers import FlowMatchERSDEScheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
 # Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
@@ -78,6 +79,19 @@ def adapt_llm_text_encoder_state_dict(
     return adapted
 
 
+class MOSSImageERSDEScheduler(FlowMatchERSDEScheduler, MOSSImageScheduler):
+    """ER-SDE on MOSS-Image's snapped sigma grid."""
+
+
+def _make_scheduler(sampler: str, shift: float, seed: int) -> MOSSImageScheduler:
+    if sampler == "ER SDE":
+        scheduler = MOSSImageERSDEScheduler(shift=shift)
+        # MOSSImagePipeline never passes its generator to step()
+        scheduler.generator = torch.Generator().manual_seed(seed)
+        return scheduler
+    return MOSSImageScheduler(shift=shift)
+
+
 class MossImageRunner:
     """Adapter around MOSSImagePipeline adding step progress/cancel via scheduler.step."""
 
@@ -94,7 +108,7 @@ class MossImageRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[Image.Image, str]:
-        self.pipe.scheduler.register_to_config(shift=p.shift)
+        self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, p.seed)
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,
@@ -124,7 +138,7 @@ class MossImageRunner:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise
-        return image, type(self.pipe.scheduler).__name__
+        return image, p.sampler
 
 
 def load(
