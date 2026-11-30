@@ -146,10 +146,9 @@ def _load(
     # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
     _pipe = _loaded_key = None
     gc.collect()
-    if device == "cuda" and torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    elif device == "xpu" and _xpu_available():
-        torch.xpu.empty_cache()
+    if torch.accelerator.is_available():
+        torch.accelerator.empty_cache()
+        torch.accelerator.empty_host_cache()  # group offload's pinned RAM, shown as shared GPU memory
 
     paths = model_downloads.ensure_components(
         p.architecture, p.components, on_status=on_status, cancelled=cancelled, on_progress=on_progress
@@ -170,6 +169,9 @@ def _load(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
     )
     if s.torch_compile:
+        if offload == "group":
+            # every offloaded layer's hook breaks the graph, so each layer recompiles one shared hook function
+            torch._dynamo.config.recompile_limit = torch._dynamo.config.accumulated_recompile_limit = 100_000
         pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
     return _pipe

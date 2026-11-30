@@ -105,6 +105,11 @@ def apply_group_offload(pipe: Any, device: torch.device) -> None:
             continue
         if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
             mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
+        elif name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
+            # per decoder layer, since Qwen3.5's linear attention reads conv1d.weight without calling conv1d
+            apply_group_offloading(
+                mod, device, offload_type="block_level", num_blocks_per_group=1, use_stream=True, record_stream=True
+            )
         else:
             # leaf_level, since block_level only splits top-level ModuleLists and keeps CLIP / VAE whole
             apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)

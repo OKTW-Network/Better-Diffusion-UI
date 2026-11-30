@@ -271,6 +271,11 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
     fifth = engine._load(params)
     assert compiled == [(fourth, False), (fifth, True)]
+    monkeypatch.setattr(torch._dynamo.config, "recompile_limit", 8)
+    monkeypatch.setattr(torch._dynamo.config, "accumulated_recompile_limit", 256)
+    settings.save(settings.SystemSettings(cpu_offload="group", torch_compile=True))
+    engine._load(params)
+    assert len(compiled) == 3 and torch._dynamo.config.recompile_limit > 1000  # one recompile per offloaded layer
 
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
