@@ -5,7 +5,7 @@
 ## 功能特色
 
 - **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`；SDXL 支援長提示詞與取樣器切換（`Euler a`、`Euler`、`DPM++ 2M Karras`）。
-- **自動下載或自訂模型**：選擇預設權重後按下 Generate 會自動下載缺少的模型與設定檔（支援斷點續傳）；也可自行放入 `.safetensors` 檔案替換任一元件。
+- **自動下載或自訂模型**：選擇預設權重後按下 Generate 會自動下載缺少的模型與設定檔（支援斷點續傳）；也可自行放入 `.safetensors` 檔案替換任一元件，包含 FP8 / INT8 / W4A8 等[量化模型](#量化模型)。
 - **即時進度與預覽**：生成時即時顯示下載進度、生成步數與去噪預覽，可隨時取消。
 - **桌機與手機皆好用**：支援深色／淺色模式、可收合／展開的懸浮提示詞列（`Ctrl + Enter` 觸發生成）、常用比例尺寸預設，並在重整頁面時保留當次設定。
 - **歷史圖庫與參數還原**：生成的 PNG 內嵌生成參數（相容 A1111 格式）；點擊歷史圖片可開啟檢視器（支援鍵盤 `←` / `→` / `Esc`），一鍵套用單項或全部參數，右鍵可刪除圖片。
@@ -61,3 +61,19 @@ setup.bat --gpu amd
 | **SDXL (Split)** | `data/models/sdxl/` | `unet/`、`text_encoder/`（CLIP-L）、`text_encoder_2/`（CLIP-G）、`vae/`（與 SDXL 共用目錄） |
 | **Anima** | `data/models/anima/` | `transformer/`、`text_encoder/`（Qwen3-0.6B）、`vae/`（Qwen-Image VAE） |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE） |
+
+## 量化模型
+
+量化過的 `.safetensors` 放進對應的元件資料夾即可選用，任何元件（diffusion model、text encoder）都適用，格式會自動辨識。量化層會以量化狀態留在記憶體中、運算時才還原成 bf16 / fp16，因此能**減少 RAM 與 VRAM 用量，但生成速度會比 bf16 / fp16 慢**（每次運算都要還原權重，ConvRot 格式最明顯）。
+
+| 來源 | 支援的格式 |
+| --- | --- |
+| **ComfyUI**（每層帶 `comfy_quant` 標記） | `float8_e4m3fn`、`float8_e5m2`、`int8_tensorwise`（含 ConvRot）、`convrot_w4a4`、`asym_w4a8_int8`、`w3a8_int8`、`w5a8_int8`、`w6a8_int8` |
+| **ComfyUI 舊版** | `scaled_fp8` 檔、`_quantization_metadata` 檔頭 |
+| **Unsloth**（torchao 格式，例如 [`unsloth/MOSS-Image-SFT-FP8`](https://huggingface.co/unsloth/MOSS-Image-SFT-FP8)） | FP8、INT8、INT8-ConvRot（MOSS-Image 的 SFT / Base 與 text encoder 可直接從元件選單自動下載） |
+
+不支援：
+
+- `nvfp4`、`mxfp8`、其他 torchao 量化型別（例如 int4）：載入時會顯示錯誤。
+- GGUF（`.gguf`）、bitsandbytes、compressed-tensors（vLLM / llm-compressor）等格式：無法使用。
+- 沒有 scale 也沒有量化標記的純 FP8 檔可以載入，但會在載入時轉回 bf16 / fp16，不會節省記憶體。

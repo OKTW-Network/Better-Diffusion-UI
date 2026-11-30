@@ -17,6 +17,11 @@ SDXL_SAMPLERS: tuple[str, ...] = ("Euler a", "Euler", "DPM++ 2M Karras")
 DEFAULT_SDXL_SAMPLER = "Euler a"
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
+# Pinned: the loader understands this snapshot's unsloth_prequant formats
+UNSLOTH_MOSS_REVISIONS = {
+    "SFT": "8fb0d8c3a126cfd1406acaf96698dbfe9d99b680",
+    "Base": "599ababd2e98f69839d83bbeb1dc81bb2cc63996",
+}
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
 
@@ -171,12 +176,29 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             repo_id="OpenMOSS-Team/MOSS-Image-Base",
             repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
         ),
+        *(
+            DefaultWeightSource(
+                filename=f"MOSS-Image-{variant}-{scheme}.safetensors",
+                repo_id=f"unsloth/MOSS-Image-{variant}-FP8",
+                repo_file=f"MOSS-Image-{variant}-{scheme}.safetensors",
+                revision=UNSLOTH_MOSS_REVISIONS[variant],
+            )
+            for variant in ("SFT", "Base")
+            for scheme in ("INT8-ConvRot", "INT8", "FP8")
+        ),
     ),
     ("moss_image", "text_encoder"): (
         DefaultWeightSource(
             filename="qwen3.5_9b_bf16/model-00001-of-00004.safetensors",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="text_encoder/model.safetensors.index.json",
+        ),
+        # Base and SFT share a byte-identical text encoder, so Unsloth publishes it once
+        DefaultWeightSource(
+            filename="MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors",
+            repo_id="unsloth/MOSS-Image-SFT-FP8",
+            repo_file="MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors",
+            revision=UNSLOTH_MOSS_REVISIONS["SFT"],
         ),
     ),
     ("moss_image", "vae"): (

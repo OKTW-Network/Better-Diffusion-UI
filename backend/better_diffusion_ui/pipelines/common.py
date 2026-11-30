@@ -10,9 +10,10 @@ from typing import Any, Protocol
 import torch
 from accelerate import init_empty_weights
 from PIL import Image
-from safetensors.torch import load_file
+from safetensors import safe_open
 
 from .. import models
+from . import quant
 
 
 class PipelineRunner(Protocol):
@@ -31,12 +32,15 @@ class PipelineRunner(Protocol):
     ) -> tuple[Image.Image, str]: ...
 
 
-def load_safetensors(path: Path) -> dict[str, torch.Tensor]:
-    """Load one .safetensors file or all shards of a sharded checkpoint onto CPU."""
-    state_dict: dict[str, torch.Tensor] = {}
+def load_safetensors(path: Path) -> dict[str, Any]:
+    """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
+    state_dict: dict[str, Any] = {}
+    metadata: dict[str, str] = {}
     for shard in models.shard_paths(path):
-        state_dict.update(load_file(str(shard), device="cpu"))
-    return state_dict
+        with safe_open(str(shard), "pt", device="cpu") as f:
+            metadata.update(f.metadata() or {})
+            state_dict.update({k: f.get_tensor(k) for k in f.keys()})
+    return quant.group_quantized_layers(state_dict, metadata)
 
 
 def strip_any_prefix(key: str, prefixes: tuple[str, ...]) -> str:
@@ -57,6 +61,9 @@ def instantiate_and_load(
     with init_empty_weights():
         model = model_factory()
     sd = state_dict(model) if callable(state_dict) else state_dict
+    keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
+    keep = lambda name: any(k in name.split(".") for k in keep_fp32)  # noqa: E731
+    swapped = quant.install_quantized_layers(model, sd, lambda name: torch.float32 if keep(name) else dtype)
     model.load_state_dict(sd, strict=False, assign=True)
     if hasattr(model, "tie_weights"):
         model.tie_weights()
@@ -67,11 +74,12 @@ def instantiate_and_load(
         raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")
 
     # diffusers' ModelMixin.to() warns on every dtype cast, so honor _keep_in_fp32_modules here instead
-    keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
     for name, tensor in [*model.named_parameters(), *model.named_buffers()]:
+        module, _, attr = name.rpartition(".")
+        if module in swapped and attr != "bias":
+            continue  # quantized storage and its scales stay as loaded
         if tensor.is_floating_point():
-            keep = any(k in name.split(".") for k in keep_fp32)
-            tensor.data = tensor.data.to(torch.float32 if keep else dtype)
+            tensor.data = tensor.data.to(torch.float32 if keep(name) else dtype)
     return model
 
 
