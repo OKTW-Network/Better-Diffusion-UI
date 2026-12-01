@@ -8,6 +8,7 @@ import {
   deleteImage,
   getHealth,
   getImages,
+  getJob,
   getModels,
   getSettings,
   imageUrl,
@@ -266,20 +267,54 @@ export default function App() {
   // Track the current job over SSE; refetch the gallery when it finishes
   useEffect(() => {
     if (!job?.id) return
-    const es = new EventSource(jobEventsUrl(job.id))
-    es.addEventListener('message', (e) => {
-      const j: Job = JSON.parse(e.data)
+    const id = job.id
+    let es: EventSource | null = null
+    let retryTimer: number | undefined
+    let stopped = false
+
+    const update = (j: Job) => {
       setJob(j)
-      if (FINAL.includes(j.status)) {
-        es.close()
-        if (j.status === 'done') {
-          if (j.image) setActiveImage(j.image)
-          qc.invalidateQueries({ queryKey: ['images'] })
-          qc.invalidateQueries({ queryKey: ['models'] })
-        }
+      if (!FINAL.includes(j.status)) return
+      stopped = true
+      es?.close()
+      if (j.status === 'done') {
+        if (j.image) setActiveImage(j.image)
+        qc.invalidateQueries({ queryKey: ['images'] })
+        qc.invalidateQueries({ queryKey: ['models'] })
       }
-    })
-    return () => es.close()
+    }
+
+    const recover = async () => {
+      try {
+        const j = await getJob(id)
+        if (stopped) return
+        if (j === null) {
+          stopped = true
+          setJob((cur) => cur && { ...cur, status: 'error', error: 'Lost connection to the server' })
+          return
+        }
+        update(j)
+        if (!stopped) connect()
+      } catch {
+        if (!stopped) retryTimer = window.setTimeout(() => void recover(), 3000)
+      }
+    }
+
+    const connect = () => {
+      const source = new EventSource(jobEventsUrl(id))
+      es = source
+      source.addEventListener('message', (e) => update(JSON.parse(e.data)))
+      source.addEventListener('error', () => {
+        if (source.readyState === EventSource.CLOSED && !stopped) void recover()
+      })
+    }
+
+    connect()
+    return () => {
+      stopped = true
+      es?.close()
+      window.clearTimeout(retryTimer)
+    }
   }, [job?.id, qc])
 
   // Reset open mobile drawer when entering desktop layout

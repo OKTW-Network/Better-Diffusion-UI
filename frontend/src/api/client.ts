@@ -45,6 +45,12 @@ export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')
 export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })
+export const getJob = async (id: string): Promise<Job | null> => {
+  const res = await fetch(`/api/jobs/${id}`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  return res.json()
+}
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
 export const createJob = (p: GenerateParams) =>
   api<Job>('/jobs', {
