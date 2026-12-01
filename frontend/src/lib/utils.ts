@@ -11,6 +11,16 @@ export function availableSamplers(
   return samplers.filter((s) => !unsupported.includes(s))
 }
 
+export function availableSchedules(
+  arch: ArchitectureInfo | undefined,
+  sampler: string | null | undefined,
+  prediction: string | null | undefined,
+): string[] {
+  const schedules = (sampler && arch?.schedulers?.[sampler]) || []
+  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_schedules ?? []) : []
+  return schedules.filter((s) => !unsupported.includes(s))
+}
+
 export function clampDimension(n: number, multiple = 8): number {
   const clamped = Math.min(2048, Math.max(256, Number.isFinite(n) ? n : 1024))
   return Math.round(clamped / multiple) * multiple

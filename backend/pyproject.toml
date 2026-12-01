@@ -13,6 +13,8 @@ dependencies = [
     "safetensors",
     "pillow",
     "flash-linear-attention>=0.6.0",
+    "scipy>=1.18.1",
+    "torchsde>=0.2.6",
 ]
 
 [project.optional-dependencies]

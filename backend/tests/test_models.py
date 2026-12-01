@@ -80,13 +80,18 @@ def test_rejects_unsafe_paths_and_invalid_params():
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Euler a", scheduler="Karras")
 
     with pytest.raises(ValueError, match="does not support sampler"):
-        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M")
+        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="LMS")
 
     with pytest.raises(ValueError, match="skip_layer_start"):
         engine.GenerateParams(architecture="moss_image", prompt="cat", skip_layer_start=0.8, skip_layer_stop=0.2)
 
     with pytest.raises(ValueError, match="does not support v-prediction"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Heun", prediction="v_prediction")
+
+    with pytest.raises(ValueError, match="does not support v-prediction"):
+        engine.GenerateParams(
+            architecture="sdxl", prompt="cat", sampler="Euler", scheduler="Beta", prediction="v_prediction"
+        )
 
     assert engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[41]).slg_layers == [41]
     with pytest.raises(ValueError, match="must be 0-41"):
@@ -585,15 +590,16 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert sampler == "Euler"
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"
-    assert pipe.scheduler.config.shift == 2.5
+    assert pipe.scheduler.grid.config.shift == 2.5
+    assert pipe.scheduler.generator is pipe.last_kwargs["generator"]
     assert (pipe.last_kwargs["uncond_skip_layers"], pipe.last_kwargs["slg_layers"]) == ([22], [24])
-    assert pipe.scheduler.step.__func__ is moss_image.MOSSImageScheduler.step
+    assert pipe.scheduler.step.__func__ is type(pipe.scheduler).step
 
     cancel_steps: list[int] = []
     with pytest.raises(InterruptedError):
         runner.generate(params, on_step=cancel_steps.append, cancelled=lambda: len(cancel_steps) >= 2)
     assert cancel_steps == [1, 2]
-    assert pipe.scheduler.step.__func__ is moss_image.MOSSImageScheduler.step
+    assert pipe.scheduler.step.__func__ is type(pipe.scheduler).step
 
     anima_pipe = _DummyAnimaPipe()
     anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
@@ -606,7 +612,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert anima_sampler == "ER SDE"
     assert anima_pipe.updated["guider"].guidance_scale == 4.5
     anima_sched = anima_pipe.updated["scheduler"]
-    assert (anima_sched.config.shift, anima_sched.config.use_karras_sigmas) == (3.0, True)
+    assert (anima_sched.grid.config.shift, anima_sched.grid.config.use_karras_sigmas) == (3.0, True)
     assert anima_pipe.last_kwargs["output"] == "images"
     assert anima_pipe.scheduler.step.__func__ is orig_step_func
 

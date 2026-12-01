@@ -50,7 +50,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { availableSamplers, clampDimension, cn } from '@/lib/utils'
+import { availableSamplers, availableSchedules, clampDimension, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
 
 interface SettingsSidebarProps {
@@ -405,13 +405,13 @@ export function SettingsSidebar({
     CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
     CPU_OFFLOAD_OPTIONS[0]
   const activeSampler = params.sampler ?? activeArch?.default_sampler ?? activeArch?.samplers?.[0]
-  const schedules = (activeSampler && activeArch?.schedulers?.[activeSampler]) || []
   const defaults: SamplingOptions = activeArch?.defaults ?? {}
   const option = <K extends keyof SamplingOptions>(k: K) =>
     defaults[k] == null ? null : (params[k] ?? defaults[k])
   const shift = option('shift')
   const clipSkip = option('clip_skip')
   const prediction = option('prediction')
+  const schedules = availableSchedules(activeArch, activeSampler, prediction)
   const cfgRescale = option('cfg_rescale')
   const skipLayers = option('skip_layers')
   const slgLayers = option('slg_layers') ?? []
@@ -626,8 +626,12 @@ export function SettingsSidebar({
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
                   V-prediction uses zero terminal SNR; pick it for v-pred models without the
-                  checkpoint marker. {activeArch?.v_pred_unsupported_samplers?.join(' / ')} can't
-                  run v-prediction models
+                  checkpoint marker.{' '}
+                  {[
+                    ...(activeArch?.v_pred_unsupported_samplers ?? []),
+                    ...(activeArch?.v_pred_unsupported_schedules ?? []).map((s) => `${s} schedule`),
+                  ].join(' / ')}{' '}
+                  can't run v-prediction models
                 </p>
               </section>
             )}

@@ -41,7 +41,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { availableSamplers, clampDimension } from '@/lib/utils'
+import { availableSamplers, availableSchedules, clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
@@ -85,9 +85,10 @@ function resolveSchedulerForArch(
   sampler: string | null,
   scheduler: string | null | undefined,
   arch: ArchitectureInfo | undefined,
+  prediction?: string | null,
 ): string | null {
   if (!arch) return scheduler ?? null
-  const schedules = (sampler && arch.schedulers?.[sampler]) || []
+  const schedules = availableSchedules(arch, sampler, prediction)
   return scheduler && schedules.includes(scheduler) ? scheduler : (schedules[0] ?? null)
 }
 
@@ -234,7 +235,7 @@ export default function App() {
     ...params,
     components: effectiveComponents,
     sampler: effectiveSampler,
-    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch),
+    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch, params.prediction),
   }
 
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
@@ -440,7 +441,7 @@ export default function App() {
         architecture: m.architecture,
         components: { ...m.components },
         sampler,
-        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch),
+        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, prediction),
       }
     })
     triggerFeedback('model')

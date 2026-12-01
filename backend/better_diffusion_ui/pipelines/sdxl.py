@@ -11,13 +11,22 @@ import torch
 from diffusers import (
     AutoencoderKL,
     DDIMScheduler,
+    DDPMScheduler,
+    DEISMultistepScheduler,
     DPMSolverMultistepScheduler,
+    DPMSolverSDEScheduler,
+    DPMSolverSinglestepScheduler,
     EulerAncestralDiscreteScheduler,
     EulerDiscreteScheduler,
     HeunDiscreteScheduler,
+    KDPM2AncestralDiscreteScheduler,
     KDPM2DiscreteScheduler,
     LCMScheduler,
+    LMSDiscreteScheduler,
+    PNDMScheduler,
+    SASolverScheduler,
     StableDiffusionXLPipeline,
+    TCDScheduler,
     UNet2DConditionModel,
     UniPCMultistepScheduler,
 )
@@ -290,36 +299,58 @@ _BASE_SCHEDULER_CONFIG = {
     "beta_schedule": "scaled_linear",
     "timestep_spacing": "leading",
     "steps_offset": 1,
+    "clip_sample": False,
+    "set_alpha_to_one": False,
 }
 
 
 _SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
     "Euler a": (EulerAncestralDiscreteScheduler, {}),
     "Euler": (EulerDiscreteScheduler, {}),
+    "LMS": (LMSDiscreteScheduler, {}),
     "Heun": (HeunDiscreteScheduler, {}),
     "DPM2": (KDPM2DiscreteScheduler, {}),
+    "DPM2 a": (KDPM2AncestralDiscreteScheduler, {}),
+    "DPM++ 2S": (DPMSolverSinglestepScheduler, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
+    "DPM++ SDE": (DPMSolverSDEScheduler, {}),
     "DPM++ 2M": (DPMSolverMultistepScheduler, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
     "DPM++ 2M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2}),
+    "DPM++ 2M SDE Heun": (
+        DPMSolverMultistepScheduler,
+        {"algorithm_type": "sde-dpmsolver++", "solver_order": 2, "solver_type": "heun"},
+    ),
     "DPM++ 3M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
+    "DEIS": (DEISMultistepScheduler, {}),
+    "SA-Solver": (SASolverScheduler, {}),
     "ER SDE": (ERSDEScheduler, {}),
     "UniPC": (UniPCMultistepScheduler, {}),
     "DDIM": (DDIMScheduler, {}),
+    "DDPM": (DDPMScheduler, {}),
+    "PLMS": (PNDMScheduler, {"skip_prk_steps": True}),
     "LCM": (LCMScheduler, {}),
+    "TCD": (TCDScheduler, {}),
 }
 _SCHEDULES: dict[str, dict[str, Any]] = {
     "Automatic": {},
     "Karras": {"use_karras_sigmas": True},
     "Exponential": {"use_exponential_sigmas": True},
+    "Beta": {"use_beta_sigmas": True},
     "SGM Uniform": {"timestep_spacing": "trailing"},
 }
 
 
-def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False):
+def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False, seed: int = 0):
     cls, sampler_kwargs = _SAMPLERS[sampler]
-    kwargs = {**_BASE_SCHEDULER_CONFIG, **sampler_kwargs, **_SCHEDULES[schedule]}
+    params = inspect.signature(cls.__init__).parameters
+    base = {k: v for k, v in _BASE_SCHEDULER_CONFIG.items() if k in params}
+    kwargs = {**base, **sampler_kwargs, **_SCHEDULES[schedule]}
+    if "noise_sampler_seed" in params:
+        kwargs["noise_sampler_seed"] = seed
     if v_pred:
-        if "rescale_betas_zero_snr" not in inspect.signature(cls.__init__).parameters:
+        if "rescale_betas_zero_snr" not in params:
             raise ValueError(f"{sampler} does not support v-prediction models")
+        if schedule in models.SDXL_NO_V_PRED_SCHEDULES:
+            raise ValueError(f"{schedule} schedule does not support v-prediction models")
         # shortcut: assumes v-prediction SDXL models use zero terminal SNR (NoobAI, Illustrious);
         # read the checkpoint's "ztsnr" key separately if a v-pred model without it shows up
         kwargs |= {"prediction_type": "v_prediction", "rescale_betas_zero_snr": True, "timestep_spacing": "trailing"}
@@ -346,7 +377,7 @@ class SDXLRunner:
     ) -> tuple[Image.Image, str]:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
-        self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred)
+        self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
 
         tracker = common.StepTracker(
             p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps

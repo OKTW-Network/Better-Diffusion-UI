@@ -12,7 +12,6 @@ from diffusers import (
     AutoencoderKLQwenImage,
     CosmosTransformer3DModel,
     FlowMatchEulerDiscreteScheduler,
-    UniPCMultistepScheduler,
 )
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import (
@@ -31,7 +30,7 @@ from transformers import (
 
 from .. import models
 from . import common
-from .schedulers import FlowMatchERSDEScheduler
+from .schedulers import make_flow_scheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
 
@@ -123,19 +122,14 @@ def _apply_offload(
     return []
 
 
-def _make_scheduler(sampler: str, schedule: str, shift: float, seed: int = 0):
-    # Anima's set-timesteps block always passes custom sigmas, so only schedulers accepting them work
-    if sampler == "UniPC":
-        return UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=shift)
-    scheduler = (FlowMatchERSDEScheduler if sampler == "ER SDE" else FlowMatchEulerDiscreteScheduler)(
+def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None):
+    grid = FlowMatchEulerDiscreteScheduler(
         shift=shift,
         use_karras_sigmas=schedule == "Karras",
         use_exponential_sigmas=schedule == "Exponential",
+        use_beta_sigmas=schedule == "Beta",
     )
-    if isinstance(scheduler, FlowMatchERSDEScheduler):
-        # the modular pipeline never passes its generator to step()
-        scheduler.generator = torch.Generator().manual_seed(seed)
-    return scheduler
+    return make_flow_scheduler(sampler, grid, generator)
 
 
 class AnimaRunner:
@@ -156,9 +150,10 @@ class AnimaRunner:
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
+        generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         self.pipe.update_components(
             guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
-            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift, p.seed),
+            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift, generator),
         )
         try:
             with common.track_scheduler_steps(
@@ -177,7 +172,7 @@ class AnimaRunner:
                     width=p.width,
                     height=p.height,
                     num_inference_steps=p.steps,
-                    generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
+                    generator=generator,
                     output="images",
                 )
         finally:

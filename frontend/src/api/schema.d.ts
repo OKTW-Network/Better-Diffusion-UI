@@ -234,6 +234,8 @@ export interface components {
             defaults?: components["schemas"]["SamplingOptions"];
             /** V Pred Unsupported Samplers */
             v_pred_unsupported_samplers?: string[];
+            /** V Pred Unsupported Schedules */
+            v_pred_unsupported_schedules?: string[];
             /**
              * Dit Layers
              * @description DiT block count; skip layer indices must be below it

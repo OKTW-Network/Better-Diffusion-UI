@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import json
 import os
 import sys
@@ -19,6 +20,7 @@ from PIL import Image
 
 from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, server, settings, store
 from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
+from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
 
 
 class _DummyScheduler:
@@ -113,9 +115,10 @@ def test_anima_offload_and_runner_cleanup():
             self.scheduler = _DummyScheduler()
 
         def update_components(self, **kwargs):
-            pass
+            self.sampler_scheduler = kwargs["scheduler"]
 
         def __call__(self, **kwargs):
+            self.generator = kwargs["generator"]
             latents = torch.zeros(1)
             for i in range(kwargs["num_inference_steps"]):
                 latents = self.scheduler.step(latents, i, latents, return_dict=False)[0]
@@ -129,7 +132,8 @@ def test_anima_offload_and_runner_cleanup():
             self.offloads += 1
 
     fake_hooks = [FakeHook(), FakeHook()]
-    runner = anima.AnimaRunner(DummyAnimaPipe(), "cpu", offload_hooks=fake_hooks)
+    dummy = DummyAnimaPipe()
+    runner = anima.AnimaRunner(dummy, "cpu", offload_hooks=fake_hooks)
     params = engine.GenerateParams(
         architecture="anima",
         components={
@@ -143,6 +147,8 @@ def test_anima_offload_and_runner_cleanup():
     )
     runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)
     assert [h.offloads for h in fake_hooks] == [1, 1]
+    # a separately seeded step generator replays the initial latent noise on the first ancestral step
+    assert dummy.sampler_scheduler.generator is dummy.generator
 
     with pytest.raises(InterruptedError):
         runner.generate(params, on_step=lambda _: None, cancelled=lambda: True)
@@ -684,7 +690,7 @@ def test_every_listed_sampler_and_schedule_runs():
     for name, schedules in models.SDXL_SAMPLERS.items():
         for schedule in schedules:
             for v_pred in (False, True):
-                if v_pred and name in models.SDXL_NO_V_PRED_SAMPLERS:
+                if v_pred and (name in models.SDXL_NO_V_PRED_SAMPLERS or schedule in models.SDXL_NO_V_PRED_SCHEDULES):
                     with pytest.raises(ValueError, match="does not support v-prediction"):
                         sdxl._make_scheduler(name, schedule, v_pred)
                     continue
@@ -706,27 +712,57 @@ def test_every_listed_sampler_and_schedule_runs():
             assert torch.isfinite(latents).all(), (name, schedule)
 
     for name in models.MOSS_IMAGE_SAMPLERS:
-        sched = moss_image._make_scheduler(name, 2.0, seed=1)
+        sched = moss_image._make_scheduler(name, 2.0)
         sched.set_timesteps(4)
-        assert sched.config.shift == 2.0
         latents = sample
         for t in sched.timesteps:
             latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
         assert torch.isfinite(latents).all(), name
-    euler = moss_image._make_scheduler("Euler", 5.0, seed=1)
-    euler.set_timesteps(20)
+    ref = MOSSImageScheduler(shift=2.0)
+    ref.set_timesteps(20)
     for name in models.MOSS_IMAGE_SAMPLERS:
-        sched = moss_image._make_scheduler(name, 5.0, seed=1)
+        sched = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         sched.set_timesteps(20)
-        assert torch.allclose(sched.sigmas.cpu(), euler.sigmas, atol=1e-5), name
-        assert torch.allclose(sched.timesteps.float(), euler.timesteps, atol=1e-2), name
-        twin = moss_image._make_scheduler(name, 5.0, seed=1)
+        # Heun repeats each inner sigma for its two stages; DEIS / SA-Solver stop just above the terminal 0
+        sigmas = torch.unique_consecutive(sched.sigmas.cpu())
+        assert torch.allclose(sigmas[:-1], ref.sigmas[:-1], atol=1e-5), name
+        assert torch.allclose(torch.unique_consecutive(sched.timesteps.float()), ref.timesteps, atol=1e-2), name
+        twin = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         twin.set_timesteps(20)
         t = sched.timesteps[0]
         assert torch.equal(sched.step(sample, t, sample).prev_sample, twin.step(sample, t, sample).prev_sample), name
 
     # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
     s = 0.5
+    for name in models.FLOW_SAMPLERS:
+        sched = anima._make_scheduler(name, "Karras", 3.0, torch.Generator().manual_seed(1))
+        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / 30, 30))
+        latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
+        for t in sched.timesteps:
+            sigma = t.item() / 1000
+            x0 = (1 - sigma) * s**2 / ((1 - sigma) ** 2 * s**2 + sigma**2) * latents
+            latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
+        # LCM and the ancestral samplers end on a posterior mean, so allow some shrinkage
+        assert latents.std().item() == pytest.approx(s, abs=0.2), name
+
+    # same check for SDXL epsilon models; s > 1 so clip_sample's [-1, 1] clamp would show
+    s = 2.0
+    for name, schedules in models.SDXL_SAMPLERS.items():
+        for schedule in schedules:
+            sched = sdxl._make_scheduler(name, schedule, seed=1)
+            sched.set_timesteps(20)
+            alphas = sched.alphas_cumprod.double()
+            gen = torch.Generator().manual_seed(1)
+            kwargs = {"generator": gen} if "generator" in inspect.signature(sched.step).parameters else {}
+            latents = torch.randn(1, 1, 64, 64, generator=torch.Generator().manual_seed(0)) * sched.init_noise_sigma
+            for t in sched.timesteps:
+                a = np.interp(float(t), np.arange(len(alphas)), alphas.numpy()) ** 0.5
+                x = sched.scale_model_input(latents, t)
+                x0 = a * s**2 / (a**2 * s**2 + 1 - a**2) * x
+                latents = sched.step((x - a * x0) / (1 - a**2) ** 0.5, t, latents, **kwargs).prev_sample
+            # loose: LCM / TCD re-noise a posterior mean and shrink, the SDE solvers overshoot on Beta's coarse tail
+            assert 0.6 * s < latents.std().item() < 2 * s, (name, schedule)
+
     flow = anima._make_scheduler("ER SDE", "Simple", 3.0)
     retrieve_timesteps(flow, sigmas=np.linspace(1.0, 1 / 30, 30))
     cases = [(flow, "flow", lambda sigma: 1 - sigma)]

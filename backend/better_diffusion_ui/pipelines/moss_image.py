@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from diffusers import AutoencoderKLFlux2, LTXEulerAncestralRFScheduler, UniPCMultistepScheduler
+from diffusers import AutoencoderKLFlux2
 from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
 from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
@@ -19,7 +19,7 @@ from ..vendor.pipeline_moss_image import (
     MOSSImageTransformer,
 )
 from . import common
-from .schedulers import FlowMatchERSDEScheduler
+from .schedulers import make_flow_scheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
 # Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
@@ -79,54 +79,8 @@ def adapt_llm_text_encoder_state_dict(
     return adapted
 
 
-class MOSSImageERSDEScheduler(FlowMatchERSDEScheduler, MOSSImageScheduler):
-    """ER-SDE on MOSS-Image's snapped sigma grid."""
-
-
-def _moss_sigmas(steps: int, shift: float) -> torch.Tensor:
-    grid = MOSSImageScheduler(shift=shift)
-    grid.set_timesteps(steps)
-    return grid.sigmas
-
-
-class MOSSImageUniPCScheduler(UniPCMultistepScheduler):
-    """UniPC on MOSS-Image's snapped sigma grid."""
-
-    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, **_: Any) -> None:
-        super().set_timesteps(device=device, sigmas=_moss_sigmas(num_inference_steps, self.config.shift)[:-1].numpy())
-        # UniPC truncates timesteps to int; the transformer is conditioned on the float value
-        self.timesteps = (self.sigmas[:-1] * self.config.num_train_timesteps).to(device)
-
-
-class MOSSImageEulerAncestralScheduler(LTXEulerAncestralRFScheduler):
-    """Euler ancestral (ComfyUI RF variant) on MOSS-Image's snapped sigma grid."""
-
-    generator: torch.Generator | None = None
-
-    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, **_: Any) -> None:
-        super().set_timesteps(device=device, sigmas=_moss_sigmas(num_inference_steps, self.config.shift))
-        # the terminal sigma 0 is not a model step
-        self.timesteps = self.timesteps[:-1]
-
-    def step(self, model_output: Any, timestep: Any, sample: Any, generator: Any = None, return_dict: bool = True) -> Any:
-        return super().step(model_output, timestep, sample, generator or self.generator, return_dict)
-
-
-def _make_scheduler(sampler: str, shift: float, seed: int) -> Any:
-    if sampler == "UniPC":
-        scheduler = MOSSImageUniPCScheduler(prediction_type="flow_prediction", use_flow_sigmas=True)
-        scheduler.register_to_config(shift=shift)
-        return scheduler
-    if sampler == "Euler a":
-        scheduler = MOSSImageEulerAncestralScheduler()
-        scheduler.register_to_config(shift=shift)
-    elif sampler == "ER SDE":
-        scheduler = MOSSImageERSDEScheduler(shift=shift)
-    else:
-        return MOSSImageScheduler(shift=shift)
-    # MOSSImagePipeline never passes its generator to step()
-    scheduler.generator = torch.Generator().manual_seed(seed)
-    return scheduler
+def _make_scheduler(sampler: str, shift: float, generator: torch.Generator | None = None) -> Any:
+    return make_flow_scheduler(sampler, MOSSImageScheduler(shift=shift), generator)
 
 
 class MossImageRunner:
@@ -146,7 +100,8 @@ class MossImageRunner:
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
-        self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, p.seed)
+        generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
+        self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, generator)
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,
@@ -165,7 +120,7 @@ class MossImageRunner:
                     height=p.height,
                     num_inference_steps=p.steps,
                     guidance_scale=p.cfg,
-                    generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
+                    generator=generator,
                     uncond_skip_layers=p.skip_layers,
                     slg_layers=p.slg_layers,
                     slg_scale=p.slg_scale,

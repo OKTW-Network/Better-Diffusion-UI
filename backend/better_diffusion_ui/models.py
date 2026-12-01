@@ -14,37 +14,56 @@ from . import MODELS
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 
-_SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "SGM Uniform"]
+_SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "Beta", "SGM Uniform"]
 _SPACING_SCHEDULES = ["Automatic", "SGM Uniform"]
 # sampler -> supported schedule types (first is the default)
 SDXL_SAMPLERS: dict[str, list[str]] = {
     "Euler a": _SPACING_SCHEDULES,
     "Euler": _SIGMA_SCHEDULES,
+    "LMS": _SIGMA_SCHEDULES,
     "Heun": _SIGMA_SCHEDULES,
     "DPM2": _SIGMA_SCHEDULES,
+    "DPM2 a": _SIGMA_SCHEDULES,
+    "DPM++ 2S": ["Automatic", "Karras", "Exponential", "Beta"],
+    "DPM++ SDE": _SIGMA_SCHEDULES,
     "DPM++ 2M": _SIGMA_SCHEDULES,
     "DPM++ 2M SDE": _SIGMA_SCHEDULES,
-    "DPM++ 3M SDE": _SIGMA_SCHEDULES,
+    "DPM++ 2M SDE Heun": _SIGMA_SCHEDULES,
+    # Beta's coarse low-sigma tail diverges these high-order SDE solvers
+    "DPM++ 3M SDE": ["Automatic", "Karras", "Exponential", "SGM Uniform"],
+    "DEIS": _SIGMA_SCHEDULES,
+    "SA-Solver": ["Automatic", "Karras", "Exponential", "SGM Uniform"],
     "ER SDE": _SIGMA_SCHEDULES,
     "UniPC": _SIGMA_SCHEDULES,
     "DDIM": _SPACING_SCHEDULES,
-    "LCM": ["Automatic"],
+    "DDPM": _SPACING_SCHEDULES,
+    "PLMS": _SPACING_SCHEDULES,
+    "LCM": _SPACING_SCHEDULES,
+    "TCD": _SPACING_SCHEDULES,
 }
 DEFAULT_SDXL_SAMPLER = "Euler a"
-# diffusers' Heun / KDPM2 schedulers lack rescale_betas_zero_snr, which v-prediction SDXL needs
-SDXL_NO_V_PRED_SAMPLERS = ["Heun", "DPM2"]
-ANIMA_SAMPLERS: dict[str, list[str]] = {
-    "Euler": ["Simple", "Karras", "Exponential"],
-    "ER SDE": ["Simple", "Karras", "Exponential"],
-    "UniPC": ["Simple"],
-}
+# these diffusers schedulers lack rescale_betas_zero_snr, which v-prediction SDXL needs
+SDXL_NO_V_PRED_SAMPLERS = ["LMS", "Heun", "DPM2", "DPM2 a", "DPM++ 2S", "DPM++ SDE", "DEIS", "SA-Solver", "PLMS"]
+# diffusers spaces Beta sigmas up to zero terminal SNR's huge sigma_max, so most steps land on pure noise
+SDXL_NO_V_PRED_SCHEDULES = ["Beta"]
+FLOW_SAMPLERS = [
+    "Euler",
+    "Euler a",
+    "Heun",
+    "DPM++ 2S",
+    "DPM++ 2M",
+    "DPM++ 2M SDE",
+    "DPM++ 2M SDE Heun",
+    "DPM++ 3M SDE",
+    "DEIS",
+    "SA-Solver",
+    "ER SDE",
+    "UniPC",
+    "LCM",
+]
+ANIMA_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
 # MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
-MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {
-    "Euler": ["Simple"],
-    "Euler a": ["Simple"],
-    "ER SDE": ["Simple"],
-    "UniPC": ["Simple"],
-}
+MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {s: ["Simple"] for s in FLOW_SAMPLERS}
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 # Pinned: the loader understands this snapshot's unsloth_prequant formats
@@ -113,6 +132,7 @@ class ArchitectureInfo(BaseModel):
         default_factory=SamplingOptions, description="Default sampling options; unset ones are unsupported"
     )
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
+    v_pred_unsupported_schedules: list[str] = Field(default_factory=list)
     dit_layers: int | None = Field(None, description="DiT block count; skip layer indices must be below it")
 
 
@@ -304,6 +324,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
+        v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
     "sdxl_split": ArchitectureInfo(
         id="sdxl_split",
@@ -323,6 +344,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
+        v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
     "anima": ArchitectureInfo(
         id="anima",
