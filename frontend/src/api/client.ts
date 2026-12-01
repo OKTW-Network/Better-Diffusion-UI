@@ -32,6 +32,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json()
 }
 
+export const signIn = (token: string) =>
+  api<void>('/auth', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
 export const getHealth = () => api<DeviceInfo>('/health')
 export const getSettings = () => api<SystemSettings>('/settings')
 export const updateSettings = (s: SystemSettings) =>

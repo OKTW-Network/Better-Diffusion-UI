@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import io
 import logging
 import logging.config
+import socket
 import sys
 import time
 from pathlib import Path
@@ -109,9 +111,43 @@ def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
         handle_exit(sig, frame)
 
     srv.handle_exit = on_exit
+    startup = srv.startup
+
+    async def startup_then_show_url(sockets=None) -> None:
+        await startup(sockets)
+        show_access_url(host, port)
+
+    srv.startup = startup_then_show_url
     # uvicorn re-raises Ctrl-C after its graceful shutdown; it is a normal exit, not a crash
     with contextlib.suppress(KeyboardInterrupt):
         srv.run()
+
+
+def lan_ip() -> str:
+    """Return this machine's LAN IPv4 address (UDP connect sends no packets; it only picks a route)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.254.254.254", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def show_access_url(host: str, port: int) -> None:
+    """Print (not log, so the token stays out of log files) the sign-in URL, plus a QR code beyond loopback."""
+    import segno
+
+    from . import auth
+
+    shown = lan_ip() if host in ("0.0.0.0", "::") else host
+    url = f"http://{f'[{shown}]' if ':' in shown else shown}:{port}/#token={auth.token()}"
+    print(f"\nOpen this URL in a browser: {url}\n", flush=True)
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        qr = io.StringIO()
+        segno.make(url, error="l").terminal(qr, compact=True)
+        # a redirected stdout in a legacy code page (e.g. cp950) cannot encode the block characters
+        with contextlib.suppress(UnicodeEncodeError):
+            print(qr.getvalue(), end="", flush=True)
 
 
 def run(argv: list[str] | None = None) -> None:
@@ -120,7 +156,7 @@ def run(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "--host",
         default="127.0.0.1",
-        help="use 0.0.0.0 to allow LAN (phone) access; there is no authentication, so only do this on trusted networks",
+        help="use 0.0.0.0 to allow LAN (phone) access; the console prints a sign-in URL and QR code with the access token",
     )
     ap.add_argument("--port", type=int, default=8765)
     a, _ = ap.parse_known_args(argv)

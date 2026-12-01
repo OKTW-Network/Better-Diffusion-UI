@@ -24,6 +24,7 @@ def test_ctrl_c_cancels_jobs_and_exits_cleanly(monkeypatch):
     monkeypatch.setattr(jobs, "jobs", {job.id: job})
     monkeypatch.setattr(models, "ensure_model_dirs", lambda: None)
     monkeypatch.setattr(main, "build_log_config", lambda: None)
+    monkeypatch.setattr(main, "show_access_url", lambda host, port: None)
     monkeypatch.setattr(server.app.state, "uvicorn_server", None, raising=False)
 
     def press_ctrl_c() -> None:

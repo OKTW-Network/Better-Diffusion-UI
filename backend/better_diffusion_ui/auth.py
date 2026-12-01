@@ -1,0 +1,59 @@
+"""Access token for the web UI and API, generated on first start and kept in data/token."""
+
+import secrets
+from functools import cache
+
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, Response
+
+from . import DATA
+
+TOKEN_PATH = DATA / "token"
+COOKIE = "bdui_token"
+
+
+@cache
+def token() -> str:
+    """Return the persisted token, creating it on first use (delete the file to rotate it)."""
+    try:
+        if saved := TOKEN_PATH.read_text(encoding="utf-8").strip():
+            return saved
+    except FileNotFoundError:
+        pass
+    new = secrets.token_urlsafe(16)
+    TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+    TOKEN_PATH.write_text(new + "\n", encoding="utf-8")
+    return new
+
+
+def valid(candidate: str | None) -> bool:
+    return candidate is not None and secrets.compare_digest(candidate.encode(), token().encode())
+
+
+class TokenMiddleware:
+    """Require the token cookie on /api; POST /api/auth with 'Authorization: Bearer <token>' sets it.
+
+    The web UI itself stays public: the console URL carries the token in #token=, which never reaches the server.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        if scope["path"] == "/api/auth":
+            bearer = request.headers.get("authorization", "").removeprefix("Bearer ")
+            if valid(bearer):
+                response = Response(status_code=204)
+                response.set_cookie(COOKIE, bearer, max_age=400 * 86400, httponly=True, samesite="lax")
+            else:
+                response = PlainTextResponse("invalid token", 401)
+        elif valid(request.cookies.get(COOKIE)):
+            return await self.app(scope, receive, send)
+        else:
+            response = PlainTextResponse(
+                "Unauthorized: open the URL with #token= shown in the Better Diffusion UI console.", 401
+            )
+        await response(scope, receive, send)

@@ -7,9 +7,10 @@ import urllib.request
 
 from PIL import Image
 
-from better_diffusion_ui import store
+from better_diffusion_ui import auth, store
 
 BASE = "http://127.0.0.1:8765/api"
+COOKIE = f"{auth.COOKIE}={auth.token()}"
 
 
 def call(method, path, body=None):
@@ -17,7 +18,7 @@ def call(method, path, body=None):
         BASE + path,
         method=method,
         data=json.dumps(body).encode() if body else None,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "Cookie": COOKIE},
     )
     with urllib.request.urlopen(req) as r:
         return json.load(r)

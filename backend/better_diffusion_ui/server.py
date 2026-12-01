@@ -12,7 +12,7 @@ from huggingface_hub.utils._xet import abort_xet_session
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from . import engine, jobs, models, settings, store
+from . import auth, engine, jobs, models, settings, store
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -31,6 +31,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Better Diffusion UI", lifespan=lifespan)
+app.add_middleware(auth.TokenMiddleware)
 
 
 def _job(job_id: str) -> jobs.Job:

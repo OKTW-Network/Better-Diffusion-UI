@@ -3,7 +3,14 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { signIn } from './api/client'
 import { loadSessionState } from './lib/sessionState'
+
+const token = new URLSearchParams(location.hash.slice(1)).get('token')
+if (token) {
+  history.replaceState(null, '', location.pathname + location.search)
+  await signIn(token).catch(console.error)
+}
 
 const savedDarkMode = loadSessionState().darkMode
 document.documentElement.classList.toggle(
