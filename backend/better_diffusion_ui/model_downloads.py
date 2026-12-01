@@ -144,7 +144,7 @@ def download_default_weight(
 def ensure_components(
     architecture: models.ArchitectureId,
     components: dict[str, str],
-    on_status: Callable[[str], None] | None = None,
+    on_status: models.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
 ) -> dict[str, Path]:
@@ -177,7 +177,7 @@ def ensure_components(
                             if total > 0
                             else _format_bytes(done)
                         )
-                        on_status(f"Downloading {_fn} ({size_text})")
+                        on_status(f"Downloading {_fn}", size_text)
 
             download_default_weight(
                 architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled
@@ -190,7 +190,7 @@ def ensure_components(
 
 def ensure_config(
     arch: models.ArchitectureInfo,
-    on_status: Callable[[str], None] | None = None,
+    on_status: models.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
 ) -> Path:

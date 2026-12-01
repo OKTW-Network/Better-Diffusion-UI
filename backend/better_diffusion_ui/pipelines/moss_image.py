@@ -95,7 +95,7 @@ class MossImageRunner:
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: Callable[[str], None] | None = None,
+        on_status: models.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,

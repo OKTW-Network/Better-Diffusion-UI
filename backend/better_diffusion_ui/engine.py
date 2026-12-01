@@ -161,7 +161,7 @@ def free_memory() -> None:
 
 def _load(
     p: GenerateParams,
-    on_status: Callable[[str], None] | None = None,
+    on_status: models.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
 ):
@@ -221,7 +221,7 @@ def generate(
     p: GenerateParams,
     on_step: Callable[[int], None],
     cancelled: Callable[[], bool],
-    on_status: Callable[[str], None] | None = None,
+    on_status: models.OnStatus | None = None,
     on_total_steps: Callable[[int], None] | None = None,
     on_preview: Callable[[str], None] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
@@ -259,14 +259,14 @@ def generate(
 
 
 @contextlib.contextmanager
-def _compile_and_tuning_status(on_status: Callable[[str], None]):
+def _compile_and_tuning_status(on_status: models.OnStatus):
     """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts."""
     compiles = 0
 
     def on_compile(_args) -> None:
         nonlocal compiles
         compiles += 1
-        on_status(f"Compiling with torch.compile ({compiles} graphs)")
+        on_status("Compiling with torch.compile", f"{compiles} graphs")
 
     tunable = torch.cuda.tunable
     tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
@@ -277,7 +277,7 @@ def _compile_and_tuning_status(on_status: Callable[[str], None]):
         while not stop.wait(1):
             if (n := len(tunable.get_results())) != last:
                 last = n
-                on_status(f"Tuning GEMMs with TunableOp ({n - baseline} tuned)")
+                on_status("Tuning GEMMs with TunableOp", f"{n - baseline} tuned")
 
     # TunableOp has no callback, but each tuned GEMM lands in get_results() right away
     poller = threading.Thread(target=poll, args=(len(tunable.get_results()),), daemon=True) if tuning else None

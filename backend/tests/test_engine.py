@@ -935,7 +935,8 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             job_cancel.cancel = True
             return Image.new("RGB", (8, 8)), "FakeSampler"
         on_progress(0.4)
-        on_status("working…")
+        on_status("Compiling", "3 graphs")
+        assert job_err.message == "Compiling (3 graphs)"
         raise RuntimeError("oom")
 
     def _fake_save(image, fields):
@@ -980,6 +981,27 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_err.message is None
     assert job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
+
+
+def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):
+    now = [0.0]
+    monkeypatch.setattr(jobs.time, "monotonic", lambda: now[0])
+    log_progress = jobs._progress_logger("j1")
+    with caplog.at_level("INFO", logger=jobs.log.name):
+        for t, key, msg in [
+            (0, "Compiling", "Compiling (1 graphs)"),
+            (1, "Compiling", "Compiling (2 graphs)"),
+            (11, "Compiling", "Compiling (9 graphs)"),
+            (12, "step", "Step 1 / 5"),
+            (13, "step", "Step 2 / 5"),
+        ]:
+            now[0] = t
+            log_progress(key, msg)
+    assert [r.getMessage() for r in caplog.records] == [
+        "Job j1: Compiling (1 graphs)",
+        "Job j1: Compiling (9 graphs)",
+        "Job j1: Step 1 / 5",
+    ]
 
 
 def test_cli_ignores_unknown_args(monkeypatch):

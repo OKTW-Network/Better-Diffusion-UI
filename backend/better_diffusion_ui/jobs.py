@@ -53,6 +53,24 @@ def cancel(job: Job) -> None:
         job.status = "cancelled"
 
 
+STATUS_LOG_INTERVAL = 10.0
+
+
+def _progress_logger(job_id: str):
+    """Log a line when the phase changes, and at most every STATUS_LOG_INTERVAL seconds within one phase."""
+    last_key: str | None = None
+    last_at = 0.0
+
+    def log_progress(key: str, msg: str) -> None:
+        nonlocal last_key, last_at
+        now = time.monotonic()
+        if key != last_key or now - last_at >= STATUS_LOG_INTERVAL:
+            last_key, last_at = key, now
+            log.info("Job %s: %s", job_id, msg)
+
+    return log_progress
+
+
 async def worker() -> None:
     while True:
         job = await _queue.get()
@@ -62,17 +80,26 @@ async def worker() -> None:
         job.status = "running"
         job.message = None
         job.progress = None
+        p = job.params
+        log.info(
+            "Job %s started: %s, %dx%d, %d steps, seed %d",
+            job.id, p.model_summary(), p.width, p.height, p.steps, p.seed,
+        )
+        log_progress = _progress_logger(job.id)
+        start = time.perf_counter()
 
         def on_step(s: int) -> None:
             job.step = s
             job.message = None
             job.progress = None
+            log_progress("step", f"Step {s} / {job.total_steps}")
 
         def on_total_steps(total: int) -> None:
             job.total_steps = total
 
-        def on_status(msg: str) -> None:
-            job.message = msg
+        def on_status(message: str, detail: str | None = None, /) -> None:
+            job.message = f"{message} ({detail})" if detail else message
+            log_progress(message, job.message)
 
         def on_preview(url: str) -> None:
             job.preview = url
@@ -81,7 +108,6 @@ async def worker() -> None:
             job.progress = None if p is None else min(1.0, max(0.0, p))
 
         try:
-            start = time.perf_counter()
             image, sampler = await asyncio.to_thread(
                 engine.generate,
                 job.params,
@@ -118,5 +144,6 @@ async def worker() -> None:
                 job.status = "error"
         finally:
             job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
+            log.info("Job %s %s after %.1fs", job.id, job.status, time.perf_counter() - start)
             if job.status == "error":  # here, not in except: `e` and its traceback frames are released by now
                 await asyncio.to_thread(engine.free_memory)

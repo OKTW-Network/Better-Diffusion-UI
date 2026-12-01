@@ -351,7 +351,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     paths = model_downloads.ensure_components(
         "moss_image",
         {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"},
-        on_status=statuses.append,
+        on_status=lambda message, detail=None: statuses.append(message),
         on_progress=comp_progress.append,
     )
     assert comp_progress[0] == 0.0

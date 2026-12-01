@@ -27,7 +27,7 @@ class PipelineRunner(Protocol):
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: Callable[[str], None] | None = None,
+        on_status: models.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
@@ -160,7 +160,7 @@ class StepTracker:
         self,
         expected_steps: int,
         on_step: Callable[[int], None],
-        on_status: Callable[[str], None] | None = None,
+        on_status: models.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
     ) -> None:
         self.expected_steps = expected_steps
@@ -207,7 +207,7 @@ def track_scheduler_steps(
     *,
     device: str | torch.device | None = None,
     expected_steps: int = 1,
-    on_status: Callable[[str], None] | None = None,
+    on_status: models.OnStatus | None = None,
     on_total_steps: Callable[[int], None] | None = None,
     on_latents: Callable[[torch.Tensor], None] | None = None,
 ):

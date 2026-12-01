@@ -5,11 +5,18 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, NonNegativeInt
 
 from . import MODELS
+
+
+class OnStatus(Protocol):
+    """Report a job phase; `detail` is a fast-changing counter within it, e.g. "3 graphs"."""
+
+    def __call__(self, message: str, detail: str | None = None, /) -> None: ...
+
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
