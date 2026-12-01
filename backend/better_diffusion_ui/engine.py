@@ -3,10 +3,12 @@
 import contextlib
 import gc
 import hashlib
+import threading
 from collections.abc import Callable
 
 import torch
 from PIL import Image
+from torch._dynamo.callback import callback_handler
 from pydantic import BaseModel, Field, model_validator
 
 from . import DATA, model_downloads, models, pipelines, preview, settings
@@ -243,6 +245,7 @@ def generate(
     with (
         torch.inference_mode(),
         _tunable_op(s.tunable_op and device == "cuda" and torch.cuda.is_available(), p),
+        _compile_and_tuning_status(on_status) if on_status else contextlib.nullcontext(),
     ):
         return pipe.generate(
             p,
@@ -253,6 +256,41 @@ def generate(
             on_latents=on_latents,
             rng_device="cpu" if s.cpu_rng else device,
         )
+
+
+@contextlib.contextmanager
+def _compile_and_tuning_status(on_status: Callable[[str], None]):
+    """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts."""
+    compiles = 0
+
+    def on_compile(_args) -> None:
+        nonlocal compiles
+        compiles += 1
+        on_status(f"Compiling with torch.compile ({compiles} graphs)…")
+
+    tunable = torch.cuda.tunable
+    tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
+    stop = threading.Event()
+
+    def poll(baseline: int) -> None:
+        last = baseline
+        while not stop.wait(1):
+            if (n := len(tunable.get_results())) != last:
+                last = n
+                on_status(f"Tuning GEMMs with TunableOp ({n - baseline} tuned)…")
+
+    # TunableOp has no callback, but each tuned GEMM lands in get_results() right away
+    poller = threading.Thread(target=poll, args=(len(tunable.get_results()),), daemon=True) if tuning else None
+    callback_handler.register_start_callback(on_compile)
+    if poller:
+        poller.start()
+    try:
+        yield
+    finally:
+        callback_handler.remove_start_callback(on_compile)
+        stop.set()
+        if poller:
+            poller.join()
 
 
 _tuned: set[tuple] = set()
