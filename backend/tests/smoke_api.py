@@ -80,10 +80,11 @@ if first_params is None:
     sys.exit(1)
 
 # Cancel while queued: submit two, cancel the second before it starts; no image should be saved
-call("POST", "/jobs", first_params | {"steps": 50})
+blocker = call("POST", "/jobs", first_params | {"steps": 50})
 queued = call("POST", "/jobs", first_params)
 call("DELETE", f"/jobs/{queued['id']}")
 assert wait(queued["id"])["status"] == "cancelled"
+assert wait(blocker["id"])["status"] == "done"
 
 # Cancel while running: goes through diffusers' _interrupt
 before = len(call("GET", "/images"))
