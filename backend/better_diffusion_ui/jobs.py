@@ -47,6 +47,12 @@ def submit(params: engine.GenerateParams) -> Job:
     return job
 
 
+def cancel(job: Job) -> None:
+    job.cancel = True
+    if job.status == "queued":
+        job.status = "cancelled"
+
+
 async def worker() -> None:
     while True:
         job = await _queue.get()

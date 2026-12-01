@@ -61,7 +61,7 @@ def collect_garbage() -> None:
 
 def stop_work() -> None:
     for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
-        job.cancel = True
+        jobs.cancel(job)
     abort_xet_session()
 
 
@@ -97,7 +97,7 @@ def get_job(job_id: str) -> jobs.Job:
 @app.delete("/api/jobs/{job_id}")
 def cancel_job(job_id: str) -> jobs.Job:
     job = _job(job_id)
-    job.cancel = True
+    jobs.cancel(job)
     # hf_xet ignores exceptions from its progress callback, so a running model download must be aborted here
     if job.status == "running":
         abort_xet_session()

@@ -27,7 +27,7 @@ def test_cancel_aborts_xet_download_only_for_running_job(monkeypatch):
     monkeypatch.setattr(server, "abort_xet_session", lambda: aborts.append(None))
     client = TestClient(server.app)
 
-    client.delete("/api/jobs/q")
+    assert client.delete("/api/jobs/q").json()["status"] == "cancelled"
     assert queued.cancel and aborts == []
     client.delete("/api/jobs/r")
-    assert running.cancel and len(aborts) == 1
+    assert running.cancel and running.status == "running" and len(aborts) == 1
