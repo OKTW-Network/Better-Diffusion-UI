@@ -160,9 +160,9 @@ def ensure_components(
             if on_progress:
                 on_progress(0.0)
             if on_status:
-                on_status(f"Downloading {filename}")
+                on_status(f"Downloading {slot.label}")
 
-            def report(done: int, total: int, *, _fn: str = filename) -> None:
+            def report(done: int, total: int, *, _label: str = slot.label) -> None:
                 nonlocal last_report
                 if not on_status and not on_progress:
                     return
@@ -177,7 +177,7 @@ def ensure_components(
                             if total > 0
                             else _format_bytes(done)
                         )
-                        on_status(f"Downloading {_fn}", size_text)
+                        on_status(f"Downloading {_label}", size_text)
 
             download_default_weight(
                 architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled

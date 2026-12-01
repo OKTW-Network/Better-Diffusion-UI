@@ -365,7 +365,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
         *[("OpenMOSS-Team/MOSS-Image-SFT", f"transformer/{name}") for name in sorted(set(weight_map.values()))],
     ]
-    assert statuses and sft in statuses[-1]
+    assert statuses[-1] == "Downloading Diffusion Model"
     shard_folder = model_root / "moss_image" / "transformer" / "moss_image_sft_bf16"
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
