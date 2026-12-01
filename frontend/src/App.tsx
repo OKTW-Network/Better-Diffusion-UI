@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, History, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   FINAL,
   cancelJob,
@@ -126,6 +127,34 @@ const FIELD_LABELS: Record<string, string> = {
   steps: 'Steps',
   cfg: 'CFG Scale',
   seed: 'Seed',
+}
+
+function withLayoutTransition(update: () => void) {
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    update()
+    return
+  }
+  nameVisibleHistoryThumbs()
+  document.startViewTransition(() => {
+    flushSync(update)
+    nameVisibleHistoryThumbs()
+  })
+}
+
+function nameVisibleHistoryThumbs() {
+  for (const list of document.querySelectorAll<HTMLElement>('[data-history-list]')) {
+    const box = list.getBoundingClientRect()
+    for (const el of list.querySelectorAll<HTMLElement>('[data-history-thumb]')) {
+      const r = el.getBoundingClientRect()
+      const visible =
+        r.width > 0 &&
+        r.left >= box.left - 1 &&
+        r.right <= box.right + 1 &&
+        r.top >= box.top - 1 &&
+        r.bottom <= box.bottom + 1
+      el.style.viewTransitionName = visible ? `history-${el.dataset.historyThumb}` : 'none'
+    }
+  }
 }
 
 export default function App() {
@@ -349,7 +378,7 @@ export default function App() {
         return
       }
       if (e.key === 'Escape') {
-        setSelectedHistoryId(null)
+        withLayoutTransition(() => setSelectedHistoryId(null))
         return
       }
       const idx = imageList.findIndex((m) => m.id === selectedHistory.id)
@@ -541,7 +570,7 @@ export default function App() {
   }
 
   const closeSplit = () => {
-    setSelectedHistoryId(null)
+    withLayoutTransition(() => setSelectedHistoryId(null))
     if (mobilePanel === 'inspector') setMobilePanel('none')
   }
 
@@ -672,7 +701,7 @@ export default function App() {
           <HistorySidebar
             images={imageList}
             isLoading={images.isLoading}
-            onSelect={setSelectedHistoryId}
+            onSelect={(id) => withLayoutTransition(() => setSelectedHistoryId(id))}
             onDelete={handleDeleteImage}
           />
         )}

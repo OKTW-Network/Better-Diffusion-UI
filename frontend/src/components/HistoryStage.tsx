@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Download, SlidersHorizontal, Trash2, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { imageUrl, type ImageMeta } from '@/api/client'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -30,9 +30,15 @@ export function HistoryStage({
   const hasPrev = idx > 0
   const hasNext = idx >= 0 && idx < images.length - 1
 
-  useEffect(() => {
+  const mountedRef = useRef(false)
+  useLayoutEffect(() => {
     const activeBtn = thumbRefs.current.get(selected.id)
-    activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    activeBtn?.scrollIntoView({
+      behavior: mountedRef.current ? 'smooth' : 'instant',
+      inline: 'center',
+      block: 'nearest',
+    })
+    mountedRef.current = true
   }, [selected.id])
 
   return (
@@ -146,6 +152,7 @@ export function HistoryStage({
 
           <div
             ref={stripRef}
+            data-history-list
             onWheel={(e) => {
               if (e.deltaY !== 0 && stripRef.current) {
                 stripRef.current.scrollLeft += e.deltaY
@@ -165,6 +172,7 @@ export function HistoryStage({
                     type="button"
                     title={m.prompt}
                     onClick={() => onSelect(m.id)}
+                    data-history-thumb={m.id}
                     className={cn(
                       'h-12 w-12 shrink-0 overflow-hidden rounded-lg transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-14 sm:w-14',
                       active

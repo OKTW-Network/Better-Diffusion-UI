@@ -45,6 +45,7 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
           type="button"
           title={m.prompt}
           onClick={() => onSelect(m.id)}
+          data-history-thumb={m.id}
           className="group relative aspect-square w-full shrink-0 overflow-hidden rounded-lg border border-border/60 bg-muted/40 transition-all hover:ring-2 hover:ring-primary/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <img
@@ -60,10 +61,9 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
 
   return (
     <aside
-      aria-label="Past generated images"
-      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 desktop:flex lg:w-24"
+      aria-label="Past generated images"      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 desktop:flex lg:w-24"
     >
-      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+      <div data-history-list className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {content}
       </div>
     </aside>
