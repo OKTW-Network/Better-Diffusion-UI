@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Loader2,
   Maximize2,
   Minimize2,
   Sparkles,
@@ -81,7 +82,17 @@ export function FloatingPromptBar({
     />
   )
 
-  const hasNegativeContent = negativePrompt.trim().length > 0
+  const statusBadge = busy && statusText && (
+    <span
+      title={statusText}
+      className="inline-flex min-w-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] leading-4 font-medium text-primary tabular-nums"
+    >
+      <Loader2 className="size-3 shrink-0 animate-spin" />
+      <span className="min-w-0 truncate">{statusText}</span>
+    </span>
+  )
+
+  const hasNegativeContent =negativePrompt.trim().length > 0
   const promptHighlighted = highlightField === 'prompt' || highlightField === 'all'
   const negativeHighlighted =
     highlightField === 'negative_prompt' || highlightField === 'all'
@@ -148,11 +159,7 @@ export function FloatingPromptBar({
                   Neg
                 </span>
               )}
-              {busy && statusText && (
-                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                  {statusText}
-                </span>
-              )}
+              {statusBadge && <span className="flex max-w-[60%] min-w-0">{statusBadge}</span>}
             </button>
           </div>
         ) : (
@@ -164,11 +171,7 @@ export function FloatingPromptBar({
                 <span className="shrink-0 text-xs leading-none font-medium text-muted-foreground">
                   Prompt
                 </span>
-                {busy && statusText && (
-                  <span className="min-w-0 truncate text-[11px] text-muted-foreground tabular-nums">
-                    {statusText}
-                  </span>
-                )}
+                {statusBadge}
               </div>
 
               <div className="-mr-1 flex shrink-0 items-center gap-1">

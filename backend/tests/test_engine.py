@@ -357,7 +357,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         tracker.step_end(sched)
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["Decoding image…"]
+    assert statuses == ["Decoding image"]
 
     # Deduplicated 1st-order scheduler (len(timesteps) < expected_steps, e.g. MOSSImageScheduler)
     dedup_steps: list[int] = []
@@ -371,7 +371,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         dedup_tracker.step_end(dedup_sched)
     assert dedup_steps == [1, 2, 3]
     assert dedup_totals == [3]
-    assert dedup_statuses == ["Decoding image…"]
+    assert dedup_statuses == ["Decoding image"]
 
     # 2nd-order scheduler (e.g. Heun: 5 callbacks for 3 requested steps)
     ho_steps: list[int] = []
@@ -386,7 +386,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         ho_tracker.step_end(ho_sched)
     assert ho_steps == [1, 2, 3]
     assert ho_totals == [3]
-    assert ho_statuses == ["Decoding image…"]
+    assert ho_statuses == ["Decoding image"]
 
 
 def test_sdxl_runner_progress_and_interrupt(monkeypatch):
@@ -431,7 +431,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     )
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["Decoding image…"]
+    assert statuses == ["Decoding image"]
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
@@ -931,7 +931,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             return Image.new("RGB", (8, 8)), "FakeSampler"
         if p.seed == 2:
             on_progress(0.4)
-            on_status("Decoding image…")
+            on_status("Decoding image")
             job_cancel.cancel = True
             return Image.new("RGB", (8, 8)), "FakeSampler"
         on_progress(0.4)
@@ -941,7 +941,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     def _fake_save(image, fields):
         nonlocal saved_meta
         save_calls.append(fields)
-        assert job_ok.message == "Saving image…"
+        assert job_ok.message == "Saving image"
         assert job_ok.status == "running"
         assert fields["sampler"] == "FakeSampler"
         assert fields["steps"] == 5

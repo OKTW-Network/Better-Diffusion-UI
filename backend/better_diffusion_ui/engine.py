@@ -204,7 +204,7 @@ def _load(
     if on_status:
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""
         suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if compile_ else ""
-        on_status(f"Loading {arch.label}{suffix}…")
+        on_status(f"Loading {arch.label}{suffix}")
     pipe = pipelines.load_pipeline(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
     )
@@ -236,7 +236,7 @@ def generate(
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
     decode = preview.decoder(p.architecture, device, _dtype(), on_status) if on_preview else None
     if on_status:
-        on_status("Preparing…")
+        on_status("Preparing")
 
     def on_latents(latents: torch.Tensor | None) -> None:
         if decode is not None and on_preview is not None and latents is not None:
@@ -266,7 +266,7 @@ def _compile_and_tuning_status(on_status: Callable[[str], None]):
     def on_compile(_args) -> None:
         nonlocal compiles
         compiles += 1
-        on_status(f"Compiling with torch.compile ({compiles} graphs)…")
+        on_status(f"Compiling with torch.compile ({compiles} graphs)")
 
     tunable = torch.cuda.tunable
     tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
@@ -277,7 +277,7 @@ def _compile_and_tuning_status(on_status: Callable[[str], None]):
         while not stop.wait(1):
             if (n := len(tunable.get_results())) != last:
                 last = n
-                on_status(f"Tuning GEMMs with TunableOp ({n - baseline} tuned)…")
+                on_status(f"Tuning GEMMs with TunableOp ({n - baseline} tuned)")
 
     # TunableOp has no callback, but each tuned GEMM lands in get_results() right away
     poller = threading.Thread(target=poll, args=(len(tunable.get_results()),), daemon=True) if tuning else None

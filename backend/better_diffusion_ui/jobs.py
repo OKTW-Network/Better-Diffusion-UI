@@ -97,7 +97,7 @@ async def worker() -> None:
                 job.progress = None
                 job.status = "cancelled"
                 continue
-            job.message = "Saving image…"
+            job.message = "Saving image"
             fields = job.params.model_dump() | {
                 "model": job.params.model_summary(),
                 "sampler": sampler,

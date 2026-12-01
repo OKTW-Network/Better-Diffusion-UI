@@ -190,7 +190,7 @@ def decoder(
             return _loaded[key]
         try:
             if on_status:
-                on_status("Loading preview decoder…")
+                on_status("Loading preview decoder")
             path = hf_hub_download(spec.repo, spec.filename, revision=spec.revision)
             model = spec.build()
             model.load_state_dict(spec.keys(load_file(path)))

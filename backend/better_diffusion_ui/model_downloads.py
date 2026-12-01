@@ -160,7 +160,7 @@ def ensure_components(
             if on_progress:
                 on_progress(0.0)
             if on_status:
-                on_status(f"Downloading {filename}…")
+                on_status(f"Downloading {filename}")
 
             def report(done: int, total: int, *, _fn: str = filename) -> None:
                 nonlocal last_report
@@ -177,7 +177,7 @@ def ensure_components(
                             if total > 0
                             else _format_bytes(done)
                         )
-                        on_status(f"Downloading {_fn} ({size_text})…")
+                        on_status(f"Downloading {_fn} ({size_text})")
 
             download_default_weight(
                 architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled
@@ -203,7 +203,7 @@ def ensure_config(
     if on_progress:
         on_progress(0.0)
     if on_status:
-        on_status(f"Downloading tokenizer for {arch.label}…")
+        on_status(f"Downloading tokenizer for {arch.label}")
 
     staging = target / ".hf_cfg"
     try:

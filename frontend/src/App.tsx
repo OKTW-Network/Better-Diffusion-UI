@@ -258,11 +258,11 @@ export default function App() {
   let statusText: string | null = null
   if (busy) {
     if (job.status === 'queued') {
-      statusText = 'Queued…'
+      statusText = 'Queued'
     } else if (job.message) {
       statusText = job.message
     } else if (job.step === 0) {
-      statusText = 'Loading model…'
+      statusText = 'Loading model'
     } else {
       statusText = `Generating ${job.step} / ${totalSteps}`
     }
