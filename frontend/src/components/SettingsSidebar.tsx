@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
@@ -369,6 +369,10 @@ export function SettingsSidebar({
     mutationFn: shutdownServer,
     onSettled: () => setConfirmShutdown(false),
   })
+  const resetShutdown = shutdownMutation.reset
+  useEffect(() => {
+    if (!healthError) resetShutdown()
+  }, [healthError, resetShutdown])
   const hl =(field: string) =>
     highlightedField === field || highlightedField === 'all'
       ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-all'
