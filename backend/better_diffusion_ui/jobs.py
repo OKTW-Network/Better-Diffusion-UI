@@ -23,6 +23,7 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     message: str | None = None
+    detail: str | None = Field(None, description="Fast-changing counter within `message`, e.g. download size")
     progress: float | None = Field(
         None, ge=0, le=1, description="Progress (0-1) of the current non-step phase, e.g. model download"
     )
@@ -78,7 +79,7 @@ async def worker() -> None:
             job.status = "cancelled"
             continue
         job.status = "running"
-        job.message = None
+        job.message = job.detail = None
         job.progress = None
         p = job.params
         log.info(
@@ -90,7 +91,7 @@ async def worker() -> None:
 
         def on_step(s: int) -> None:
             job.step = s
-            job.message = None
+            job.message = job.detail = None
             job.progress = None
             log_progress("step", f"Step {s} / {job.total_steps}")
 
@@ -98,8 +99,8 @@ async def worker() -> None:
             job.total_steps = total
 
         def on_status(message: str, detail: str | None = None, /) -> None:
-            job.message = f"{message} ({detail})" if detail else message
-            log_progress(message, job.message)
+            job.message, job.detail = message, detail
+            log_progress(message, f"{message} ({detail})" if detail else message)
 
         def on_preview(url: str) -> None:
             job.preview = url
@@ -119,22 +120,22 @@ async def worker() -> None:
                 on_progress,
             )
             if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
-                job.message = None
+                job.message = job.detail = None
                 job.progress = None
                 job.status = "cancelled"
                 continue
-            job.message = "Saving image"
+            on_status("Saving image")
             fields = job.params.model_dump() | {
                 "model": job.params.model_summary(),
                 "sampler": sampler,
                 "duration_sec": round(time.perf_counter() - start, 2),
             }
             job.image = await asyncio.to_thread(store.save, image, fields)
-            job.message = None
+            job.message = job.detail = None
             job.progress = None
             job.status = "done"
         except Exception as e:  # one failed job must not kill the worker
-            job.message = None
+            job.message = job.detail = None
             job.progress = None
             if job.cancel:
                 job.status = "cancelled"

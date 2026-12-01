@@ -13,6 +13,7 @@ export interface FloatingPromptBarProps {
   busy: boolean
   progress: number
   statusText: string | null
+  statusDetail: string | null
   error: string | null
   onDismissError: () => void
   onGenerate: () => void

@@ -936,7 +936,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             return Image.new("RGB", (8, 8)), "FakeSampler"
         on_progress(0.4)
         on_status("Compiling", "3 graphs")
-        assert job_err.message == "Compiling (3 graphs)"
+        assert (job_err.message, job_err.detail) == ("Compiling", "3 graphs")
         raise RuntimeError("oom")
 
     def _fake_save(image, fields):

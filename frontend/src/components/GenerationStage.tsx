@@ -150,7 +150,7 @@ export function GenerationStage({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] desktop:pt-4 desktop:pb-32">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))] desktop:pt-4 desktop:pb-32">
         {stageContent}
       </div>
 

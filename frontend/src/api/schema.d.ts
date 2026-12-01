@@ -473,6 +473,11 @@ export interface components {
             /** Message */
             message?: string | null;
             /**
+             * Detail
+             * @description Fast-changing counter within `message`, e.g. download size
+             */
+            detail?: string | null;
+            /**
              * Progress
              * @description Progress (0-1) of the current non-step phase, e.g. model download
              */

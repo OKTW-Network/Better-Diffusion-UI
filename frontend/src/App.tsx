@@ -256,15 +256,18 @@ export default function App() {
   const progressRatio = job?.progress ?? (job && totalSteps > 0 ? job.step / totalSteps : 0)
   const progress = Math.min(100, Math.max(0, progressRatio * 100))
   let statusText: string | null = null
+  let statusDetail: string | null = null
   if (busy) {
     if (job.status === 'queued') {
       statusText = 'Queued'
     } else if (job.message) {
       statusText = job.message
+      statusDetail = job.detail ?? null
     } else if (job.step === 0) {
       statusText = 'Loading model'
     } else {
-      statusText = `Generating ${job.step} / ${totalSteps}`
+      statusText = 'Generating'
+      statusDetail = `${job.step} / ${totalSteps}`
     }
   }
 
@@ -697,6 +700,7 @@ export default function App() {
           busy,
           progress,
           statusText,
+          statusDetail,
           error: displayError,
           onDismissError: () => {
             setSubmitError(null)
