@@ -121,7 +121,7 @@ class DeviceInfo(BaseModel):
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, str] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, bool, bool] | None = None
 
 
 def device_info() -> DeviceInfo:
@@ -163,7 +163,6 @@ def _load(
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
-    config_dir = models.MODELS / arch.folder
     device = _device()
     s = settings.load()
     offload = s.cpu_offload
@@ -172,7 +171,6 @@ def _load(
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
-        str(config_dir),
         offload,
         compile_,
         quant_matmul,
