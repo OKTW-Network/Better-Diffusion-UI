@@ -2,6 +2,7 @@
 name = "better-diffusion-ui"
 version = "0.1.0"
 description = "Local image generation server"
+license = "Apache-2.0"
 requires-python = ">=3.14"
 # torch is not listed: each vendor ships it from its own index; install_torch.py installs it per GPU
 dependencies = [

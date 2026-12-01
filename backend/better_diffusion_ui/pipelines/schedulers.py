@@ -22,6 +22,9 @@ from diffusers.schedulers.scheduling_utils import SchedulerOutput
 from diffusers.utils.torch_utils import randn_tensor
 
 
+_ER_INTEGRATION_POINTS = 200
+
+
 def _er_noise_scaler(x: torch.Tensor) -> torch.Tensor:
     return x * ((x**0.3).exp() + 10.0)
 
@@ -29,7 +32,9 @@ def _er_noise_scaler(x: torch.Tensor) -> torch.Tensor:
 class ERSDEMixin:
     """ER-SDE step for any scheduler that keeps per-step `sigmas`.
 
-    Subclasses map sigmas to (alpha, lambda = sigma / alpha) and the model output to the denoised sample.
+    Follows `vp_3_order_taylor` and `customized_func` (func_type=7) from QinpengCui/ER-SDE-Solver
+    (MIT, Copyright (c) 2023 Qinpeng Cui; see THIRD_PARTY_NOTICES.md).
+    Subclasses map sigmas to (alpha, lambda = sigma / alpha) and the model output to x0.
     """
 
     generator: torch.Generator | None = None
@@ -43,8 +48,8 @@ class ERSDEMixin:
     def _init_step_index(self, timestep: Any) -> None:
         super()._init_step_index(timestep)  # type: ignore[misc]
         self._alphas, self._lambdas = self.er_alphas_lambdas(self.sigmas.double().cpu())  # type: ignore[attr-defined]
-        self._old_denoised: torch.Tensor | None = None
-        self._old_denoised_d: torch.Tensor | None = None
+        self._old_x0: torch.Tensor | None = None
+        self._old_d_x0: torch.Tensor | None = None
 
     def step(
         self,
@@ -59,33 +64,32 @@ class ERSDEMixin:
             sched._init_step_index(timestep)
         i = sched.step_index
         x = sample.float()
-        denoised = self.er_denoised(model_output.float(), x, sched.sigmas[i].item())
+        x0 = self.er_denoised(model_output.float(), x, sched.sigmas[i].item())
+        lambdas, alphas = self._lambdas, self._alphas
         if sched.sigmas[i + 1] == 0:
-            x = denoised
+            x = x0
         else:
-            lam = self._lambdas
-            lam_s, lam_t = lam[i], lam[i + 1]
-            alpha_t = self._alphas[i + 1].item()
-            r = (_er_noise_scaler(lam_t) / _er_noise_scaler(lam_s)).item()
-            x = (alpha_t / self._alphas[i].item()) * r * x + alpha_t * (1 - r) * denoised
-            stage = min(3, i + 1)
-            if stage >= 2:
-                n = 200
-                dt = lam_t - lam_s
-                h = -dt / n
-                pos = lam_t + torch.arange(n, dtype=torch.float64) * h
-                scaled = _er_noise_scaler(pos)
-                s = (1 / scaled).sum() * h
-                denoised_d = (denoised - self._old_denoised) / (lam_s - lam[i - 1]).item()
-                x = x + alpha_t * (dt + s * _er_noise_scaler(lam_t)).item() * denoised_d
-                if stage >= 3:
-                    s_u = ((pos - lam_s) / scaled).sum() * h
-                    denoised_u = (denoised_d - self._old_denoised_d) / ((lam_s - lam[i - 2]) / 2).item()
-                    x = x + alpha_t * (dt**2 / 2 + s_u * _er_noise_scaler(lam_t)).item() * denoised_u
-                self._old_denoised_d = denoised_d
+            fn_next = _er_noise_scaler(lambdas[i + 1])
+            r_fn = (fn_next / _er_noise_scaler(lambdas[i])).item()
+            r_alphas = (alphas[i + 1] / alphas[i]).item()
+            alpha_next = alphas[i + 1].item()
+            x = r_alphas * r_fn * x + alpha_next * (1 - r_fn) * x0
+            if self._old_x0 is not None:
+                width = lambdas[i] - lambdas[i + 1]
+                points = torch.arange(_ER_INTEGRATION_POINTS, dtype=torch.float64) / _ER_INTEGRATION_POINTS
+                lambda_indices = lambdas[i + 1] + points * width
+                weights = width / _ER_INTEGRATION_POINTS / _er_noise_scaler(lambda_indices)
+                s_int = weights.sum()
+                d_x0 = (x0 - self._old_x0) / (lambdas[i] - lambdas[i - 1]).item()
+                x = x + alpha_next * (lambdas[i + 1] - lambdas[i] + s_int * fn_next).item() * d_x0
+                if self._old_d_x0 is not None:
+                    s_d_int = ((lambda_indices - lambdas[i]) * weights).sum()
+                    dd_x0 = 2 * (d_x0 - self._old_d_x0) / (lambdas[i] - lambdas[i - 2]).item()
+                    x = x + alpha_next * ((lambdas[i + 1] - lambdas[i]) ** 2 / 2 + s_d_int * fn_next).item() * dd_x0
+                self._old_d_x0 = d_x0
             noise = randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
-            x = x + alpha_t * (lam_t**2 - lam_s**2 * r**2).clamp(min=0).sqrt().item() * noise
-        self._old_denoised = denoised
+            x = x + alpha_next * (lambdas[i + 1] ** 2 - lambdas[i] ** 2 * r_fn**2).clamp(min=0).sqrt().item() * noise
+        self._old_x0 = x0
         sched._step_index += 1
         x = x.to(model_output.dtype)
         return SchedulerOutput(prev_sample=x) if return_dict else (x,)

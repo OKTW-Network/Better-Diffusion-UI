@@ -124,3 +124,9 @@ setup.bat --no-triton
 - `nvfp4`、`mxfp8`、其他 torchao 量化型別（例如 int4）：載入時會顯示錯誤。
 - GGUF（`.gguf`）、bitsandbytes、compressed-tensors（vLLM / llm-compressor）等格式：無法使用。
 - 沒有 scale 也沒有量化標記的純 FP8 檔可以載入，但會在載入時轉回 bf16 / fp16，不會節省記憶體。
+
+## 授權
+
+本專案以 [Apache License 2.0](LICENSE) 授權；改寫自第三方專案的程式碼與免安裝版內附元件的授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+自動下載或自行放入的模型權重不屬於本專案，使用時請遵守各模型的授權條款（部分模型限制商業用途）。

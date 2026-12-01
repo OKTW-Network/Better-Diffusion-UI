@@ -1,7 +1,7 @@
 """Live previews: decode each step's latents with a tiny autoencoder (TAESD family).
 
 Decoder layouts are trimmed from madebyollin/taesd (taesd.py) and madebyollin/taehv (taehv.py),
-both MIT licensed, (c) Ollin Boer Bohan.
+both MIT licensed, (c) Ollin Boer Bohan; see THIRD_PARTY_NOTICES.md.
 """
 
 import base64

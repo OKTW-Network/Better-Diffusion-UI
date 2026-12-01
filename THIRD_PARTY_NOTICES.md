@@ -1,0 +1,56 @@
+# Third-Party Notices
+
+Better Diffusion UI is licensed under the Apache License 2.0 (see `LICENSE`).
+It includes code adapted from the projects below, which remain under their own licenses.
+
+## Source code
+
+| Component | Used in | License | Copyright |
+|---|---|---|---|
+| [QinpengCui/ER-SDE-Solver](https://github.com/QinpengCui/ER-SDE-Solver) | `backend/better_diffusion_ui/pipelines/schedulers.py` (ER-SDE step) | MIT | Copyright (c) 2023 Qinpeng Cui |
+| [madebyollin/taesd](https://github.com/madebyollin/taesd) | `backend/better_diffusion_ui/preview.py` (TAESD decoder layout) | MIT | Copyright (c) 2023 Ollin Boer Bohan |
+| [madebyollin/taehv](https://github.com/madebyollin/taehv) | `backend/better_diffusion_ui/preview.py` (TAEHV decoder layout) | MIT | Copyright (c) 2025 Ollin Boer Bohan |
+| [Comfy-Org/comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) | `backend/better_diffusion_ui/pipelines/quant.py` (quantized weight decoders, modified) | Apache-2.0 | Copyright (c) 2025 Comfy Org |
+
+## Windows portable release
+
+| Component | Location | License | Copyright |
+|---|---|---|---|
+| [uv](https://github.com/astral-sh/uv) | `app/bin/uv.exe` | MIT OR Apache-2.0 (used under MIT) | Copyright (c) 2025 Astral Software Inc. |
+| [Geist](https://github.com/vercel/geist-font) font | `app/frontend/dist/assets/` | SIL Open Font License 1.1 (full text in `app/Geist-OFL.txt`) | Copyright 2024 The Geist Project Authors |
+| npm packages bundled into the web UI (React, Base UI, TanStack Query, lucide-react, ...) | `app/frontend/dist/assets/` | MIT, ISC, Apache-2.0 (full list and texts in `app/frontend/dist/.vite/license.md`, generated at build time) | Their respective authors |
+
+Model weights downloaded at runtime are not part of this project and are governed by their own licenses.
+
+## comfy-kitchen NOTICE
+
+```
+ComfyKitchen
+Copyright (c) 2025 Comfy Org. All rights reserved.
+```
+
+The Apache License 2.0 text is in `LICENSE`.
+
+## MIT License
+
+Applies to ER-SDE-Solver, taesd, taehv and uv, each under the copyright line listed above.
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

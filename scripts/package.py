@@ -15,6 +15,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_FILES = (".python-version", "pyproject.toml", "uv.lock", "install_torch.py")
 LAUNCHER_FILES = ("setup.bat", "start.bat", "start-lan.bat")
+LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+GEIST_LICENSE = Path("frontend/node_modules/@fontsource-variable/geist/LICENSE")
 
 README_TXT = """\
 Better Diffusion UI - Windows 免安裝版
@@ -87,7 +89,8 @@ PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢�
 
 資料夾結構
 ----------
-- app\\       程式本體（包含 bin\\uv.exe、backend\\ 與虛擬環境 .venv\\、前端網頁 frontend\\dist\\）
+- app\\       程式本體（包含 bin\\uv.exe、backend\\ 與虛擬環境 .venv\\、前端網頁 frontend\\dist\\），
+             授權條款見 app\\LICENSE（Apache-2.0）與 app\\THIRD_PARTY_NOTICES.md
 - runtime\\   由 uv 管理的 Python 3.14 與套件快取
 - data\\      模型權重、設定與生成的圖片
 """
@@ -203,6 +206,10 @@ def package_release(
 
     # Copy built frontend static assets
     shutil.copytree(frontend_dist, app_dir / "frontend" / "dist")
+
+    for filename in LICENSE_FILES:
+        shutil.copy2(repo_root / filename, app_dir / filename)
+    shutil.copy2(repo_root / GEIST_LICENSE, app_dir / "Geist-OFL.txt")
 
     # Copy launcher scripts and write end-user README (UTF-8 without BOM, CRLF)
     for filename in LAUNCHER_FILES:

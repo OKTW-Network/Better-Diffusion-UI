@@ -36,6 +36,12 @@ def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
     (release / "start.bat").write_text("@echo off\necho start\n", encoding="utf-8", newline="\n")
     (release / "start-lan.bat").write_text("@echo off\necho lan\n", encoding="utf-8", newline="\n")
 
+    (repo / "LICENSE").write_text("Apache\n", encoding="utf-8")
+    (repo / "THIRD_PARTY_NOTICES.md").write_text("# Notices\n", encoding="utf-8")
+    geist = repo / package.GEIST_LICENSE
+    geist.parent.mkdir(parents=True)
+    geist.write_text("OFL\n", encoding="utf-8")
+
     uv_exe = tmp_path / "tools" / "uv.exe"
     uv_exe.parent.mkdir(parents=True)
     uv_exe.write_bytes(b"MZ-fake-uv")
@@ -63,6 +69,9 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         "app/backend/install_torch.py",
         "app/backend/better_diffusion_ui/__init__.py",
         "app/frontend/dist/index.html",
+        "app/LICENSE",
+        "app/THIRD_PARTY_NOTICES.md",
+        "app/Geist-OFL.txt",
         "setup.bat",
         "start.bat",
         "start-lan.bat",

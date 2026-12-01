@@ -1,4 +1,9 @@
-"""Quantized safetensors (ComfyUI comfy_quant, Unsloth/torchao): grouping, dequantization, and QuantLinear."""
+"""Quantized safetensors (ComfyUI comfy_quant, Unsloth/torchao): grouping, dequantization, and QuantLinear.
+
+The decoders (bit-plane unpacking, grouped INT3-6 to INT8 grid, int4 nibbles, regular Hadamard rotation)
+are modified from the eager backend of Comfy-Org/comfy-kitchen (Apache-2.0, Copyright (c) 2025 Comfy Org;
+see THIRD_PARTY_NOTICES.md).
+"""
 
 from __future__ import annotations
 
