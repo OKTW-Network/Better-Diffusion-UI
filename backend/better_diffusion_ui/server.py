@@ -59,15 +59,19 @@ def collect_garbage() -> None:
     engine.free_memory()
 
 
+def stop_work() -> None:
+    for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
+        job.cancel = True
+    abort_xet_session()
+
+
 # DELETE, not POST: a cross-site page cannot send it without a CORS preflight, which this app never allows
 @app.delete("/api/server", status_code=204)
 def shutdown_server(request: Request) -> None:
     srv = getattr(request.app.state, "uvicorn_server", None)
     if srv is None:
         raise HTTPException(503, "shutdown is only available when started via better-diffusion-ui")
-    for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
-        job.cancel = True
-    abort_xet_session()
+    stop_work()
     srv.should_exit = True
 
 

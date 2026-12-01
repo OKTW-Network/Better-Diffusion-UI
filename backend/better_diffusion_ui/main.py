@@ -102,7 +102,16 @@ def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
         )
     )
     server.app.state.uvicorn_server = srv
-    srv.run()
+    handle_exit = srv.handle_exit
+
+    def on_exit(sig, frame) -> None:
+        server.stop_work()
+        handle_exit(sig, frame)
+
+    srv.handle_exit = on_exit
+    # uvicorn re-raises Ctrl-C after its graceful shutdown; it is a normal exit, not a crash
+    with contextlib.suppress(KeyboardInterrupt):
+        srv.run()
 
 
 def run(argv: list[str] | None = None) -> None:

@@ -28,6 +28,9 @@ if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 "%UV%" run --no-sync --project "%APP%\backend" better-diffusion-ui %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :start_failed
+echo.
+echo 伺服器已停止。
+pause
 exit /b 0
 
 :start_failed
