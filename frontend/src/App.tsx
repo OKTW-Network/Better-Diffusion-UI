@@ -143,6 +143,9 @@ export default function App() {
   useEffect(() => {
     if (health.isSuccess) void qc.refetchQueries({ predicate: (q) => q.state.status === 'error' })
   }, [health.isSuccess, qc])
+  useEffect(() => {
+    if (health.error?.message.startsWith('401')) location.reload()
+  }, [health.error])
 
   const settingsMutation = useMutation({
     mutationFn: updateSettings,

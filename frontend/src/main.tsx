@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { signIn } from './api/client'
+import { SignIn } from './components/SignIn'
 import { loadSessionState } from './lib/sessionState'
 
 const token = new URLSearchParams(location.hash.slice(1)).get('token')
@@ -11,6 +12,10 @@ if (token) {
   history.replaceState(null, '', location.pathname + location.search)
   await signIn(token).catch(console.error)
 }
+const unauthorized = await fetch('/api/health').then(
+  (r) => r.status === 401,
+  () => false,
+)
 
 const savedDarkMode = loadSessionState().darkMode
 document.documentElement.classList.toggle(
@@ -21,7 +26,7 @@ document.documentElement.classList.toggle(
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={new QueryClient()}>
-      <App />
+      {unauthorized ? <SignIn /> : <App />}
     </QueryClientProvider>
   </StrictMode>,
 )
