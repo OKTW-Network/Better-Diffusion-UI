@@ -146,5 +146,5 @@ async def worker() -> None:
         finally:
             job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
             log.info("Job %s %s after %.1fs", job.id, job.status, time.perf_counter() - start)
-            if job.status == "error":  # here, not in except: `e` and its traceback frames are released by now
-                await asyncio.to_thread(engine.free_memory)
+            # every job: offload leaves VRAM cached otherwise; here, not in except, so a failed job's traceback frames are released
+            await asyncio.to_thread(engine.free_memory)

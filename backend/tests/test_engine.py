@@ -977,7 +977,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_cancel.image is None
 
     assert job_err.status == "error"
-    assert freed == ["x"]  # only the failed job frees cached GPU memory
+    assert freed == ["x", "x", "x"]  # every finished job frees cached GPU memory
     assert job_err.message is None
     assert job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
