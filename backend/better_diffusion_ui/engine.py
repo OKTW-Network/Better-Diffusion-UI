@@ -250,6 +250,7 @@ def generate(
             on_status=on_status,
             on_total_steps=on_total_steps,
             on_latents=on_latents,
+            rng_device="cpu" if s.cpu_rng else device,
         )
 
 

@@ -166,6 +166,7 @@ export default function App() {
           torch_compile: false,
           quant_matmul: false,
           tunable_op: false,
+          cpu_rng: true,
         })
 
   const [initialSession] = useState(loadSessionState)

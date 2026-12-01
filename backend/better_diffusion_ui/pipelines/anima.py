@@ -154,6 +154,7 @@ class AnimaRunner:
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
+        rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
         self.pipe.update_components(
             guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
@@ -176,7 +177,7 @@ class AnimaRunner:
                     width=p.width,
                     height=p.height,
                     num_inference_steps=p.steps,
-                    generator=torch.Generator(self.device).manual_seed(p.seed),
+                    generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
                     output="images",
                 )
         finally:

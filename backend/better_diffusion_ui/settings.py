@@ -18,6 +18,7 @@ class SystemSettings(BaseModel):
     torch_compile: bool = False
     quant_matmul: bool = Field(False, description="INT8 / FP8 matmul for quantized layers; needs torch_compile")
     tunable_op: bool = False
+    cpu_rng: bool = Field(True, description="draw seeded noise on the CPU so a seed gives the same image on any GPU")
 
 
 def load() -> SystemSettings:

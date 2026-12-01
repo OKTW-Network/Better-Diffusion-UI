@@ -342,6 +342,7 @@ class SDXLRunner:
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
+        rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
@@ -373,7 +374,7 @@ class SDXLRunner:
                 num_inference_steps=p.steps,
                 guidance_scale=p.cfg,
                 guidance_rescale=p.cfg_rescale,
-                generator=torch.Generator(self.device).manual_seed(p.seed),
+                generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
                 callback_on_step_end=callback,
                 **prompt_kwargs,
             ).images[0]

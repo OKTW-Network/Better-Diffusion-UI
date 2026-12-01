@@ -575,6 +575,12 @@ export interface components {
              * @default false
              */
             tunable_op: boolean;
+            /**
+             * Cpu Rng
+             * @description draw seeded noise on the CPU so a seed gives the same image on any GPU
+             * @default true
+             */
+            cpu_rng: boolean;
         };
         /** ValidationError */
         ValidationError: {

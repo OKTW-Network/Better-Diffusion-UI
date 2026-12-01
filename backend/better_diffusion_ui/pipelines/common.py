@@ -30,6 +30,7 @@ class PipelineRunner(Protocol):
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
+        rng_device: str | None = None,
     ) -> tuple[Image.Image, str]: ...
 
 

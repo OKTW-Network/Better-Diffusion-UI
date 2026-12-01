@@ -144,6 +144,7 @@ class MossImageRunner:
         on_status: Callable[[str], None] | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
+        rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
         self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, p.seed)
         try:
@@ -164,7 +165,7 @@ class MossImageRunner:
                     height=p.height,
                     num_inference_steps=p.steps,
                     guidance_scale=p.cfg,
-                    generator=torch.Generator(self.device).manual_seed(p.seed),
+                    generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
                     uncond_skip_layers=p.skip_layers,
                     slg_layers=p.slg_layers,
                     slg_scale=p.slg_scale,

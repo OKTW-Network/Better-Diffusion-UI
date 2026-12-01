@@ -1054,6 +1054,7 @@ export function SettingsSidebar({
           </Fragment>
         ) : (
           <Fragment key="system">
+            <GroupHeading>Memory</GroupHeading>
             <section className="grid gap-1.5">
               <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
                 CPU Offload
@@ -1126,6 +1127,7 @@ export function SettingsSidebar({
               </p>
             </section>
 
+            <GroupHeading>Performance</GroupHeading>
             <section className="grid gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor={`${id}-torch-compile`} className="text-xs text-muted-foreground">
@@ -1186,9 +1188,31 @@ export function SettingsSidebar({
                 Benchmark GPU matrix kernels and use the fastest for faster generation. The first image
                 at each size is slower while it benchmarks. NVIDIA/AMD only
               </p>
+            </section>
+
+            <GroupHeading>Reproducibility</GroupHeading>
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-cpu-rng`} className="text-xs text-muted-foreground">
+                  CPU Random
+                </Label>
+                <Switch
+                  id={`${id}-cpu-rng`}
+                  checked={systemSettings.cpu_rng}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, cpu_rng: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Generate seed noise on the CPU so the same seed gives the same image on any GPU. Off
+                uses the GPU generator
+              </p>
               {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
             </section>
 
+            <GroupHeading>System</GroupHeading>
             <section className="grid gap-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">System Info</span>
