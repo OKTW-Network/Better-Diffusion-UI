@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import logging
 import logging.config
 import sys
 import time
+from pathlib import Path
+
+from . import DATA
 
 log = logging.getLogger(__name__)
+LOG_FILE = DATA / "logs" / "latest.log"
 
 
 def long_paths_enabled() -> bool:
@@ -31,7 +36,6 @@ def use_tinycc_without_msvc() -> str | None:
     import os
     import sysconfig
     import warnings
-    from pathlib import Path
 
     platlib = Path(sysconfig.get_path("platlib"))
     tcc = platlib / "triton" / "runtime" / "tcc" / "tcc.exe"
@@ -50,16 +54,33 @@ def use_tinycc_without_msvc() -> str | None:
     return str(tcc)
 
 
+def rotate_log(path: Path) -> None:
+    """Keep only the previous run's log next to the new one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # another running instance still holds the file open on Windows; keep appending instead of failing startup
+    with contextlib.suppress(FileNotFoundError, PermissionError):
+        path.replace(path.with_name("previous.log"))
+
+
 def build_log_config() -> dict:
-    """Return Uvicorn's logging config extended to cover the app logger."""
+    """Return Uvicorn's logging config extended to cover the app logger and the log file."""
     from uvicorn.config import LOGGING_CONFIG
 
     config = copy.deepcopy(LOGGING_CONFIG)
+    config["formatters"]["file"] = {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}
+    config["handlers"]["file"] = {
+        "class": "logging.FileHandler",
+        "formatter": "file",
+        "filename": str(LOG_FILE),
+        "encoding": "utf-8",
+    }
     config["loggers"]["better_diffusion_ui"] = {
         "handlers": ["default"],
         "level": "INFO",
         "propagate": False,
     }
+    for logger in ("better_diffusion_ui", "uvicorn", "uvicorn.access"):
+        config["loggers"][logger]["handlers"].append("file")
     return config
 
 
@@ -95,7 +116,9 @@ def run(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8765)
     a, _ = ap.parse_known_args(argv)
 
+    rotate_log(LOG_FILE)
     logging.config.dictConfig(build_log_config())
+    sys.excepthook = lambda *exc: log.critical("Uncaught exception", exc_info=exc)
     t0 = time.perf_counter()
     log.info("Starting Better Diffusion UI...")
     if sys.platform == "win32" and not long_paths_enabled():

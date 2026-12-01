@@ -96,6 +96,7 @@ setup.bat --no-triton
 
 - `data/outputs/`：生成的 PNG 圖片（依日期分資料夾存放，生成參數內嵌於圖片中）
 - `data/models/`：各架構的模型元件資料夾
+- `data/logs/`：執行紀錄，`latest.log` 為本次啟動、`previous.log` 為上一次啟動（回報問題時請附上）
 
 選擇內建預設權重後按下 Generate 會自動下載缺少的 `.safetensors` 與設定檔；自行放入自訂 `.safetensors`（支援分片權重如 `*-00001-of-00004.safetensors`，介面清單只顯示第一片）後，點擊重新整理即可選用：
 
