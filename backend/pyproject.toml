@@ -5,13 +5,13 @@ description = "Local image generation server"
 requires-python = ">=3.14"
 # torch is not listed: each vendor ships it from its own index; install_torch.py installs it per GPU
 dependencies = [
-    "fastapi",
-    "uvicorn",
-    "diffusers",
-    "transformers",
-    "accelerate",
-    "safetensors",
-    "pillow",
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+    "diffusers>=0.43.0",
+    "transformers>=5.24.1",
+    "accelerate>=1.16.0",
+    "safetensors>=0.8.0",
+    "pillow>=13.0.0",
     "flash-linear-attention>=0.6.0",
     "scipy>=1.18.1",
     "torchsde>=0.2.6",
