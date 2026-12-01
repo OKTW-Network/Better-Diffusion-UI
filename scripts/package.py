@@ -61,6 +61,12 @@ Better Diffusion UI - Windows 免安裝版
   set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
   setup.bat --gpu amd
 
+Windows 長路徑支援
+------------------
+PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢查 Windows 長路徑支援，
+未啟用時會顯示警告，可能導致安裝或載入失敗。請以系統管理員身分開啟命令提示字元執行：
+  reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
+
 模型與輸出資料夾（data\\）
 -------------------------
 啟動時會自動建立 data\\models\\ 與 data\\outputs\\：

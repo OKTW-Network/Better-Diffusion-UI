@@ -90,6 +90,16 @@ def run(*args: str | Path) -> None:
         sys.exit(code)
 
 
+def long_paths_enabled() -> bool:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            return winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
 def _find_nvidia_smi() -> str | None:
     if smi := shutil.which("nvidia-smi"):
         return smi
@@ -427,6 +437,15 @@ def main(argv: list[str] | None = None) -> None:
         help="Skip Triton (and remove an installed one); disables torch.compile",
     )
     args, _ = parser.parse_known_args(argv)
+
+    if sys.platform == "win32" and not long_paths_enabled():
+        print(
+            "Warning: Windows long path support is disabled; PyTorch and its dependencies contain paths "
+            "longer than 260 characters and may fail to install or import.\n"
+            "To enable it, run this in an administrator Command Prompt:\n"
+            "  reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f",
+            flush=True,
+        )
 
     vendor, targets = select_backend(args.gpu)
     if vendor == "nvidia":

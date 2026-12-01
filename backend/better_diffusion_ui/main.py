@@ -6,9 +6,20 @@ import argparse
 import copy
 import logging
 import logging.config
+import sys
 import time
 
 log = logging.getLogger(__name__)
+
+
+def long_paths_enabled() -> bool:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            return winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
 
 
 def build_log_config() -> dict:
@@ -59,6 +70,12 @@ def run(argv: list[str] | None = None) -> None:
     logging.config.dictConfig(build_log_config())
     t0 = time.perf_counter()
     log.info("Starting Better Diffusion UI...")
+    if sys.platform == "win32" and not long_paths_enabled():
+        log.warning(
+            "Windows long path support is disabled; PyTorch may fail to load files with paths longer than "
+            "260 characters. To enable it, run this in an administrator Command Prompt: "
+            "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"
+        )
     log.info("Loading PyTorch...")
     import torch  # noqa: F401
 
