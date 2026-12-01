@@ -184,7 +184,7 @@ def run(argv: list[str] | None = None) -> None:
             "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"
         )
     log.info("Loading PyTorch...")
-    import torch  # noqa: F401
+    import torch
 
     if sys.platform == "win32" and use_tinycc_without_msvc():
         log.warning(
@@ -201,5 +201,8 @@ def run(argv: list[str] | None = None) -> None:
 
     info = server.engine.device_info()
     gpu_label = info.gpu or "CPU / no GPU detected"
-    log.info("Loaded in %.1fs (PyTorch %s, GPU: %s).", time.perf_counter() - t0, info.torch, gpu_label)
+    bf16 = "yes" if server.engine._dtype() == torch.bfloat16 else "no, using fp16"
+    log.info(
+        "Loaded in %.1fs (PyTorch %s, GPU: %s, bf16: %s).", time.perf_counter() - t0, info.torch, gpu_label, bf16
+    )
     serve(host=a.host, port=a.port)
