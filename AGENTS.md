@@ -5,7 +5,7 @@
 - `backend/`: FastAPI + diffusers + PyTorch (CUDA / ROCm / XPU), Python 3.14, managed with `uv`
 - `frontend/`: React 19 + Vite + Tailwind CSS v4 + shadcn/ui (Base UI) + TanStack Query, managed with `pnpm`
 - `scripts/`: Windows x64 / Linux x86_64 portable packager (`package.py`) and release launchers (`release/`: `.bat` and `.sh`)
-- `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights and auto-downloaded tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`; model configs are built into `pipelines/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `token` (access token generated on first start; the console prints `/#token=...` plus a QR code when not bound to loopback; the frontend posts it to `/api/auth` for the cookie `auth.TokenMiddleware` requires on `/api/*`), `logs/` (`latest.log` + `previous.log`, rotated at startup), `.hf_cache/` (HF cache such as TAESD preview decoders)
+- `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights and auto-downloaded tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`; model configs are built into `pipelines/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `token` (access token generated on first start; the console prints `/#token=...` plus a QR code when not bound to loopback; the frontend posts it to `/api/auth` for the cookie `auth.TokenMiddleware` requires on `/api/*`), `logs/` (`latest.log` + `previous.log`, rotated at startup), `tunableop/` (TunableOp results, one file per torch / BLAS / GPU arch validator hash), `.hf_cache/` (HF cache such as TAESD preview decoders)
 
 ## Development
 

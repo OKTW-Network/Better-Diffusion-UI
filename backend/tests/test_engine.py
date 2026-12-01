@@ -297,16 +297,18 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     assert len(compiled) == 3 and torch._dynamo.config.recompile_limit > 1000  # one recompile per offloaded layer
 
 
-def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
+def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     calls: list[tuple[str, bool]] = []
     tunable = torch.cuda.tunable
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
         monkeypatch.setattr(tunable, name, lambda v, name=name: calls.append((name, v)))
     monkeypatch.setattr(tunable, "set_filename", lambda *_a, **_k: None)
+    monkeypatch.setattr(tunable, "get_validators", lambda: (("PT_VERSION", "2.15.0"),))
     monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: kw)
     monkeypatch.setattr(engine, "_tuned", set())
     monkeypatch.setattr(engine, "_loaded_key", ("sdxl",))
+    monkeypatch.setattr(engine, "DATA", tmp_path)
 
     p = engine.GenerateParams(prompt="cat")
     assert engine._tunable_op(True, p) == {"M": True}
@@ -320,6 +322,25 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch):
     calls.clear()
     assert isinstance(engine._tunable_op(False, p), contextlib.nullcontext)
     assert calls == [("enable", False)]
+
+
+def test_tunable_op_keeps_a_results_file_per_validator_set(monkeypatch, tmp_path):
+    tunable = torch.cuda.tunable
+    files: list[str] = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
+        monkeypatch.setattr(tunable, name, lambda _v: None)
+    monkeypatch.setattr(tunable, "set_filename", lambda f, **_k: files.append(f))
+    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: kw)
+    monkeypatch.setattr(engine, "DATA", tmp_path)
+    p = engine.GenerateParams(prompt="cat")
+
+    for version in ("2.15.0", "2.15.0", "2.16.0"):
+        monkeypatch.setattr(tunable, "get_validators", lambda v=version: (("PT_VERSION", v),))
+        engine._tunable_op(True, p)
+    assert files[0] == files[1] != files[2]
+    assert all(os.path.dirname(f) == str(tmp_path / "tunableop") for f in files)
+    assert (tmp_path / "tunableop").is_dir()
 
 
 def test_step_tracker_first_order_dedup_and_higher_order():

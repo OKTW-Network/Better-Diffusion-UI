@@ -2,6 +2,7 @@
 
 import contextlib
 import gc
+import hashlib
 from collections.abc import Callable
 
 import torch
@@ -270,8 +271,13 @@ def _tunable_op(enabled: bool, p: GenerateParams) -> contextlib.AbstractContextM
     if not enabled:
         return contextlib.nullcontext()
     tunable = torch.cuda.tunable
-    # results are read on first use and written at process exit; keep them in data/ instead of the cwd
-    tunable.set_filename(str(DATA / "tunableop_results.csv"), insert_device_ordinal=True)
+    # results are read on first use and appended as each GEMM is tuned. One file per validator set (torch, BLAS,
+    # GPU arch): on a mismatch TunableOp skips loading the file yet still appends under the old header, so a torch
+    # upgrade or a Windows and a WSL2 backend sharing data/ would mix kernels from different BLAS builds
+    folder = DATA / "tunableop"
+    folder.mkdir(parents=True, exist_ok=True)
+    tag = hashlib.sha1(repr(sorted(tunable.get_validators())).encode()).hexdigest()[:8]
+    tunable.set_filename(str(folder / f"results_{tag}.csv"), insert_device_ordinal=True)
     key = (_loaded_key, p.width, p.height)
     tunable.tuning_enable(key not in _tuned)
     _tuned.add(key)
