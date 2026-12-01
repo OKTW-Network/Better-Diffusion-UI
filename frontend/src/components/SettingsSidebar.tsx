@@ -60,8 +60,6 @@ interface SettingsSidebarProps {
   catalog: ModelsCatalog | undefined
   onRefreshModels: () => void
   isRefreshingModels: boolean
-  onRefreshSystem: () => void
-  isRefreshingSystem: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
   deviceInfo: DeviceInfo | undefined
@@ -347,8 +345,6 @@ export function SettingsSidebar({
   catalog,
   onRefreshModels,
   isRefreshingModels,
-  onRefreshSystem,
-  isRefreshingSystem,
   onArchitectureChange,
   onComponentChange,
   deviceInfo,
@@ -391,10 +387,13 @@ export function SettingsSidebar({
   }
 
   let statusDotClass = 'bg-amber-500'
-  if (gpuName) {
-    statusDotClass = 'bg-emerald-500'
-  } else if (healthError) {
+  let statusLabel = 'Connecting…'
+  if (healthError) {
     statusDotClass = 'bg-destructive'
+    statusLabel = 'Backend offline'
+  } else if (deviceInfo) {
+    statusDotClass = 'bg-emerald-500'
+    statusLabel = gpuName ?? 'No GPU'
   }
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
@@ -445,9 +444,7 @@ export function SettingsSidebar({
           <h1 className="truncate text-sm font-semibold">Better Diffusion UI</h1>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass)} />
-            <span className="truncate">
-              {gpuName ?? (healthError ? 'Backend offline' : 'Connecting…')}
-            </span>
+            <span className="truncate">{statusLabel}</span>
           </div>
         </div>
 
@@ -1116,21 +1113,7 @@ export function SettingsSidebar({
 
             <GroupHeading>System</GroupHeading>
             <section className="grid gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">System Info</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={onRefreshSystem}
-                  disabled={isRefreshingSystem}
-                  title="Refresh system info"
-                  aria-label="Refresh system info"
-                  className="size-8 desktop:size-6"
-                >
-                  <RefreshCw className={cn('size-3', isRefreshingSystem && 'animate-spin')} />
-                </Button>
-              </div>
+              <span className="text-xs text-muted-foreground">System Info</span>
               <div className="grid gap-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">GPU</span>

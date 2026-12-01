@@ -128,10 +128,19 @@ const FIELD_LABELS: Record<string, string> = {
 
 export default function App() {
   const qc = useQueryClient()
-  const health = useQuery({ queryKey: ['health'], queryFn: getHealth })
+  const health = useQuery({
+    queryKey: ['health'],
+    queryFn: getHealth,
+    refetchInterval: 5000,
+    retry: false,
+  })
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings })
   const models = useQuery({ queryKey: ['models'], queryFn: getModels })
   const images = useQuery({ queryKey: ['images'], queryFn: getImages })
+
+  useEffect(() => {
+    if (health.isSuccess) void qc.refetchQueries({ predicate: (q) => q.state.status === 'error' })
+  }, [health.isSuccess, qc])
 
   const settingsMutation = useMutation({
     mutationFn: updateSettings,
@@ -511,12 +520,6 @@ export default function App() {
     catalog: models.data,
     onRefreshModels: () => void models.refetch(),
     isRefreshingModels: models.isFetching,
-    onRefreshSystem: () => {
-      void health.refetch()
-      void settingsQuery.refetch()
-      void models.refetch()
-    },
-    isRefreshingSystem: health.isFetching || settingsQuery.isFetching || models.isFetching,
     onArchitectureChange: handleArchitectureChange,
     onComponentChange: handleComponentChange,
     deviceInfo: health.data,
