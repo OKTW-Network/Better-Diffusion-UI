@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ComponentProps, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
@@ -24,17 +24,21 @@ import {
   type SamplingOptions,
   type SystemSettings,
 } from '@/api/client'
-import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NumberField } from '@/components/ui/number-field'
 import {
   Select,
   SelectContent,
@@ -44,6 +48,8 @@ import {
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { availableSamplers, clampDimension, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
 
@@ -166,39 +172,8 @@ const CPU_OFFLOAD_OPTIONS: Array<{
 
 const first = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
 
-const stepDecimals = (step: number) => String(step).split('.')[1]?.length ?? 0
-
-function NumberInput({
-  value,
-  step,
-  onChange,
-  onBlur,
-  ...props
-}: Omit<ComponentProps<typeof Input>, 'value' | 'step' | 'onChange' | 'type'> & {
-  value: number
-  step: number
-  onChange: (v: number) => void
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  return (
-    <Input
-      {...props}
-      type="number"
-      inputMode="decimal"
-      step={step}
-      value={draft ?? value.toFixed(Math.max(stepDecimals(step), stepDecimals(value)))}
-      onChange={(e) => {
-        setDraft(e.target.value)
-        const v = e.target.valueAsNumber
-        if (Number.isFinite(v)) onChange(v)
-      }}
-      onBlur={(e) => {
-        setDraft(null)
-        onBlur?.(e)
-      }}
-    />
-  )
-}
+const TAB_PANEL_CLASS =
+  'thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 text-base focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset desktop:p-4'
 
 const PREDICTION_OPTIONS = [
   { value: 'auto', label: 'Auto (from checkpoint)' },
@@ -231,25 +206,21 @@ function NumberSetting({
   className?: string
   onChange: (v: number) => void
 }) {
-  const clamp = (v: number) => {
-    const n = Math.min(max, Math.max(min, Number.isFinite(v) ? v : min))
-    return Number.isInteger(step) ? Math.round(n) : n
-  }
   return (
     <section className={cn('grid gap-2.5', className)}>
       <div className="flex items-center justify-between gap-2">
         <Label htmlFor={id} className="text-xs text-muted-foreground">
           {label}
         </Label>
-        <NumberInput
+        <NumberField
           id={id}
           min={min}
           max={max}
           step={step}
           value={value}
           disabled={disabled}
-          onChange={onChange}
-          onBlur={(e) => onChange(clamp(e.target.valueAsNumber))}
+          onValueChange={(v) => v !== null && onChange(v)}
+          onValueCommitted={(v) => v === null && onChange(min)}
           className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
         />
       </div>
@@ -286,20 +257,23 @@ function AdvancedOptions({
   const [open, setOpen] = useState(false)
   if (forceOpen && !open) setOpen(true)
   return (
-    <details
+    <Collapsible
       open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-      className="group/advanced rounded-lg border border-dashed px-3 py-2 open:pb-3"
+      onOpenChange={setOpen}
+      className="rounded-lg border border-dashed px-3 py-2 data-open:pb-1"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+      <CollapsibleTrigger className="group/advanced flex w-full cursor-pointer items-center justify-between gap-2 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         Advanced options
         <span className="flex items-center gap-1.5 text-[11px]">
           {changed > 0 && !open && `${changed} changed`}
-          <ChevronDown className="size-3.5 transition-transform group-open/advanced:rotate-180" />
+          <ChevronDown className="size-3.5 transition-transform group-data-panel-open/advanced:rotate-180" />
         </span>
-      </summary>
-      <div className="mt-3 grid gap-5">{children}</div>
-    </details>
+      </CollapsibleTrigger>
+      {/* -mx-2/px-2/pb-2 leave room for the highlight ring the overflow clip would cut off */}
+      <CollapsibleContent className="-mx-2 h-(--collapsible-panel-height) overflow-hidden px-2 transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0">
+        <div className="grid gap-5 pt-3 pb-2">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -505,57 +479,25 @@ export function SettingsSidebar({
         </div>
       </header>
 
-      <div className="shrink-0 border-b px-3 py-2">
-        <div
-          role="tablist"
-          aria-label="Settings sections"
-          className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
-        >
-          <button
-            id={`${id}-tab-generation`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'generation'}
-            aria-controls={`${id}-panel-generation`}
-            onClick={() => onTabChange('generation')}
-            className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-all desktop:py-1',
-              activeTab === 'generation'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            Generation
-          </button>
-          <button
-            id={`${id}-tab-system`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'system'}
-            aria-controls={`${id}-panel-system`}
-            onClick={() => onTabChange('system')}
-            className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-all desktop:py-1',
-              activeTab === 'system'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Settings className="size-3.5" />
-            System
-          </button>
-        </div>
-      </div>
-
-      <div
-        id={`${id}-panel-${activeTab}`}
-        role="tabpanel"
-        aria-labelledby={`${id}-tab-${activeTab}`}
-        className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 desktop:p-4"
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => onTabChange(v as SettingsTab)}
+        className="min-h-0 flex-1 gap-0"
       >
-        {activeTab === 'generation' ? (
-          <Fragment key="generation">
+        <div className="shrink-0 border-b px-3 py-2">
+          <TabsList activateOnFocus aria-label="Settings sections" className="grid h-auto! w-full grid-cols-2 gap-1 p-1">
+            <TabsTrigger value="generation" className="py-2 text-xs desktop:py-1">
+              <SlidersHorizontal className="size-3.5" />
+              Generation
+            </TabsTrigger>
+            <TabsTrigger value="system" className="py-2 text-xs desktop:py-1">
+              <Settings className="size-3.5" />
+              System
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="generation" className={TAB_PANEL_CLASS}>
         <GroupHeading>Model</GroupHeading>
         <section className={cn('grid gap-3', hl('model'))}>
           <div className="flex items-center justify-between gap-2">
@@ -704,58 +646,55 @@ export function SettingsSidebar({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <ToggleGroup
+            aria-label="Size presets"
+            variant="outline"
+            size="sm"
+            spacing={1.5}
+            value={SIZE_PRESETS.filter((p) => p.w === params.width && p.h === params.height).map(
+              (p) => p.label,
+            )}
+            onValueChange={(v) => {
+              const preset = SIZE_PRESETS.find((p) => p.label === v[0])
+              if (preset) onSizeChange(preset.w, preset.h)
+            }}
+            className="grid w-full grid-cols-3"
+          >
             {SIZE_PRESETS.map((preset) => {
               const active = params.width === preset.w && params.height === preset.h
               return (
-                <Button
+                <ToggleGroupItem
                   key={preset.label}
-                  type="button"
-                  variant={active ? 'secondary' : 'outline'}
-                  size="xs"
-                  aria-pressed={active}
+                  value={preset.label}
                   title={`${preset.w} × ${preset.h}`}
-                  onClick={() => onSizeChange(preset.w, preset.h)}
-                  className={cn(
-                    'h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums',
-                    active && 'border-primary/50 font-semibold',
-                  )}
+                  className="group/preset h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold"
                 >
                   <AspectRatioIcon
                     width={preset.w}
                     height={preset.h}
                     active={active}
-                    className={cn(
-                      'transition-colors',
-                      active
-                        ? 'text-foreground'
-                        : 'text-muted-foreground group-hover/button:text-foreground',
-                    )}
+                    className="text-muted-foreground transition-colors group-hover/preset:text-foreground group-aria-pressed/preset:text-foreground"
                   />
                   <span>{preset.label}</span>
-                </Button>
+                </ToggleGroupItem>
               )
             })}
-          </div>
+          </ToggleGroup>
 
           <div className="flex items-end gap-1.5">
             <div className="grid flex-1 gap-1">
               <Label htmlFor={`${id}-width`} className="text-[11px] text-muted-foreground">
                 Width
               </Label>
-              <Input
+              <NumberField
                 id={`${id}-width`}
-                type="number"
-                inputMode="numeric"
                 min={256}
                 max={2048}
                 step={dimMultiple}
+                snapOnStep
                 value={params.width}
-                onChange={(e) => {
-                  const v = e.target.valueAsNumber
-                  if (Number.isFinite(v)) onChange('width', v)
-                }}
-                onBlur={(e) => onChange('width', clampDimension(e.target.valueAsNumber, dimMultiple))}
+                onValueChange={(v) => v !== null && onChange('width', v)}
+                onValueCommitted={(v) => onChange('width', clampDimension(v ?? NaN, dimMultiple))}
                 className="tabular-nums"
               />
             </div>
@@ -776,19 +715,15 @@ export function SettingsSidebar({
               <Label htmlFor={`${id}-height`} className="text-[11px] text-muted-foreground">
                 Height
               </Label>
-              <Input
+              <NumberField
                 id={`${id}-height`}
-                type="number"
-                inputMode="numeric"
                 min={256}
                 max={2048}
                 step={dimMultiple}
+                snapOnStep
                 value={params.height}
-                onChange={(e) => {
-                  const v = e.target.valueAsNumber
-                  if (Number.isFinite(v)) onChange('height', v)
-                }}
-                onBlur={(e) => onChange('height', clampDimension(e.target.valueAsNumber, dimMultiple))}
+                onValueChange={(v) => v !== null && onChange('height', v)}
+                onValueCommitted={(v) => onChange('height', clampDimension(v ?? NaN, dimMultiple))}
                 className="tabular-nums"
               />
             </div>
@@ -853,22 +788,13 @@ export function SettingsSidebar({
             <Label htmlFor={`${id}-steps`} className="text-xs text-muted-foreground">
               Steps
             </Label>
-            <Input
+            <NumberField
               id={`${id}-steps`}
-              type="number"
-              inputMode="numeric"
               min={1}
               max={150}
               value={params.steps}
-              onChange={(e) => {
-                const v = e.target.valueAsNumber
-                if (Number.isFinite(v)) onChange('steps', v)
-              }}
-              onBlur={(e) => {
-                const v = e.target.valueAsNumber
-                const next = Math.round(Math.min(150, Math.max(1, Number.isFinite(v) ? v : 1)))
-                onChange('steps', next)
-              }}
+              onValueChange={(v) => v !== null && onChange('steps', v)}
+              onValueCommitted={(v) => v === null && onChange('steps', 1)}
               className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
             />
           </div>
@@ -885,18 +811,14 @@ export function SettingsSidebar({
             <Label htmlFor={`${id}-cfg`} className="text-xs text-muted-foreground">
               CFG Scale
             </Label>
-            <NumberInput
+            <NumberField
               id={`${id}-cfg`}
               min={0}
               max={30}
               step={0.5}
               value={params.cfg}
-              onChange={(v) => onChange('cfg', v)}
-              onBlur={(e) => {
-                const v = e.target.valueAsNumber
-                const next = Math.min(30, Math.max(0, Number.isFinite(v) ? v : 0))
-                onChange('cfg', next)
-              }}
+              onValueChange={(v) => v !== null && onChange('cfg', v)}
+              onValueCommitted={(v) => v === null && onChange('cfg', 0)}
               className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
             />
           </div>
@@ -925,24 +847,13 @@ export function SettingsSidebar({
               Random
             </Button>
           </div>
-          <Input
+          <NumberField
             id={`${id}-seed`}
-            type="number"
-            inputMode="numeric"
             min={0}
             max={4294967295}
             placeholder="Random"
-            value={params.seed ?? ''}
-            onChange={(e) => {
-              if (e.target.value === '') {
-                onChange('seed', null)
-                return
-              }
-              const v = e.target.valueAsNumber
-              if (Number.isFinite(v)) {
-                onChange('seed', Math.min(4294967295, Math.max(0, Math.floor(v))))
-              }
-            }}
+            value={params.seed ?? null}
+            onValueChange={(v) => onChange('seed', v)}
             className="font-mono text-base tabular-nums desktop:text-xs"
           />
         </section>
@@ -1023,19 +934,17 @@ export function SettingsSidebar({
                         >
                           {label}
                         </Label>
-                        <NumberInput
+                        <NumberField
                           id={`${id}-${key}`}
                           min={key === 'skip_layer_stop' ? skipStart : 0}
                           max={max}
                           step={key === 'slg_scale' ? 0.5 : 0.05}
                           value={value}
                           disabled={key === 'slg_scale' && slgLayers.length === 0}
-                          onChange={(v) => onChange(key, v)}
-                          onBlur={(e) => {
-                            const v = e.target.valueAsNumber
-                            const lo = key === 'skip_layer_stop' ? skipStart : 0
-                            onChange(key, Math.min(max, Math.max(lo, Number.isFinite(v) ? v : lo)))
-                          }}
+                          onValueChange={(v) => v !== null && onChange(key, v)}
+                          onValueCommitted={(v) =>
+                            v === null && onChange(key, key === 'skip_layer_stop' ? skipStart : 0)
+                          }
                           className="tabular-nums"
                         />
                       </div>
@@ -1051,9 +960,9 @@ export function SettingsSidebar({
               )}
           </AdvancedOptions>
         )}
-          </Fragment>
-        ) : (
-          <Fragment key="system">
+        </TabsContent>
+
+        <TabsContent value="system" className={TAB_PANEL_CLASS}>
             <GroupHeading>Memory</GroupHeading>
             <section className="grid gap-1.5">
               <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
@@ -1098,26 +1007,19 @@ export function SettingsSidebar({
                     onSystemSettingsChange({ ...systemSettings, vae_tiling: checked })
                   }
                 />
-                <Input
-                  // remount on server value change so the uncontrolled field resyncs
-                  key={systemSettings.vae_tile_size}
+                <NumberField
                   id={`${id}-vae-tile-size`}
-                  type="number"
-                  inputMode="numeric"
                   min={256}
                   max={2048}
                   step={64}
-                  defaultValue={systemSettings.vae_tile_size}
+                  snapOnStep
+                  value={systemSettings.vae_tile_size}
                   disabled={settingsDisabled || !systemSettings.vae_tiling}
-                  onBlur={(e) => {
-                    const next = clampDimension(e.target.valueAsNumber, 64)
-                    e.target.value = String(next)
+                  onValueCommitted={(v) => {
+                    const next = clampDimension(v ?? NaN, 64)
                     if (next !== systemSettings.vae_tile_size) {
                       onSystemSettingsChange({ ...systemSettings, vae_tile_size: next })
                     }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur()
                   }}
                   className="tabular-nums"
                 />
@@ -1293,43 +1195,34 @@ export function SettingsSidebar({
               )}
             </section>
 
-            <Dialog
+            <AlertDialog
               open={confirmShutdown}
               onOpenChange={(open) => {
                 if (!open && !shutdownMutation.isPending) setConfirmShutdown(false)
               }}
             >
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Shut down server?</DialogTitle>
-                  <DialogDescription>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Shut down server?</AlertDialogTitle>
+                  <AlertDialogDescription>
                     Running and queued jobs will be cancelled. You will need to start the server
                     again to keep using the UI.
-                  </DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={shutdownMutation.isPending}
-                    onClick={() => setConfirmShutdown(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={shutdownMutation.isPending}>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
                     variant="destructive"
                     disabled={shutdownMutation.isPending}
                     onClick={() => shutdownMutation.mutate()}
                   >
                     {shutdownMutation.isPending ? 'Shutting down…' : 'Shut Down'}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-          </Fragment>
-        )}
-      </div>
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+        </TabsContent>
+      </Tabs>
     </aside>
   )
 }

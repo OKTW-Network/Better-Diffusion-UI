@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useRef, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import type { FloatingPromptBarProps } from '@/types'
@@ -72,6 +73,14 @@ export function FloatingPromptBar({
     </Button>
   )
 
+  const progressBar = busy && (
+    <Progress
+      aria-label="Generation progress"
+      value={progress}
+      className="absolute inset-x-0 top-0 *:data-[slot=progress-track]:h-0.5 *:data-[slot=progress-track]:rounded-none"
+    />
+  )
+
   const hasNegativeContent = negativePrompt.trim().length > 0
   const promptHighlighted = highlightField === 'prompt' || highlightField === 'all'
   const negativeHighlighted =
@@ -107,14 +116,7 @@ export function FloatingPromptBar({
         <div aria-hidden="true" className="hidden sm:block" />
         {mode === 'collapsed' ? (
           <div className="pointer-events-auto relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
-            {busy && (
-              <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
-                <div
-                  className="h-full bg-primary transition-all duration-200"
-                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-                />
-              </div>
-            )}
+            {progressBar}
 
             <Button
               type="button"
@@ -155,14 +157,7 @@ export function FloatingPromptBar({
           </div>
         ) : (
           <div className="pointer-events-auto @container relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
-            {busy && (
-              <div className="absolute inset-x-0 top-0 h-0.5 bg-muted">
-                <div
-                  className="h-full bg-primary transition-all duration-200"
-                  style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-                />
-              </div>
-            )}
+            {progressBar}
 
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">

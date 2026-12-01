@@ -27,21 +27,26 @@ import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
 import { HistorySidebar } from '@/components/HistorySidebar'
 import { HistoryStage } from '@/components/HistoryStage'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
-import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { availableSamplers, clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
 const MOBILE_LOADING_SLOTS = [0, 1, 2, 3]
+const MOBILE_SHEET_CLASS =
+  'gap-0 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] overscroll-contain desktop:hidden'
 
 // Names saved by older versions -> [sampler, schedule type]
 const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
@@ -278,20 +283,6 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  // Close open mobile drawer on Escape
-  useEffect(() => {
-    if (mobilePanel === 'none' || pendingDeleteId !== null) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        setMobilePanel('none')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mobilePanel, pendingDeleteId])
-
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
     if (!isSplit || !selectedHistory || pendingDeleteId !== null || mobilePanel !== 'none') return
@@ -494,6 +485,10 @@ export default function App() {
     })
   }
 
+  const closeMobilePanel = (open: boolean) => {
+    if (!open) setMobilePanel('none')
+  }
+
   const closeSplit = () => {
     setSelectedHistoryId(null)
     if (mobilePanel === 'inspector') setMobilePanel('none')
@@ -540,68 +535,66 @@ export default function App() {
 
   const activeSummary = `${activeArch?.label ?? params.architecture} · ${params.width}×${params.height}`
 
-  let mobileHistoryContent: ReactNode = null
-  if (mobilePanel === 'history') {
-    if (images.isLoading && imageList.length === 0) {
-      mobileHistoryContent = (
-        <div
-          aria-busy="true"
-          className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3"
-        >
-          {MOBILE_LOADING_SLOTS.map((slot) => (
-            <div
-              key={slot}
-              className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
-            />
-          ))}
-          <span className="sr-only">Loading history…</span>
-        </div>
-      )
-    } else if (imageList.length === 0) {
-      mobileHistoryContent = (
-        <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-5 text-center">
-          <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-5 py-8">
-            <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-              <History className="size-5" aria-hidden="true" />
-            </div>
-            <div className="grid gap-1">
-              <p className="text-sm font-medium">No history yet</p>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Generated images will appear here.
-              </p>
-            </div>
+  let mobileHistoryContent: ReactNode
+  if (images.isLoading && imageList.length === 0) {
+    mobileHistoryContent = (
+      <div
+        aria-busy="true"
+        className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3"
+      >
+        {MOBILE_LOADING_SLOTS.map((slot) => (
+          <div
+            key={slot}
+            className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
+          />
+        ))}
+        <span className="sr-only">Loading history…</span>
+      </div>
+    )
+  } else if (imageList.length === 0) {
+    mobileHistoryContent = (
+      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-5 text-center">
+        <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-5 py-8">
+          <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <History className="size-5" aria-hidden="true" />
+          </div>
+          <div className="grid gap-1">
+            <p className="text-sm font-medium">No history yet</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Generated images will appear here.
+            </p>
           </div>
         </div>
-      )
-    } else {
-      mobileHistoryContent = (
-        <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
-          {imageList.map((m) => (
-            <HistoryImageContextMenu
-              key={m.id}
-              imageId={m.id}
-              onDelete={() => handleDeleteImage(m.id)}
+      </div>
+    )
+  } else {
+    mobileHistoryContent = (
+      <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
+        {imageList.map((m) => (
+          <HistoryImageContextMenu
+            key={m.id}
+            imageId={m.id}
+            onDelete={() => handleDeleteImage(m.id)}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedHistoryId(m.id)
+                setMobilePanel('none')
+              }}
+              className="aspect-square overflow-hidden rounded-lg border border-border/70"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedHistoryId(m.id)
-                  setMobilePanel('none')
-                }}
-                className="aspect-square overflow-hidden rounded-lg border border-border/70"
-              >
-                <img
-                  src={imageUrl(m.id)}
-                  alt={m.prompt}
-                  loading="lazy"
-                  className="h-full w-full object-cover"
-                />
-              </button>
-            </HistoryImageContextMenu>
-          ))}
-        </div>
-      )
-    }
+              <img
+                src={imageUrl(m.id)}
+                alt={m.prompt}
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            </button>
+          </HistoryImageContextMenu>
+        ))}
+      </div>
+    )
   }
 
   return (
@@ -679,98 +672,95 @@ export default function App() {
         <SettingsSidebar key="settings" {...settingsSidebarProps} compact={isSplit} />
       </div>
 
-      {mobilePanel !== 'none' && (
-        <div className="fixed inset-0 z-40 flex desktop:hidden">
-          <button
-            type="button"
-            aria-label="Close panel"
-            onClick={() => setMobilePanel('none')}
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs animate-in fade-in-0 duration-150"
+      <Sheet open={mobilePanel === 'history'} onOpenChange={closeMobilePanel}>
+        <SheetContent
+          side="left"
+          showCloseButton={false}
+          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-72`}
+        >
+          <div className="flex items-center justify-between border-b px-4 py-3">
+            <SheetTitle className="text-sm font-semibold">History</SheetTitle>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close history"
+              title="Close history"
+              className="size-9"
+              onClick={() => setMobilePanel('none')}
+            >
+              <X />
+            </Button>
+          </div>
+          {mobileHistoryContent}
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={mobilePanel === 'inspector' && selectedHistory !== null} onOpenChange={closeMobilePanel}>
+        <SheetContent
+          side="left"
+          showCloseButton={false}
+          aria-label="Past image generation parameters"
+          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
+        >
+          {selectedHistory && (
+            <HistoryInspectorPanel
+              image={selectedHistory}
+              recentlyApplied={recentlyApplied}
+              applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+              optionDefaults={activeArch?.defaults}
+              onApplyFields={applyFields}
+              onApplyModel={applyModel}
+              onApplySize={applySize}
+              onApplyAll={applyAll}
+              onClose={() => setMobilePanel('none')}
+              className="w-full border-r-0"
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={mobilePanel === 'settings'} onOpenChange={closeMobilePanel}>
+        <SheetContent
+          side="right"
+          showCloseButton={false}
+          aria-label="Settings"
+          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pr-[env(safe-area-inset-right)] data-[side=right]:w-80`}
+        >
+          <SettingsSidebar
+            {...settingsSidebarProps}
+            onClose={() => setMobilePanel('none')}
+            className="w-full border-l-0"
           />
-
-          {mobilePanel === 'history' && (
-            <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl overscroll-contain animate-in slide-in-from-left duration-200">
-              <div className="flex items-center justify-between border-b px-4 py-3">
-                <h2 className="text-sm font-semibold">History</h2>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Close history"
-                  title="Close history"
-                  className="size-9"
-                  onClick={() => setMobilePanel('none')}
-                >
-                  <X />
-                </Button>
-              </div>
-              {mobileHistoryContent}
-            </div>
-          )}
-
-          {mobilePanel === 'inspector' && selectedHistory && (
-            <div className="relative z-10 flex h-full w-80 max-w-[85vw] bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-2xl overscroll-contain animate-in slide-in-from-left duration-200">
-              <HistoryInspectorPanel
-                image={selectedHistory}
-                recentlyApplied={recentlyApplied}
-                applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
-                optionDefaults={activeArch?.defaults}
-                onApplyFields={applyFields}
-                onApplyModel={applyModel}
-                onApplySize={applySize}
-                onApplyAll={applyAll}
-                onClose={() => setMobilePanel('none')}
-                className="w-full border-r-0"
-              />
-            </div>
-          )}
-
-          {mobilePanel === 'settings' && (
-            <div className="relative z-10 ml-auto flex h-full w-80 max-w-[85vw] bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl overscroll-contain animate-in slide-in-from-right duration-200">
-              <SettingsSidebar
-                {...settingsSidebarProps}
-                onClose={() => setMobilePanel('none')}
-                className="w-full border-l-0"
-              />
-            </div>
-          )}
-        </div>
-      )}
+        </SheetContent>
+      </Sheet>
 
       {mobileToast && (
         <output
           aria-live="polite"
-          className="pointer-events-none fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150 desktop:hidden dark:bg-card/95"
+          className="pointer-events-none fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 z-[60] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150 desktop:hidden dark:bg-card/95"
         >
           <Check className="size-3.5 text-emerald-500" />
           <span>{mobileToast}</span>
         </output>
       )}
 
-      <Dialog
+      <AlertDialog
         open={pendingDeleteId !== null}
         onOpenChange={(open) => {
           if (!open && !deleteImageMutation.isPending) setPendingDeleteId(null)
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete image?</DialogTitle>
-            <DialogDescription>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete image?</AlertDialogTitle>
+            <AlertDialogDescription>
               This will permanently delete the PNG file from disk. This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={deleteImageMutation.isPending}
-              onClick={() => setPendingDeleteId(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteImageMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
               variant="destructive"
               disabled={deleteImageMutation.isPending}
               onClick={() => {
@@ -778,10 +768,10 @@ export default function App() {
               }}
             >
               {deleteImageMutation.isPending ? 'Deleting…' : 'Delete'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
