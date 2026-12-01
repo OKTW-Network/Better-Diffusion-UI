@@ -22,6 +22,34 @@ def long_paths_enabled() -> bool:
         return False
 
 
+def use_tinycc_without_msvc() -> str | None:
+    """Point Triton at its bundled TinyCC when it would pick ROCm's clang-cl but MSVC / Windows SDK are missing.
+
+    clang-cl has no C headers of its own, so without MSVC every Triton launcher build fails ('stdio.h' not found).
+    Returns the TinyCC path if CC was set.
+    """
+    import os
+    import sysconfig
+    import warnings
+    from pathlib import Path
+
+    platlib = Path(sysconfig.get_path("platlib"))
+    tcc = platlib / "triton" / "runtime" / "tcc" / "tcc.exe"
+    clang_cl = platlib / "_rocm_sdk_core" / "lib" / "llvm" / "bin" / "clang-cl.exe"
+    if "CC" in os.environ or not clang_cl.is_file() or not tcc.is_file():
+        return None
+    try:
+        from triton.windows_utils import find_msvc, find_winsdk
+    except ImportError:
+        return None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if find_msvc(False)[0] and find_winsdk(False)[0]:
+            return None
+    os.environ["CC"] = str(tcc)
+    return str(tcc)
+
+
 def build_log_config() -> dict:
     """Return Uvicorn's logging config extended to cover the app logger."""
     from uvicorn.config import LOGGING_CONFIG
@@ -79,6 +107,11 @@ def run(argv: list[str] | None = None) -> None:
     log.info("Loading PyTorch...")
     import torch  # noqa: F401
 
+    if sys.platform == "win32" and use_tinycc_without_msvc():
+        log.warning(
+            "MSVC / Windows SDK not found; Triton will use its bundled TinyCC instead of ROCm's clang-cl. "
+            "If torch.compile fails, install Visual Studio Build Tools with 'Desktop development with C++'."
+        )
     log.info("Loading diffusion libraries and web server...")
     from . import server
 

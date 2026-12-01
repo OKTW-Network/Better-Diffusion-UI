@@ -46,6 +46,50 @@ set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
 setup.bat --gpu amd
 ```
 
+## Triton
+
+安裝時會一併安裝 Triton：NVIDIA / AMD 安裝 [`triton-windows`](https://github.com/triton-lang/triton-windows)，Intel 則使用 PyTorch XPU 內建的 `triton-xpu`。
+
+**需要 Triton 的功能**：
+
+- System 分頁的 `torch.compile`
+- System 分頁的 INT8 / FP8 Matmul（需先開啟 `torch.compile`）
+- 使用 linear attention 的模型（例如 MOSS-Image 的 text encoder）：透過 [`flash-linear-attention`](https://github.com/fla-org/flash-linear-attention) 的 Triton kernel 加速。這與 `torch.compile` 開關無關，只要使用這類模型就會用到。
+
+若未安裝 Triton：
+
+- `torch.compile` 與 INT8 / FP8 Matmul 會自動停用，量化模型會比較慢（見[量化模型](#量化模型)）。
+- 使用 linear attention 的模型會改用較慢的 PyTorch 實作。
+- 仍可正常生成。
+
+**系統需求**：
+
+- **NVIDIA / AMD 共通**：
+  - 需安裝 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe)（2015–2022，建議最新版）。若出現 `DLL load failed while importing libtriton`，通常是這個套件太舊。
+  - `triton-windows` 正式支援 NVIDIA RTX 30 系列以上，以及 AMD RDNA2 以上。
+- **NVIDIA**：
+  - 不需要另外安裝 MSVC 或 CUDA Toolkit，因為 `triton-windows` 已內建 C 編譯器（TinyCC）與精簡版 CUDA 工具鏈。
+  - Turing（GTX 16 / RTX 20 系列）自 Triton 3.3 起不在官方支援範圍，`torch.compile` 可能無法使用。
+- **AMD**：
+  - 建議安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)，並勾選「使用 C++ 的桌面開發」（含 Windows SDK）。Triton 預設以 ROCm 內附的 `clang-cl` 編譯 launcher，它需要 MSVC 與 Windows SDK 的標頭檔；安裝位置會自動偵測，不需要從開發者命令提示字元啟動。
+  - 若找不到 MSVC 或 Windows SDK，啟動時會顯示警告，並自動改用 `triton-windows` 內建的 TinyCC（Triton 官方對 ROCm 僅盡力支援）。若之後 `torch.compile` 仍失敗，再安裝上述 Build Tools 即可。
+  - 若已自行設定 `CC` 環境變數，則一律使用該編譯器，不會自動切換。
+- **Intel**：
+  - 需安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)，並勾選「使用 C++ 的桌面開發」。
+  - 啟動時 `cl.exe` 必須在 PATH 中：請從「x64 Native Tools Command Prompt for VS」執行 `start.bat`，或先執行 `vcvars64.bat` 再啟動。否則開啟 `torch.compile` 或使用 linear attention 模型時，第一次生成就會失敗。
+  - 若無法安裝 MSVC，可用 `setup.bat --no-triton`：所有模型仍可使用，只是 linear attention 模型較慢。
+
+若 Triton 安裝或執行有問題，可重新安裝並加上 `--no-triton`。這會不安裝 Triton，並移除已安裝的 Triton，效果如上方「若未安裝 Triton」所述；可與 `--gpu` 一起使用：
+
+```bat
+setup.bat --no-triton
+```
+
+更換 Triton、PyTorch 版本或顯示卡驅動後，若 `torch.compile` 出錯，可刪除以下快取資料夾後重試：
+
+- `%USERPROFILE%\.triton\cache\`
+- `%TEMP%\torchinductor_<使用者名稱>\`
+
 ## 模型與輸出資料夾（`data/`）
 
 啟動時會自動建立以下資料夾（若想改放其他磁碟，可設定環境變數 `BETTER_DIFFUSION_UI_DATA`）：

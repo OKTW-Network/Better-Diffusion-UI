@@ -1,5 +1,8 @@
 import contextlib
 import json
+import os
+import sys
+import sysconfig
 from types import SimpleNamespace
 
 import numpy as np
@@ -930,3 +933,28 @@ def test_cli_ignores_unknown_args(monkeypatch):
 
     main.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])
     assert served == [("0.0.0.0", 9000)]
+
+
+def test_triton_falls_back_to_tinycc_only_without_msvc(monkeypatch, tmp_path):
+    tcc = tmp_path / "triton" / "runtime" / "tcc" / "tcc.exe"
+    clang_cl = tmp_path / "_rocm_sdk_core" / "lib" / "llvm" / "bin" / "clang-cl.exe"
+    for f in (tcc, clang_cl):
+        f.parent.mkdir(parents=True)
+        f.touch()
+    monkeypatch.setattr(sysconfig, "get_path", lambda name: str(tmp_path))
+    msvc: list = [None, [], []]
+    winsdk: list = [["ucrt"], []]
+    utils = SimpleNamespace(find_msvc=lambda env_only: msvc, find_winsdk=lambda env_only: winsdk)
+    monkeypatch.setitem(sys.modules, "triton.windows_utils", utils)
+    monkeypatch.setenv("CC", "user-cc")
+
+    assert main.use_tinycc_without_msvc() is None
+
+    monkeypatch.delenv("CC")
+    msvc[0] = "cl.exe"
+    assert main.use_tinycc_without_msvc() is None
+    assert "CC" not in os.environ
+
+    msvc[0] = None
+    assert main.use_tinycc_without_msvc() == str(tcc)
+    assert os.environ["CC"] == str(tcc)

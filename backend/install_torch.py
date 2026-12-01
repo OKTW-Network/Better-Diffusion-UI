@@ -16,7 +16,8 @@ torch and torchvision are not in uv.lock; they are installed per GPU vendor:
   (Arc A/B-Series discrete GPUs and Core Ultra integrated Arc graphics; latest Intel graphics driver recommended).
 
 Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
-Use --no-triton to skip (and remove) Triton; the app then disables torch.compile.
+Use --no-triton to skip (and remove) Triton; the app then disables torch.compile
+and linear-attention models fall back to a slower PyTorch implementation.
 """
 
 import argparse
@@ -434,7 +435,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--no-triton",
         action="store_true",
-        help="Skip Triton (and remove an installed one); disables torch.compile",
+        help="Skip Triton (and remove an installed one); disables torch.compile and slows linear-attention models",
     )
     args, _ = parser.parse_known_args(argv)
 

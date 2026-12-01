@@ -54,7 +54,15 @@ Better Diffusion UI - Windows 免安裝版
   setup.bat --gpu amd
   setup.bat --gpu intel
 
-若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile）：
+Triton（torch.compile 與使用 linear attention 的模型會用到）的編譯器需求：
+- NVIDIA：不需要另外安裝 MSVC。
+- AMD：建議安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」；
+  找不到時會顯示警告並自動改用內建的 TinyCC。
+- Intel：需安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
+  並從「x64 Native Tools Command Prompt for VS」執行 start.bat，
+  否則開啟 torch.compile 或使用 linear attention 模型時會生成失敗。
+
+若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile，linear attention 模型也會變慢）：
   setup.bat --no-triton
 
 若 AMD 架構偵測錯誤或有多張 AMD 顯示卡，可先設定環境變數再執行 setup.bat：
