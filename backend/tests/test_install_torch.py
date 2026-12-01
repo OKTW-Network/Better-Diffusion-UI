@@ -31,7 +31,25 @@ def test_detect_nvidia_single_and_multi(monkeypatch):
     ]
 
 
+def test_detect_amd_via_clinfo_exe(monkeypatch):
+    stdout = (
+        "  Platform Name:\t\t\t\t AMD Accelerated Parallel Processing\r\n"
+        "  Board name:\t\t\t\t\t AMD Radeon RX 9070 XT\r\n"
+        "  Name:\t\t\t\t\t\t gfx1201\r\n"
+        "  Board name:\t\t\t\t\t AMD Radeon RX 9070\r\n"
+        "  Name:\t\t\t\t\t\t gfx1201\r\n"
+        "  Name:\t\t\t\t\t\t gfx1036:xnack-\r\n"
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=stdout))
+    monkeypatch.setattr(install_torch.shutil, "which", lambda name: name)
+    assert install_torch._detect_amd_via_clinfo_exe() == ["gfx1201", "gfx1036"]
+
+    monkeypatch.setattr(install_torch.shutil, "which", lambda name: None)
+    assert install_torch._detect_amd_via_clinfo_exe() == []
+
+
 def test_detect_intel(monkeypatch):
+    monkeypatch.setattr(install_torch, "_enum_drm_adapters", lambda: [])
     monkeypatch.setattr(
         install_torch,
         "_enum_dxgi_adapters",
@@ -48,6 +66,22 @@ def test_detect_intel(monkeypatch):
         install_torch.IntelGpu("Intel(R) Arc(TM) B580 Graphics", 0xE20B),
         install_torch.IntelGpu("Intel(R) Arc(TM) Graphics", 0x7D55),
     ]
+
+
+def test_enum_drm_adapters(tmp_path):
+    for card, ids in (("card1", ("0x8086\n", "0xe20b\n")), ("card0", ("0x10de\n", "0x2684\n"))):
+        (tmp_path / card / "device").mkdir(parents=True)
+        for name, value in zip(("vendor", "device"), ids, strict=True):
+            (tmp_path / card / "device" / name).write_text(value)
+    (tmp_path / "card1-DP-1").mkdir()
+    (tmp_path / "card2" / "device").mkdir(parents=True)
+    (tmp_path / "renderD128").mkdir()
+
+    assert install_torch._enum_drm_adapters(tmp_path) == [
+        ("card0", 0x10DE, 0x2684, 0),
+        ("card1", 0x8086, 0xE20B, 0),
+    ]
+    assert install_torch._enum_drm_adapters(tmp_path / "missing") == []
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="DXGI is Windows-only")

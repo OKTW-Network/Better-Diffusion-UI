@@ -56,6 +56,17 @@ def use_tinycc_without_msvc() -> str | None:
     return str(tcc)
 
 
+def triton_without_c_compiler() -> bool:
+    """Triton on Linux builds its launchers with CC, else gcc, else clang; it has no bundled compiler there."""
+    import importlib.util
+    import os
+    import shutil
+
+    if importlib.util.find_spec("triton") is None:
+        return False
+    return not (os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang"))
+
+
 def rotate_log(path: Path) -> None:
     """Keep only the previous run's log next to the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -179,6 +190,11 @@ def run(argv: list[str] | None = None) -> None:
         log.warning(
             "MSVC / Windows SDK not found; Triton will use its bundled TinyCC instead of ROCm's clang-cl. "
             "If torch.compile fails, install Visual Studio Build Tools with 'Desktop development with C++'."
+        )
+    if sys.platform == "linux" and triton_without_c_compiler():
+        log.warning(
+            "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile and linear-attention "
+            "models. Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
         )
     log.info("Loading diffusion libraries and web server...")
     from . import server

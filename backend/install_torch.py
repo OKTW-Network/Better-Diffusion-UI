@@ -6,14 +6,15 @@
 
     uv run --no-project install_torch.py
 
-torch and torchvision are not in uv.lock; they are installed per GPU vendor:
-- NVIDIA (Windows, CUDA 13.2): PyTorch 2.15.0+cu132 from https://download.pytorch.org/whl/cu132
+torch and torchvision are not in uv.lock; they are installed per GPU vendor (Windows x64 and Linux x86_64 / WSL2):
+- NVIDIA (CUDA 13.2): PyTorch 2.15.0+cu132 from https://download.pytorch.org/whl/cu132
   (requires Turing / GTX 16 / RTX 20+ with compute capability >= 7.5 and driver >= 580, R595+ recommended).
-- AMD (Windows, ROCm 10.2.0): PyTorch 2.15.0+rocm10.2.0 from AMD's Windows instructions:
+- AMD (ROCm 10.2.0): PyTorch 2.15.0+rocm10.2.0 from AMD's instructions:
   https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html
   Override AMD architecture detection with e.g. ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201.
-- Intel (Windows, XPU): PyTorch 2.14.1+xpu from https://download.pytorch.org/whl/xpu
+- Intel (XPU): PyTorch 2.14.1+xpu from https://download.pytorch.org/whl/xpu
   (Arc A/B-Series discrete GPUs and Core Ultra integrated Arc graphics; latest Intel graphics driver recommended).
+On Linux, torch pulls its own Triton; Windows NVIDIA / AMD get the triton-windows extra.
 
 Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
 Use --no-triton to skip (and remove) Triton; the app then disables torch.compile
@@ -63,8 +64,9 @@ SUPPORTED_INTEL_DEVICE_RANGES = (
     (0xE200, 0xE2FF),  # Arc B-Series / Battlemage (BMG)
 )
 
-# triton-windows (NVIDIA / AMD extra) plus triton-xpu, a dependency of Intel's XPU torch
-TRITON_PACKAGES = ("triton-windows", "triton-xpu")
+# triton-windows (Windows NVIDIA / AMD extra), triton-xpu (Intel's Windows XPU torch dependency),
+# and the Triton each vendor's Linux torch depends on
+TRITON_PACKAGES = ("triton-windows", "triton-xpu", "triton", "pytorch-triton-xpu")
 
 ROOT = Path(__file__).resolve().parent
 UV = os.environ.get("UV", "uv")
@@ -110,6 +112,7 @@ def _find_nvidia_smi() -> str | None:
         / "NVIDIA Corporation"
         / "NVSMI"
         / "nvidia-smi.exe",
+        Path("/usr/lib/wsl/lib/nvidia-smi"),  # WSL2 maps the Windows driver here, often not on PATH
     )
     for path in candidates:
         if path.is_file():
@@ -172,10 +175,23 @@ def _format_nvidia_gpu(gpu: NvidiaGpu) -> str:
     return f"{gpu.name} (compute capability {cap}, driver {gpu.driver or 'unknown'})"
 
 
+def _detect_amd_via_clinfo_exe() -> list[str]:
+    # WSL2 has no KFD sysfs (the GPU sits behind /dev/dxg); the Windows driver's clinfo.exe runs through interop
+    if not (clinfo := shutil.which("clinfo.exe")):
+        return []
+    try:
+        res = subprocess.run([clinfo], capture_output=True, text=True, check=False)
+    except OSError:
+        return []
+    return list(dict.fromkeys(re.findall(r"^\s*Name:\s*(gfx[0-9a-f]+)", res.stdout, re.MULTILINE)))
+
+
 def detect_amd() -> list[str]:
     from rocm_bootstrap.detect import detect_gfx_targets
 
-    return [t.name for t in detect_gfx_targets()]
+    if targets := [t.name for t in detect_gfx_targets()]:
+        return targets
+    return _detect_amd_via_clinfo_exe() if sys.platform == "linux" else []
 
 
 def _enum_dxgi_adapters() -> list[tuple[str, int, int, int]]:
@@ -261,10 +277,24 @@ def _enum_dxgi_adapters() -> list[tuple[str, int, int, int]]:
     return adapters
 
 
+def _enum_drm_adapters(root: Path = Path("/sys/class/drm")) -> list[tuple[str, int, int, int]]:
+    adapters: list[tuple[str, int, int, int]] = []
+    # WSL2 has no DRM sysfs (GPUs go through /dev/dxg), so it finds nothing there
+    for card in sorted(root.glob("card*")):
+        if not re.fullmatch(r"card\d+", card.name):
+            continue
+        try:
+            vendor_id, device_id = (int((card / "device" / f).read_text(), 16) for f in ("vendor", "device"))
+        except (OSError, ValueError):
+            continue
+        adapters.append((card.name, vendor_id, device_id, 0))
+    return adapters
+
+
 def detect_intel() -> list[IntelGpu]:
     return [
         IntelGpu(name=name, device_id=device_id)
-        for name, vendor_id, device_id, flags in _enum_dxgi_adapters()
+        for name, vendor_id, device_id, flags in [*_enum_dxgi_adapters(), *_enum_drm_adapters()]
         if vendor_id == INTEL_VENDOR_ID and not (flags & DXGI_ADAPTER_FLAG_SOFTWARE)
     ]
 

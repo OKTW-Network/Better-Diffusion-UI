@@ -1,6 +1,11 @@
+import hashlib
+import io
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
+
+import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -35,29 +40,36 @@ def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
     (release / "setup.bat").write_text("\ufeff@echo off\necho setup\n", encoding="utf-8", newline="\n")
     (release / "start.bat").write_text("@echo off\necho start\n", encoding="utf-8", newline="\n")
     (release / "start-lan.bat").write_text("@echo off\necho lan\n", encoding="utf-8", newline="\n")
+    for name in ("setup.sh", "start.sh", "start-lan.sh"):
+        (release / name).write_text("#!/bin/sh\necho hi\n", encoding="utf-8", newline="\r\n")
+    for target in package.TARGETS:
+        (release / f"README-{target}.txt").write_text(f"{target}\nreadme\n", encoding="utf-8", newline="\n")
 
     (repo / "LICENSE").write_text("Apache\n", encoding="utf-8")
     (repo / "THIRD_PARTY_NOTICES.md").write_text("# Notices\n", encoding="utf-8")
     geist = repo / package.GEIST_LICENSE
     geist.parent.mkdir(parents=True)
     geist.write_text("OFL\n", encoding="utf-8")
-
-    uv_exe = tmp_path / "tools" / "uv.exe"
-    uv_exe.parent.mkdir(parents=True)
-    uv_exe.write_bytes(b"MZ-fake-uv")
-    return repo, uv_exe
+    return repo
 
 
 def test_package_release_layout_and_zip(tmp_path, monkeypatch):
-    repo, uv_exe = _make_fake_repo(tmp_path)
+    repo = _make_fake_repo(tmp_path)
     out_dir = tmp_path / "out"
-    monkeypatch.setattr(package, "find_uv_exe", lambda: uv_exe)
+    monkeypatch.setattr(package, "latest_uv_version", lambda: "0.13.10")
     monkeypatch.setattr(package, "build_frontend", lambda _frontend_dir: None)
+    monkeypatch.setattr(
+        package,
+        "download_uv",
+        lambda _version, target, bin_dir: (bin_dir / package.UV_ASSETS[target][2]).write_bytes(b"fake-uv"),
+    )
 
-    stage_dir, zip_path = package.package_release(repo_root=repo, output_dir=out_dir)
+    (stage_dir, zip_path), (linux_stage, tar_path) = package.package_release(repo_root=repo, output_dir=out_dir)
 
-    assert stage_dir == out_dir / "Better Diffusion UI"
+    assert stage_dir == out_dir / "windows-x64" / "Better Diffusion UI"
     assert zip_path == out_dir / "better-diffusion-ui-0.2.3-windows-x64.zip"
+    assert linux_stage == out_dir / "linux-x64" / "Better Diffusion UI"
+    assert tar_path == out_dir / "better-diffusion-ui-0.2.3-linux-x64.tar.gz"
     assert stage_dir.is_dir()
     assert zip_path.is_file()
 
@@ -96,3 +108,65 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         assert not raw.startswith(b"\xef\xbb\xbf"), f"{bat_name} must not have UTF-8 BOM"
         assert b"\r\n" in raw, f"{bat_name} must use CRLF"
         assert b"\n" not in raw.replace(b"\r\n", b""), f"{bat_name} has lone LF"
+    assert (stage_dir / "README.txt").read_bytes() == b"windows-x64\r\nreadme\r\n"
+
+    linux_rel = {
+        rel.replace("uv.exe", "uv").replace(".bat", ".sh") for rel in expected_rel
+    }
+    with tarfile.open(tar_path, "r:gz") as tf:
+        members = {m.name.removeprefix(prefix): m for m in tf.getmembers() if m.isfile()}
+        assert set(members) == linux_rel
+        for rel, member in members.items():
+            executable = rel.endswith(".sh") or rel == "app/bin/uv"
+            assert member.mode == (0o755 if executable else 0o644), rel
+        start = tf.extractfile(prefix + "start.sh").read()
+        readme = tf.extractfile(prefix + "README.txt").read()
+    assert b"\r" not in start and start.startswith(b"#!/bin/sh\n")
+    assert readme == b"linux-x64\nreadme\n"
+
+
+@pytest.mark.parametrize("target", package.TARGETS)
+def test_download_uv_verifies_sha256(tmp_path, monkeypatch, target):
+    asset, member, name = package.UV_ASSETS[target]
+    buf = io.BytesIO()
+    if asset.endswith(".zip"):
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(member, b"uv-bin!")
+    else:
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            info = tarfile.TarInfo(member)
+            info.size = 7
+            tf.addfile(info, io.BytesIO(b"uv-bin!"))
+    archive = buf.getvalue()
+    sha = hashlib.sha256(archive).hexdigest()
+
+    def fake_urlopen(url):
+        assert f"/download/0.13.10/{asset}" in url
+        return io.BytesIO(f"{sha}  {asset}\n".encode()) if url.endswith(".sha256") else io.BytesIO(archive)
+
+    monkeypatch.setattr(package.urllib.request, "urlopen", fake_urlopen)
+
+    package.download_uv("0.13.10", target, tmp_path)
+    assert (tmp_path / name).read_bytes() == b"uv-bin!"
+
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    sha = "0" * 64
+    with pytest.raises(ValueError, match="SHA-256"):
+        package.download_uv("0.13.10", target, bad)
+    assert not any(bad.iterdir())
+
+
+def test_latest_uv_version(monkeypatch):
+    class Response(io.BytesIO):
+        def geturl(self):
+            return final_url
+
+    monkeypatch.setattr(package.urllib.request, "urlopen", lambda _req: Response())
+
+    final_url = "https://github.com/astral-sh/uv/releases/tag/0.13.10"
+    assert package.latest_uv_version() == "0.13.10"
+
+    final_url = "https://github.com/astral-sh/uv/releases"
+    with pytest.raises(ValueError, match="redirect"):
+        package.latest_uv_version()

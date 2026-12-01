@@ -11,7 +11,7 @@
 - **歷史圖庫與參數還原**：生成的 PNG 內嵌生成參數（相容 A1111 格式）；點擊歷史圖片可開啟檢視器（支援鍵盤 `←` / `→` / `Esc`），一鍵套用單項或全部參數，右鍵可刪除圖片。
 - **記憶體與效能調校**：可在 System 分頁調整 CPU Offload（`Off` / `Model` / `Sequential`）、VAE Tiling 與區塊大小、`torch.compile`、INT8 / FP8 Matmul（量化模型用）、`TunableOp`（NVIDIA / AMD）。
 
-## 支援的顯示卡（Windows x64）
+## 支援的顯示卡（Windows x64；Linux x86_64 / WSL2 見[下方說明](#linux--wsl2)）
 
 - **NVIDIA**：Turing（GTX 16 / RTX 20 系列）以上（Compute Capability ≥ 7.5），驅動程式 ≥ 580（建議 R595 以上）。
 - **AMD**：RDNA3（`gfx1100`–`gfx1103`）、RDNA3.5 APU（`gfx1150`–`gfx1153`）、RDNA4（`gfx1200`、`gfx1201`），詳細清單依 [AMD 官方 PyTorch 文件](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html)。
@@ -21,7 +21,7 @@
 
 ## 快速開始
 
-1. 將免安裝版壓縮檔解壓縮至剩餘空間充足的資料夾。
+1. 將免安裝版壓縮檔解壓縮至剩餘空間充足的資料夾（Linux / WSL2 見[下方說明](#linux--wsl2)）。
 2. 執行啟動檔：
    - `start.bat`：僅供本機開啟（預設 <http://127.0.0.1:8765>）。
    - `start-lan.bat`：開放同一區網的手機或電腦連線，終端機會顯示 QR Code 方便手機掃描。
@@ -46,9 +46,33 @@ set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
 setup.bat --gpu amd
 ```
 
+## Linux / WSL2
+
+Linux（x86_64）與 WSL2 使用 `linux-x64.tar.gz` 免安裝版，用法與 Windows 版相同，只是改用 `.sh` 啟動檔。Triton 需要 C 編譯器（gcc 或 clang），請先安裝：
+
+```sh
+sudo apt install build-essential          # Debian / Ubuntu；不想裝可在 setup.sh 加 --no-triton
+tar -xzf better-diffusion-ui-<版本>-linux-x64.tar.gz
+cd "Better Diffusion UI"
+./start.sh                                # 開放區網連線改用 ./start-lan.sh，更換 port 加 --port
+./setup.sh --gpu amd                      # 手動指定顯示卡／重裝環境（nvidia|amd|intel、--no-triton）
+ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201 ./setup.sh --gpu amd
+```
+
+從原始碼執行則需 [uv](https://docs.astral.sh/uv/)、Node.js 與 [pnpm](https://pnpm.io/)：先在 `frontend/` 執行 `pnpm install && pnpm build`，再於 `backend/` 執行 `uv run --no-project install_torch.py` 與 `uv run better-diffusion-ui`。
+
+WSL2 注意事項：
+
+- **NVIDIA**：只需在 Windows 安裝顯示卡驅動，WSL 內不要另外安裝 Linux 驅動；`/usr/lib/wsl/lib/nvidia-smi` 會自動偵測。
+- **AMD**：WSL2 透過 `/dev/dxg` 使用 GPU，沒有 `/sys/class/kfd`；安裝程式會改透過 WSL interop 執行 Windows 驅動附帶的 `clinfo.exe` 偵測架構。若關閉了 interop，請以 `ROCM_BOOTSTRAP_FORCE_GFX_ARCH` 搭配 `--gpu amd` 指定。
+- **Intel**：WSL2 沒有 `/sys/class/drm`，無法自動偵測，請用 `--gpu intel` 指定。
+- 請解壓縮到 Linux 檔案系統（例如 `~/`），不要放在 `/mnt/c` 等 Windows 磁碟：跨系統讀取模型很慢；從原始碼執行時，與 Windows 共用同一份專案也會讓 `backend/.venv` 互相覆蓋。
+- 想和 Windows 版共用模型與圖片，可把 `data` 換成指向 Windows 版 `data` 的軟連結（例如 `ln -s "/mnt/c/Better Diffusion UI/data" data`），模型只會在載入時較慢。token、設定與 log 也會一併共用，Windows 版與 WSL 版請勿同時執行。
+- WSL2 預設會轉送 `127.0.0.1`，Windows 瀏覽器可直接開啟 <http://127.0.0.1:8765>；手機連線需加 `--host 0.0.0.0`，並啟用 WSL 的鏡像網路模式（`networkingMode=mirrored`）或自行設定 port 轉送。
+
 ## Triton
 
-安裝時會一併安裝 Triton：NVIDIA / AMD 安裝 [`triton-windows`](https://github.com/triton-lang/triton-windows)，Intel 則使用 PyTorch XPU 內建的 `triton-xpu`。
+安裝時會一併安裝 Triton：Windows 的 NVIDIA / AMD 安裝 [`triton-windows`](https://github.com/triton-lang/triton-windows)，Intel 則使用 PyTorch XPU 內建的 `triton-xpu`；Linux / WSL2 使用 PyTorch 本身附帶的 Triton。
 
 **需要 Triton 的功能**：
 
@@ -78,6 +102,8 @@ setup.bat --gpu amd
   - 需安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)，並勾選「使用 C++ 的桌面開發」。
   - 啟動時 `cl.exe` 必須在 PATH 中：請從「x64 Native Tools Command Prompt for VS」執行 `start.bat`，或先執行 `vcvars64.bat` 再啟動。否則開啟 `torch.compile` 或使用 linear attention 模型時，第一次生成就會失敗。
   - 若無法安裝 MSVC，可用 `setup.bat --no-triton`：所有模型仍可使用，只是 linear attention 模型較慢。
+- **Linux / WSL2**：
+  - 需要 gcc 或 clang（或以 `CC` 環境變數指定），Triton 在 Linux 沒有內建編譯器；找不到時啟動會顯示警告。
 
 若 Triton 安裝或執行有問題，可重新安裝並加上 `--no-triton`。這會不安裝 Triton，並移除已安裝的 Triton，效果如上方「若未安裝 Triton」所述；可與 `--gpu` 一起使用：
 
@@ -89,6 +115,7 @@ setup.bat --no-triton
 
 - `%USERPROFILE%\.triton\cache\`
 - `%TEMP%\torchinductor_<使用者名稱>\`
+- Linux / WSL2：`~/.triton/cache/`、`/tmp/torchinductor_<使用者名稱>/`
 
 ## 模型與輸出資料夾（`data/`）
 

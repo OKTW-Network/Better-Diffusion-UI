@@ -4,7 +4,7 @@
 
 - `backend/`: FastAPI + diffusers + PyTorch (CUDA / ROCm / XPU), Python 3.14, managed with `uv`
 - `frontend/`: React 19 + Vite + Tailwind CSS v4 + shadcn/ui (Base UI) + TanStack Query, managed with `pnpm`
-- `scripts/`: Windows x64 portable packager (`package.py`) and release launcher batch files (`release/`)
+- `scripts/`: Windows x64 / Linux x86_64 portable packager (`package.py`) and release launchers (`release/`: `.bat` and `.sh`)
 - `data/` (gitignored; override path with `BETTER_DIFFUSION_UI_DATA`): `models/` (weights and auto-downloaded tokenizers, e.g. `anima/text_encoder/t5_tokenizer/`; model configs are built into `pipelines/`), `outputs/` (PNGs with A1111 `parameters` + `better_diffusion_ui` JSON metadata), `settings.json`, `token` (access token generated on first start; the console prints `/#token=...` plus a QR code when not bound to loopback; the frontend posts it to `/api/auth` for the cookie `auth.TokenMiddleware` requires on `/api/*`), `logs/` (`latest.log` + `previous.log`, rotated at startup), `.hf_cache/` (HF cache such as TAESD preview decoders)
 
 ## Development
@@ -37,6 +37,7 @@ When `frontend/dist` exists, FastAPI serves it directly on the single backend po
   - AMD: AMD ROCm 10.2.0 (`whl-next`) + `triton-windows` extra
   - Intel: PyTorch XPU (`xpu`, pinned to `2.14.1+xpu` to avoid Arc Alchemist crash) + bundled `triton-xpu`
 - `triton-windows` and `triton-xpu` share the `triton/` package directory and cannot coexist.
+- Linux / WSL2: the same vendor indexes ship Linux wheels and torch pulls its own Triton (the `triton-windows` extra is a no-op there); Triton needs gcc/clang, which `main.triton_without_c_compiler()` warns about. Intel is detected via `/sys/class/drm`. WSL2 exposes GPUs only through `/dev/dxg` (no DRM/KFD sysfs): AMD falls back to the Windows driver's `clinfo.exe` via interop, NVIDIA's `nvidia-smi` is found at `/usr/lib/wsl/lib/`, and Intel needs `--gpu intel`.
 - `--no-triton` skips the Triton extra and uninstalls any Triton package; at runtime `engine._triton_available()` (torch's `has_triton()`) gates torch.compile / INT8-FP8 matmul and is exposed as `triton` in `/api/health` so the UI disables those switches. `flash-linear-attention` (used by transformers for linear-attention models, e.g. MOSS-Image's Qwen3.5 text encoder) also runs Triton kernels regardless of torch.compile, and transformers silently falls back to its PyTorch reference implementation when `import fla` fails without Triton.
 - Override GPU detection with `--gpu nvidia|amd|intel` (auto priority: NVIDIA > AMD > Intel) or `ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201`.
 - **`uv sync` and `uv remove` remove `torch`, `torchvision`, and Triton** (keeping only locked packages). Re-run `install_torch.py` afterward, or use `uv sync --inexact`. `uv run` and `uv add` are unaffected.
@@ -72,8 +73,12 @@ uv run python tests/smoke_api.py  # GPU end-to-end test against a running backen
 
 ## Packaging
 
-Build the Windows x64 portable release (runs `pnpm build`, bundles `uv.exe`, backend source, `frontend/dist`, launchers, and end-user `README.txt` into `build/Better Diffusion UI/` and `build/better-diffusion-ui-<version>-windows-x64.zip`):
+Build the portable releases (runs `pnpm build` once, then per target bundles uv, backend source, `frontend/dist`, launchers, and end-user `README.txt` into `build/<target>/Better Diffusion UI/` plus `build/better-diffusion-ui-<version>-windows-x64.zip` / `-linux-x64.tar.gz`):
 
 ```sh
-uv run --no-project scripts/package.py
+uv run --no-project scripts/package.py                      # both targets
+uv run --no-project scripts/package.py --target linux-x64   # repeatable; windows-x64 | linux-x64
 ```
+
+- Both targets download the latest official uv release (`/releases/latest` redirect, SHA-256 verified), so any host can build either.
+- Launchers and the end-user readme (`scripts/release/README-<target>.txt`, copied as `README.txt`) are written as `.bat` / CRLF for `windows-x64` and `.sh` / LF for `linux-x64`; the tarball sets `0755` on `.sh` / `app/bin/uv` since Windows has no exec bits.
