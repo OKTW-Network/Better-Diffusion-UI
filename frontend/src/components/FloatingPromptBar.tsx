@@ -34,6 +34,7 @@ export function FloatingPromptBar({
   error,
   onDismissError,
   onGenerate,
+  cancelling,
   onCancel,
   highlightField,
 }: FloatingPromptBarProps) {
@@ -53,12 +54,23 @@ export function FloatingPromptBar({
     }
   }
 
+  let actionLabel = 'Generate'
+  let actionIcon = <Sparkles className="size-4" />
+  if (cancelling) {
+    actionLabel = 'Cancelling'
+    actionIcon = <Loader2 className="size-3.5 animate-spin" />
+  } else if (busy) {
+    actionLabel = 'Cancel'
+    actionIcon = <Square className="size-3.5 fill-current" />
+  }
+
   const renderActionButton = (inline: boolean) => (
     <Button
       type="button"
       variant={busy ? 'destructive' : 'default'}
       onClick={busy ? onCancel : onGenerate}
-      aria-label={busy ? 'Cancel' : 'Generate'}
+      disabled={cancelling}
+      aria-label={actionLabel}
       className={cn(
         'shrink-0 gap-1.5',
         inline
@@ -68,10 +80,8 @@ export function FloatingPromptBar({
           'bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90',
       )}
     >
-      {busy ? <Square className="size-3.5 fill-current" /> : <Sparkles className="size-4" />}
-      <span className={inline ? undefined : 'hidden sm:inline'}>
-        {busy ? 'Cancel' : 'Generate'}
-      </span>
+      {actionIcon}
+      <span className={inline ? undefined : 'hidden sm:inline'}>{actionLabel}</span>
     </Button>
   )
 

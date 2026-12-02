@@ -220,6 +220,7 @@ export default function App() {
   const [initialSession] = useState(loadSessionState)
   const [params, setParams] = useState<GenerateParams>(initialSession.params)
   const [job, setJob] = useState<Job | null>(null)
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
@@ -286,6 +287,7 @@ export default function App() {
   const progress = Math.min(100, Math.max(0, progressRatio * 100))
   let statusText: string | null = null
   let statusDetail: string | null = null
+  const cancelling = busy && cancellingId === job.id
   if (busy) {
     if (job.status === 'queued') {
       statusText = 'Queued'
@@ -736,8 +738,15 @@ export default function App() {
             if (job?.status === 'error') setJob(null)
           },
           onGenerate: generate,
+          cancelling,
           onCancel: () => {
-            if (job) void cancelJob(job.id)
+            if (!job || cancelling) return
+            const id = job.id
+            setCancellingId(id)
+            cancelJob(id).catch((e) => {
+              setCancellingId((cur) => (cur === id ? null : cur))
+              setSubmitError(String(e))
+            })
           },
           highlightField: recentlyApplied,
         }}
