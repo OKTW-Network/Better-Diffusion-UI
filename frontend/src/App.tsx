@@ -238,9 +238,34 @@ export default function App() {
   const feedbackTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
+  const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
+  const activeJobId = job && !FINAL.includes(job.status) ? job.id : restoringJobId
   useEffect(() => {
-    saveSessionState({ params, promptMode, showNegative, settingsTab, darkMode })
-  }, [params, promptMode, showNegative, settingsTab, darkMode])
+    saveSessionState({ params, promptMode, showNegative, settingsTab, darkMode, jobId: activeJobId })
+  }, [params, promptMode, showNegative, settingsTab, darkMode, activeJobId])
+
+  // Resume tracking a job that was running before a reload (e.g. tab discarded while sleeping)
+  useEffect(() => {
+    const id = initialSession.jobId
+    if (!id) return
+    let stopped = false
+    let retryTimer: number | undefined
+    const load = async () => {
+      try {
+        const j = await getJob(id)
+        if (stopped) return
+        if (j) setJob((cur) => cur ?? j)
+        setRestoringJobId(undefined)
+      } catch {
+        if (!stopped) retryTimer = window.setTimeout(() => void load(), 3000)
+      }
+    }
+    void load()
+    return () => {
+      stopped = true
+      window.clearTimeout(retryTimer)
+    }
+  }, [initialSession])
 
   useEffect(() => {
     return () => {

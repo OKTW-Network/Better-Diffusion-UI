@@ -9,6 +9,7 @@ interface SessionState {
   showNegative: boolean
   settingsTab: SettingsTab
   darkMode?: boolean
+  jobId?: string
 }
 
 export function loadSessionState(): SessionState {
