@@ -4,18 +4,19 @@
 
 ## 功能特色
 
-- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`；SDXL 支援長提示詞與取樣器切換（`Euler a`、`Euler`、`DPM++ 2M Karras`）。
+- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
 - **自動下載或自訂模型**：選擇預設權重後按下 Generate 會自動下載缺少的模型與設定檔（支援斷點續傳）；也可自行放入 `.safetensors` 檔案替換任一元件，包含 FP8 / INT8 / W4A8 等[量化模型](#量化模型)。
-- **即時進度與預覽**：生成時即時顯示下載進度、生成步數與去噪預覽，可隨時取消。
+- **即時進度與預覽**：生成時即時顯示下載進度、`torch.compile` / TunableOp 編譯進度、生成步數與去噪預覽，可隨時取消。
 - **桌機與手機皆好用**：支援深色／淺色模式、可收合／展開的懸浮提示詞列（`Ctrl + Enter` 觸發生成）、常用比例尺寸預設，並在重整頁面時保留當次設定。
 - **歷史圖庫與參數還原**：生成的 PNG 內嵌生成參數（相容 A1111 格式）；點擊歷史圖片可開啟檢視器（支援鍵盤 `←` / `→` / `Esc`），一鍵套用單項或全部參數，右鍵可刪除圖片。
-- **記憶體與效能調校**：可在 System 分頁調整 CPU Offload（`Off` / `Model` / `Sequential`）、VAE Tiling 與區塊大小、`torch.compile`、INT8 / FP8 Matmul（量化模型用）、`TunableOp`（NVIDIA / AMD）。
+- **記憶體與效能調校**：可在 System 分頁調整 CPU Offload（`Off` / `Model` / `Group` / `Sequential`）、VAE Tiling 與區塊大小、`torch.compile`、INT8 / FP8 Matmul（量化模型用）、`TunableOp`（NVIDIA / AMD）。
+- **可重現的 seed**：System 分頁的 `CPU Random`（預設開啟）會在 CPU 上產生初始雜訊，同一個 seed 換顯示卡也能生成相同構圖。
 
 ## 支援的顯示卡（Windows x64；Linux x86_64 / WSL2 見[下方說明](#linux--wsl2)）
 
 - **NVIDIA**：Turing（GTX 16 / RTX 20 系列）以上（Compute Capability ≥ 7.5），驅動程式 ≥ 580（建議 R595 以上）。
 - **AMD**：RDNA3（`gfx1100`–`gfx1103`）、RDNA3.5 APU（`gfx1150`–`gfx1153`）、RDNA4（`gfx1200`、`gfx1201`），詳細清單依 [AMD 官方 PyTorch 文件](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html)。
-- **Intel**：Arc A / B 系列獨立顯卡（Alchemist / Battlemage）與 Core Ultra 內顯（Meteor Lake / Arrow Lake / Lunar Lake / Panther Lake，建議安裝最新 Intel 顯示卡驅動程式）。
+- **Intel**：Arc A / B 系列獨立顯卡（Alchemist / Battlemage）與 Core Ultra 內顯（Meteor Lake / Arrow Lake / Lunar Lake / Panther Lake，建議安裝最新 Intel 顯示卡驅動程式），詳細需求依 [Intel 官方 PyTorch 文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html)。
 
 多顯卡自動偵測優先順序為 **NVIDIA > AMD > Intel**。
 
@@ -26,7 +27,7 @@
    - `start.bat`：僅供本機開啟（預設 <http://127.0.0.1:8765>）。
    - `start-lan.bat`：開放同一區網的手機或電腦連線，終端機會顯示 QR Code 方便手機掃描。
    - 若要更換 port，可在命令提示字元加上 `--port`，例如 `start.bat --port 9000`。
-3. 首次執行會自動偵測顯示卡並下載執行環境與 PyTorch（需網路連線，可能耗時數分鐘），完成後自動啟動伺服器；依終端機顯示的網址開啟瀏覽器即可使用。網址內含首次啟動時自動產生的存取 token（存放於 `data/token`，刪除後重新啟動即會換新），瀏覽器開啟一次後會記住登入狀態。
+3. 首次執行會自動偵測顯示卡並下載執行環境與 PyTorch（需網路連線，可能耗時數分鐘），完成後自動啟動伺服器；依終端機顯示的網址開啟瀏覽器即可使用。網址內含首次啟動時自動產生的存取 token（存放於 `data/token`，刪除後重新啟動即會換新），瀏覽器開啟一次後會記住登入狀態。若直接開啟網址、換了瀏覽器或 token 已換新，頁面會顯示 Sign in 畫面，貼上終端機網址中 `#token=` 後的字串或 `data/token` 的內容即可登入。
 
 ## 更新與手動指定顯示卡
 
@@ -44,6 +45,14 @@ setup.bat --gpu intel
 ```bat
 set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
 setup.bat --gpu amd
+```
+
+## Windows 長路徑支援
+
+PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢查 Windows 長路徑支援，未啟用時會顯示警告，可能導致安裝或載入失敗。請以系統管理員身分開啟命令提示字元執行：
+
+```bat
+reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
 ```
 
 ## Linux / WSL2
@@ -124,6 +133,10 @@ setup.bat --no-triton
 - `data/outputs/`：生成的 PNG 圖片（依日期分資料夾存放，生成參數內嵌於圖片中）
 - `data/models/`：各架構的模型元件資料夾
 - `data/logs/`：執行紀錄，`latest.log` 為本次啟動、`previous.log` 為上一次啟動（回報問題時請附上）
+- `data/tunableop/`：TunableOp 調校結果，依 PyTorch / BLAS 版本與 GPU 架構分檔保存，更新後不會沿用不相容的結果
+- `data/.hf_cache/`：自動下載的預覽解碼器（TAESD）等 Hugging Face 快取
+- `data/settings.json`：System 分頁的設定
+- `data/token`：存取 token
 
 選擇內建預設權重後按下 Generate 會自動下載缺少的 `.safetensors` 與設定檔；自行放入自訂 `.safetensors`（支援分片權重如 `*-00001-of-00004.safetensors`，介面清單只顯示第一片）後，點擊重新整理即可選用：
 

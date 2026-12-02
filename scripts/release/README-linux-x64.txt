@@ -15,6 +15,7 @@ Better Diffusion UI - Linux x86_64 / WSL2 免安裝版
      相依套件與對應的 PyTorch（需要網路連線，可能需時數分鐘）。
    - 啟動完成後，依終端機顯示的網址（含存取 token）以瀏覽器開啟。
      token 存放於 data/token，刪除後重新啟動即會換新。
+     若頁面顯示 Sign in 畫面，貼上 data/token 的內容（或網址中 #token= 後的字串）即可登入。
 3. 若要讓同一區網的手機或電腦連線，請執行 ./start-lan.sh，
    再用手機掃描終端機顯示的 QR Code。WSL2 需另外啟用鏡像網路模式
    （.wslconfig 的 networkingMode=mirrored）或自行設定 port 轉送。
@@ -56,11 +57,12 @@ torch.compile 與使用 linear attention 的模型會用到 Triton，它需要 C
 
 模型與輸出資料夾（data/）
 -------------------------
-啟動時會自動建立 data/models/ 與 data/outputs/：
+啟動時會自動建立 data/models/、data/outputs/ 與 data/logs/：
 - data/models/sdxl/         SDXL：checkpoint/、unet/、text_encoder/、text_encoder_2/、vae/
 - data/models/anima/        Anima：transformer/、text_encoder/、vae/
 - data/models/moss_image/   MOSS-Image：transformer/、text_encoder/、vae/
 - data/outputs/             生成的 PNG 圖片（參數內嵌於 PNG metadata）
+- data/logs/                執行紀錄（latest.log 為本次、previous.log 為上一次啟動，回報問題時請附上）
 各元件資料夾放 .safetensors 權重，tokenizer 會自動下載到 text_encoder/
 
 資料夾結構
