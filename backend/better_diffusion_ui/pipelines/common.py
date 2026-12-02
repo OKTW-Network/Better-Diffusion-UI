@@ -21,6 +21,7 @@ class PipelineRunner(Protocol):
     """Common interface implemented by all architecture pipeline runners."""
 
     pipe: Any
+    device: str
 
     def generate(
         self,

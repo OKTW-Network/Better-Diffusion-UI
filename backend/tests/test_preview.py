@@ -38,3 +38,14 @@ def test_preview_decoder_failure_returns_none(monkeypatch):
     monkeypatch.setattr(preview, "_loaded", {})
     assert preview.decoder("sdxl", "cpu", torch.float32) is None
     assert preview.decoder("unknown", "cpu", torch.float32) is None
+
+
+@pytest.mark.parametrize(("arch", "device"), [("anima", "cuda:0"), ("sdxl", "cuda:1")])
+def test_preview_decoder_drops_previous_decoder(monkeypatch, arch, device):
+    sdxl = (preview.SPECS["sdxl"].repo, "cuda:0", torch.float16)
+    monkeypatch.setattr(preview, "_loaded", {sdxl: "sdxl decoder"})
+    monkeypatch.setattr(preview, "hf_hub_download", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+
+    assert preview.decoder("sdxl", "cuda:0", torch.float16) == "sdxl decoder"
+    preview.decoder(arch, device, torch.float16)  # another model or another GPU
+    assert preview._loaded == {}

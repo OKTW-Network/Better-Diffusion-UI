@@ -52,6 +52,15 @@ Triton（torch.compile 與使用 linear attention 的模型會用到）的編譯
   set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
   setup.bat --gpu amd
 
+多張顯示卡
+----------
+只能使用已安裝那一家廠商的顯示卡；換廠商請用 setup.bat --gpu 重新安裝。
+同一廠商有多張卡時，可在 System 分頁的 GPU 選擇使用哪一張（Auto 選記憶體最大的獨立顯卡）。
+若要在啟動前隱藏某些卡，可先設定環境變數再執行 start.bat（設定後編號從 0 重新開始）：
+  set CUDA_VISIBLE_DEVICES=1              （NVIDIA；加 set CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
+  set HIP_VISIBLE_DEVICES=1               （AMD）
+  set ONEAPI_DEVICE_SELECTOR=level_zero:1 （Intel）
+
 Windows 長路徑支援
 ------------------
 PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢查 Windows 長路徑支援，

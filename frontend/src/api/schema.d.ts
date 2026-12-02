@@ -271,6 +271,13 @@ export interface components {
             /** Gpu */
             gpu: string | null;
             /**
+             * Device Index
+             * @description GPU in use, after resolving the automatic choice
+             */
+            device_index: number | null;
+            /** Gpus */
+            gpus: components["schemas"]["GpuInfo"][];
+            /**
              * Triton
              * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
              */
@@ -369,6 +376,25 @@ export interface components {
              * @description random if omitted
              */
             seed?: number | null;
+        };
+        /** GpuInfo */
+        GpuInfo: {
+            /** Index */
+            index: number;
+            /** Name */
+            name: string;
+            /**
+             * Memory
+             * @description bytes
+             */
+            memory: number;
+            /** Integrated */
+            integrated: boolean;
+            /**
+             * Bf16
+             * @description native bf16; without it models run in fp16
+             */
+            bf16: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -549,6 +575,11 @@ export interface components {
         };
         /** SystemSettings */
         SystemSettings: {
+            /**
+             * Device Index
+             * @description GPU to run on; null picks the largest discrete GPU
+             */
+            device_index?: number | null;
             /**
              * Cpu Offload
              * @default off

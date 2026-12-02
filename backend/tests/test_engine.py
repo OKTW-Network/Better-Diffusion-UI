@@ -31,6 +31,37 @@ class _DummyScheduler:
         self.config = kwargs
 
 
+@pytest.mark.parametrize(
+    ("xpu", "hip", "cuda", "expected"),
+    [(None, None, "13.2", "nvidia"), ("20250101", None, None, "intel"), (None, "10.2", None, "amd")],
+)
+def test_pin_triton_backend_picks_torch_build(monkeypatch, xpu, hip, cuda, expected):
+    fake = SimpleNamespace(backends={"nvidia": 0, "amd": 0, "intel": 0})
+    monkeypatch.setitem(sys.modules, "triton", SimpleNamespace(backends=fake))
+    monkeypatch.setitem(sys.modules, "triton.backends", fake)
+    monkeypatch.setattr(torch.version, "xpu", xpu, raising=False)
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.version, "cuda", cuda)
+    monkeypatch.delenv("TRITON_DEFAULT_BACKEND", raising=False)
+
+    engine._pin_triton_backend()
+
+    assert os.environ["TRITON_DEFAULT_BACKEND"] == expected
+
+
+@pytest.mark.parametrize(("wanted", "expected"), [(None, 1), (2, 2), (5, 1)])
+def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected):
+    def gpu(i, memory, integrated):
+        return engine.GpuInfo(index=i, name=f"gpu{i}", memory=memory, integrated=integrated, bf16=True)
+
+    # an APU with lots of shared memory enumerates first; a stale index (GPU removed) falls back to auto
+    found = [gpu(0, 64 << 30, True), gpu(1, 16 << 30, False), gpu(2, 8 << 30, False)]
+    monkeypatch.setattr(engine, "gpus", lambda: found)
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=wanted))
+
+    assert engine._device_index() == expected
+
+
 def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", settings_path)
@@ -322,6 +353,26 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     calls.clear()
     assert isinstance(engine._tunable_op(False, p), contextlib.nullcontext)
     assert calls == [("enable", False)]
+
+
+def test_generate_runs_on_loaded_gpu_with_tunable_op(monkeypatch):
+    rng_devices, tunable = [], []
+
+    def run(p, on_step, cancelled, rng_device, **_kw):
+        rng_devices.append(rng_device)
+        return None, "euler"
+
+    runner = SimpleNamespace(pipe=None, device="cuda:0", generate=run)
+    monkeypatch.setattr(engine, "_load", lambda p, **_kw: runner)
+    monkeypatch.setattr(engine, "_device", lambda: "cuda:1")  # GPU setting changed while the model loaded
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True, cpu_rng=False))
+    monkeypatch.setattr(engine, "_tunable_op", lambda enabled, p: tunable.append(enabled) or contextlib.nullcontext())
+
+    engine._generate(engine.GenerateParams(prompt="cat"), lambda _: None, lambda: False, None, None, None, None)
+
+    assert rng_devices == ["cuda:0"]
+    assert tunable == [True]
 
 
 def test_tunable_op_keeps_a_results_file_per_validator_set(monkeypatch, tmp_path):
@@ -1010,7 +1061,9 @@ def test_cli_ignores_unknown_args(monkeypatch):
     monkeypatch.setattr(
         engine,
         "device_info",
-        lambda: engine.DeviceInfo(torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, triton=False),
+        lambda: engine.DeviceInfo(
+            torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, device_index=None, gpus=[], triton=False
+        ),
     )
 
     main.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])

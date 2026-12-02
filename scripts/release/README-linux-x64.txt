@@ -47,6 +47,15 @@ Better Diffusion UI - Linux x86_64 / WSL2 免安裝版
 若 AMD 架構偵測錯誤或有多張 AMD 顯示卡，可先指定架構：
   ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201 ./setup.sh --gpu amd
 
+多張顯示卡
+----------
+只能使用已安裝那一家廠商的顯示卡；換廠商請用 ./setup.sh --gpu 重新安裝。
+同一廠商有多張卡時，可在 System 分頁的 GPU 選擇使用哪一張（Auto 選記憶體最大的獨立顯卡）。
+若要在啟動前隱藏某些卡，可在指令前設定環境變數（設定後編號從 0 重新開始）：
+  CUDA_VISIBLE_DEVICES=1 ./start.sh               （NVIDIA；加 CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
+  HIP_VISIBLE_DEVICES=1 ./start.sh                （AMD）
+  ONEAPI_DEVICE_SELECTOR=level_zero:1 ./start.sh  （Intel）
+
 Triton
 ------
 torch.compile 與使用 linear attention 的模型會用到 Triton，它需要 C 編譯器（gcc 或 clang），

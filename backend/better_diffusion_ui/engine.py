@@ -3,6 +3,7 @@
 import contextlib
 import gc
 import hashlib
+import os
 import threading
 from collections.abc import Callable
 
@@ -13,31 +14,81 @@ from pydantic import BaseModel, Field, model_validator
 
 from . import DATA, model_downloads, models, pipelines, preview, settings
 
+def _pin_triton_backend() -> None:
+    # Triton refuses to pick when several backends report a GPU (e.g. Intel + NVIDIA under WSL2: "2 active drivers")
+    if getattr(torch.version, "xpu", None):
+        name = "intel"
+    elif torch.version.hip:
+        name = "amd"
+    elif torch.version.cuda:
+        name = "nvidia"
+    else:
+        return
+    try:
+        from triton.backends import backends
+    except ImportError:
+        return
+    if name in backends:
+        os.environ.setdefault("TRITON_DEFAULT_BACKEND", name)
+
+
+_pin_triton_backend()
+
+
 def _xpu_available() -> bool:
     return hasattr(torch, "xpu") and torch.xpu.is_available()
+
+
+class GpuInfo(BaseModel):
+    index: int
+    name: str
+    memory: int = Field(description="bytes")
+    integrated: bool
+    bf16: bool = Field(description="native bf16; without it models run in fp16")
+
+
+def gpus() -> list[GpuInfo]:
+    accel = torch.cuda if torch.cuda.is_available() else torch.xpu if _xpu_available() else None
+    if accel is None:
+        return []
+    out = []
+    for i in range(accel.device_count()):
+        p = accel.get_device_properties(i)
+        with torch.accelerator.device_index(i):  # is_bf16_supported only checks the current device
+            bf16 = accel.is_bf16_supported(including_emulation=False)
+        integrated = bool(getattr(p, "is_integrated", False))
+        out.append(GpuInfo(index=i, name=p.name, memory=p.total_memory, integrated=integrated, bf16=bf16))
+    return out
+
+
+def _device_index() -> int | None:
+    """The configured GPU, or the discrete GPU with the most memory (APU / iGPU may enumerate first)."""
+    found = gpus()
+    if not found:
+        return None
+    wanted = settings.load().device_index
+    if wanted is not None and wanted < len(found):
+        return wanted
+    return max(found, key=lambda g: (not g.integrated, g.memory)).index
 
 
 def _device() -> str:
     # NVIDIA CUDA and AMD ROCm builds share "cuda"; Intel builds use "xpu"
     if torch.cuda.is_available():
-        return "cuda"
-    if _xpu_available() or getattr(torch.version, "xpu", None):
-        return "xpu"
-    return "cuda"
+        kind = "cuda"
+    elif _xpu_available() or getattr(torch.version, "xpu", None):
+        kind = "xpu"
+    else:
+        kind = "cuda"
+    index = _device_index()
+    return kind if index is None else f"{kind}:{index}"
 
 
 def _dtype() -> torch.dtype:
     # bf16 avoids SDXL VAE fp16 overflow and matches Flux; fall back to fp16 on GPUs without native bf16
     # (e.g. NVIDIA Turing / RTX 20 / GTX 16, where diffusers auto-upcasts SDXL's VAE via force_upcast)
-    if torch.cuda.is_available():
-        return (
-            torch.bfloat16
-            if torch.cuda.is_bf16_supported(including_emulation=False)
-            else torch.float16
-        )
-    if _xpu_available() and not torch.xpu.is_bf16_supported(including_emulation=False):
-        return torch.float16
-    return torch.bfloat16
+    index = _device_index()
+    return torch.float16 if index is not None and not gpus()[index].bf16 else torch.bfloat16
 
 
 class GenerateParams(models.SamplingOptions):
@@ -122,26 +173,26 @@ class DeviceInfo(BaseModel):
     hip: str | None
     xpu: str | None
     gpu: str | None
+    device_index: int | None = Field(description="GPU in use, after resolving the automatic choice")
+    gpus: list[GpuInfo]
     triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, bool, bool] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, str, bool, bool] | None = None
 
 
 def device_info() -> DeviceInfo:
-    if torch.cuda.is_available():
-        gpu = torch.cuda.get_device_name(0)
-    elif _xpu_available():
-        gpu = torch.xpu.get_device_name(0)
-    else:
-        gpu = None
+    found = gpus()
+    index = _device_index()
     return DeviceInfo(
         torch=torch.__version__,
         cuda=torch.version.cuda,
         hip=torch.version.hip,
         xpu=getattr(torch.version, "xpu", None),
-        gpu=gpu,
+        gpu=found[index].name if index is not None else None,
+        device_index=index,
+        gpus=found,
         triton=_triton_available(),
     )
 
@@ -176,6 +227,7 @@ def _load(
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
+        device,
         offload,
         compile_,
         quant_matmul,
@@ -227,10 +279,24 @@ def generate(
     on_progress: Callable[[float | None], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
+    # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device
+    with torch.accelerator.device_index(_device_index()):
+        return _generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress)
+
+
+def _generate(
+    p: GenerateParams,
+    on_step: Callable[[int], None],
+    cancelled: Callable[[], bool],
+    on_status: models.OnStatus | None,
+    on_total_steps: Callable[[int], None] | None,
+    on_preview: Callable[[str], None] | None,
+    on_progress: Callable[[float | None], None] | None,
+) -> tuple[Image.Image, str]:
     pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress)
     if cancelled():
         raise InterruptedError("cancelled")
-    device = _device()
+    device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
     s = settings.load()
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
@@ -244,7 +310,7 @@ def generate(
 
     with (
         torch.inference_mode(),
-        _tunable_op(s.tunable_op and device == "cuda" and torch.cuda.is_available(), p),
+        _tunable_op(s.tunable_op and torch.cuda.is_available(), p),
         _compile_and_tuning_status(on_status) if on_status else contextlib.nullcontext(),
     ):
         return pipe.generate(

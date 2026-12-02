@@ -47,6 +47,24 @@ set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
 setup.bat --gpu amd
 ```
 
+### 多張顯示卡
+
+一套環境只會安裝一家廠商的 PyTorch（NVIDIA、AMD 或 Intel），所以只能使用該廠商的顯示卡；要換用其他廠商的卡，請用上方的 `setup.bat --gpu` 重新安裝。
+
+同一廠商有多張卡時（例如 AMD APU 加 AMD 獨顯，或 Intel Core Ultra 內顯加 Arc 獨顯），可在 System 分頁的 **GPU** 選擇要使用哪一張，換卡後下一張圖會重新載入模型。預設的 Auto 會選記憶體最大的獨立顯卡。啟動時終端機會列出偵測到的所有顯示卡，並以 `*` 標示使用中的那張。
+
+若需要在 PyTorch 啟動前就隱藏某些顯示卡（例如某張卡會讓程式出錯，或想讓另一個程式獨佔），可在執行 `start.bat` 前設定以下環境變數，只留下指定的卡；設定後卡的編號會重新從 0 開始：
+
+| 廠商 | 環境變數 | 範例（只使用第 2 張卡） |
+|---|---|---|
+| NVIDIA | `CUDA_VISIBLE_DEVICES` | `set CUDA_VISIBLE_DEVICES=1` |
+| AMD | `HIP_VISIBLE_DEVICES` | `set HIP_VISIBLE_DEVICES=1` |
+| Intel | `ONEAPI_DEVICE_SELECTOR` | `set ONEAPI_DEVICE_SELECTOR=level_zero:1` |
+
+NVIDIA 的編號預設是由快到慢排序，和 `nvidia-smi` 的順序可能不同；想改用 `nvidia-smi` 的順序，可再加上 `set CUDA_DEVICE_ORDER=PCI_BUS_ID`。Linux / WSL2 寫在指令前即可，例如 `CUDA_VISIBLE_DEVICES=1 ./start.sh`。
+
+同時有不同廠商的顯示卡時，Triton 會被固定為已安裝的那一家，避免出現 `2 active drivers` 錯誤；如需手動指定，可設定 `TRITON_DEFAULT_BACKEND`（`nvidia`、`amd` 或 `intel`）。
+
 ## Windows 長路徑支援
 
 PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢查 Windows 長路徑支援，未啟用時會顯示警告，可能導致安裝或載入失敗。請以系統管理員身分開啟命令提示字元執行：

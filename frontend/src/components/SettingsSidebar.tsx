@@ -390,6 +390,14 @@ export function SettingsSidebar({
     backendLabel = `XPU ${deviceInfo.xpu}`
   }
 
+  const gpuOptions = [
+    { value: 'auto', label: 'Auto' },
+    ...(deviceInfo?.gpus ?? []).map((g) => ({
+      value: String(g.index),
+      label: `${g.index}: ${g.name} (${(g.memory / 2 ** 30).toFixed(0)} GB${g.integrated ? ', integrated' : ''})`,
+    })),
+  ]
+
   let statusDotClass = 'bg-amber-500'
   let statusLabel = 'Connecting…'
   if (healthError) {
@@ -968,6 +976,43 @@ export function SettingsSidebar({
         </TabsContent>
 
         <TabsContent value="system" className={TAB_PANEL_CLASS}>
+            <GroupHeading>Device</GroupHeading>
+            <section className="grid gap-1.5">
+              <Label htmlFor={`${id}-device`} className="text-xs text-muted-foreground">
+                GPU
+              </Label>
+              <Select
+                value={
+                  deviceInfo?.gpus.some((g) => g.index === systemSettings.device_index)
+                    ? String(systemSettings.device_index)
+                    : 'auto'
+                }
+                items={gpuOptions}
+                disabled={settingsDisabled || !deviceInfo?.gpus.length}
+                onValueChange={(v) => {
+                  if (!v) return
+                  onSystemSettingsChange({
+                    ...systemSettings,
+                    device_index: v === 'auto' ? null : Number(v),
+                  })
+                }}
+              >
+                <SelectTrigger id={`${id}-device`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {gpuOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">
+                Auto picks the discrete GPU with the most memory
+              </p>
+            </section>
+
             <GroupHeading>Memory</GroupHeading>
             <section className="grid gap-1.5">
               <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">

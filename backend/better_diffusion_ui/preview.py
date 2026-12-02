@@ -190,6 +190,7 @@ def decoder(
     with _lock:
         if key in _loaded:
             return _loaded[key]
+        _loaded.clear()  # keep only the current model / GPU's decoder in VRAM; reloading one is cheap
         try:
             if on_status:
                 on_status("Loading preview decoder")
