@@ -22,6 +22,7 @@ class Job(BaseModel):
     status: Status = "queued"
     step: int = 0
     total_steps: int | None = None
+    step_rate: float | None = Field(None, description="Denoising speed in steps per second")
     message: str | None = None
     detail: str | None = Field(None, description="Fast-changing counter within `message`, e.g. download size")
     progress: float | None = Field(
@@ -88,12 +89,31 @@ async def worker() -> None:
         )
         log_progress = _progress_logger(job.id)
         start = time.perf_counter()
+        step_t0, step_s0 = 0.0, None
 
         def on_step(s: int) -> None:
+            nonlocal step_t0, step_s0
             job.step = s
             job.message = job.detail = None
             job.progress = None
-            log_progress("step", f"Step {s} / {job.total_steps}")
+            now = time.perf_counter()
+            # measured from the first reported step: earlier work (encoding, warm-up) would skew the rate
+            if step_s0 is None or s <= step_s0:
+                step_t0, step_s0 = now, s
+                job.step_rate = None
+            msg = f"Step {s} / {job.total_steps}"
+            if s > step_s0:
+                elapsed = now - step_t0
+                rate = job.step_rate = (s - step_s0) / elapsed
+                speed = f"{rate:.2f} it/s" if rate >= 1 else f"{1 / rate:.2f} s/it"
+                msg += f" ({speed}, {elapsed:.1f}s elapsed"
+                if left := (job.total_steps or s) - s:
+                    msg += f", ~{left / rate:.1f}s left"
+                msg += ")"
+            if s == job.total_steps:  # bypass throttling so the total denoising time is always logged
+                log.info("Job %s: %s", job.id, msg)
+            else:
+                log_progress("step", msg)
 
         def on_total_steps(total: int) -> None:
             job.total_steps = total

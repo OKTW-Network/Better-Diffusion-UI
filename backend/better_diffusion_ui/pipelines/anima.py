@@ -237,5 +237,12 @@ def load(
         vae=vae,
         scheduler=scheduler,
     )
+    # ModularPipeline.set_progress_bar_config only reaches top-level blocks; the denoise loop is nested
+    blocks = [pipe._blocks]  # pipe.blocks returns a copy
+    while blocks:
+        block = blocks.pop()
+        if hasattr(block, "set_progress_bar_config"):
+            block.set_progress_bar_config(disable=True)
+        blocks.extend(block.sub_blocks.values())
     hooks = _apply_offload(pipe, device, offload)
     return AnimaRunner(pipe, device, offload_hooks=hooks)

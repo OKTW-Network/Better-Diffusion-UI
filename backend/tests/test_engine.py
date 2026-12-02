@@ -983,8 +983,15 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             assert job_ok.progress == 1.0
             on_total_steps(3)
             assert job_ok.total_steps == 3
+            on_step(1)
+            assert job_ok.step_rate is None
+            on_step(2)
             on_step(3)
             assert job_ok.step == 3
+            assert job_ok.step_rate > 0
+            on_step(1)
+            assert job_ok.step_rate is None
+            on_step(3)
             assert job_ok.message is None
             assert job_ok.progress is None
             on_preview("data:image/jpeg;base64,AA==")

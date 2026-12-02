@@ -496,6 +496,11 @@ export interface components {
             step: number;
             /** Total Steps */
             total_steps?: number | null;
+            /**
+             * Step Rate
+             * @description Denoising speed in steps per second
+             */
+            step_rate?: number | null;
             /** Message */
             message?: string | null;
             /**

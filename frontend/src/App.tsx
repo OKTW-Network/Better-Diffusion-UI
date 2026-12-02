@@ -338,6 +338,12 @@ export default function App() {
     } else {
       statusText = 'Generating'
       statusDetail = `${job.step} / ${totalSteps}`
+      const rate = job.step_rate
+      if (rate) {
+        const speed = rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`
+        statusDetail += ` · ${speed}`
+        if (totalSteps > job.step) statusDetail += ` · ~${Math.ceil((totalSteps - job.step) / rate)}s left`
+      }
     }
   }
 

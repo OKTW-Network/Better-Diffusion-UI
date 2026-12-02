@@ -30,7 +30,9 @@ def load_pipeline(
     cpu_offload: models.CpuOffloadMode = "off",
 ) -> PipelineRunner:
     """Load and configure the pipeline runner for the given model architecture."""
-    return _LOADERS[architecture](paths, config_dir, dtype, device, cpu_offload)
+    runner = _LOADERS[architecture](paths, config_dir, dtype, device, cpu_offload)
+    runner.pipe.set_progress_bar_config(disable=True)
+    return runner
 
 
 __all__ = [
