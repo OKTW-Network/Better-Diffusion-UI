@@ -3,7 +3,30 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from better_diffusion_ui.pipelines.common import apply_group_offload, instantiate_and_load
+from safetensors.torch import save_file
+
+from better_diffusion_ui import settings
+from better_diffusion_ui.pipelines.common import apply_group_offload, instantiate_and_load, load_safetensors
+from better_diffusion_ui.pipelines.quant import QuantWeight
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.save(settings.SystemSettings(fast_safetensors=fast))
+    plain = {"a": torch.randn(3, 5, dtype=torch.bfloat16), "b": torch.arange(7, dtype=torch.uint8), "d": torch.randn(2)}
+    save_file(plain, tmp_path / "m-00001-of-00002.safetensors")
+    save_file(
+        {"x.weight": torch.randn(4, 4).to(torch.float8_e4m3fn), "x.weight_scale": torch.ones(())},
+        tmp_path / "m-00002-of-00002.safetensors",
+        metadata={"_quantization_metadata": '{"layers": {"x": {"format": "float8_e4m3fn"}}}'},
+    )
+
+    loaded = load_safetensors(tmp_path / "m-00001-of-00002.safetensors")
+
+    assert loaded.keys() == {*plain, "x.weight"}
+    assert all(loaded[k].dtype == v.dtype and torch.equal(loaded[k], v) for k, v in plain.items())
+    assert isinstance(loaded["x.weight"], QuantWeight)  # shard 2's header metadata was read
 
 
 class _Block(torch.nn.Module):

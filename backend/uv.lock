@@ -62,6 +62,7 @@ dependencies = [
     { name = "accelerate" },
     { name = "diffusers" },
     { name = "fastapi" },
+    { name = "fastsafetensors" },
     { name = "flash-linear-attention" },
     { name = "pillow" },
     { name = "safetensors" },
@@ -87,6 +88,7 @@ requires-dist = [
     { name = "accelerate", specifier = ">=1.16.0" },
     { name = "diffusers", specifier = ">=0.43.0" },
     { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "fastsafetensors", specifier = ">=0.5.0" },
     { name = "flash-linear-attention", specifier = ">=0.6.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "safetensors", specifier = ">=0.8.0" },
@@ -267,6 +269,25 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/27/f9/e7820ef181026fea100bde02d811445bf8e883362d7092b6928767147056/fastapi-0.165.0.tar.gz", hash = "sha256:dd94d4128319c1e1d50535ab023ab698f850a4d2822f0e181747b46f4ff3c0ab", size = 557984, upload-time = "2026-11-18T19:15:37.076Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c4/c1/3b74c030262a1b38b1fee180f80b4007bbc11c9ac12028cb18c7bcecaec9/fastapi-0.165.0-py3-none-any.whl", hash = "sha256:896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b", size = 159475, upload-time = "2026-11-18T19:15:35.345Z" },
+]
+
+[[package]]
+name = "fastsafetensors"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typer" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9a/92/1deed9e83a70391666e906c71a6561f23e129b79fb5de05450d77488c258/fastsafetensors-0.5.0.tar.gz", hash = "sha256:2532cd58c779035eeadea4f8da8cd4340ba1d4a1a04753946e4f89aed2043c13", size = 128319, upload-time = "2026-10-17T14:49:08.936Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/30/d30cd3d75d8fd9908aab21c1d3f2ba6cdf89c182ce9e5b50bc6df43c28e8/fastsafetensors-0.5.0-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cdf6d9ac44027372e344fcc3c2b8ad4c9ecc4b59269f5db1589f5fd23e6de218", size = 2687536, upload-time = "2026-10-17T14:48:56.296Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/6c/976bab2021c78a4e4a4748b9db4bd3ec356a53123a216e0748a1b9212e95/fastsafetensors-0.5.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cff880ecd135818bd34296290ae4b98e2774a4c26d56bb772fc9afebc2fc854e", size = 2727287, upload-time = "2026-10-17T14:48:57.859Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/e3/3e53bb109f23f5be5b2355fca8f5cdaf63d883053d102b48a60c6312ca08/fastsafetensors-0.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:c950d4825c87f21e91240ce7b1bd5b9f89c04e037396abba4810c4b506271676", size = 522725, upload-time = "2026-10-17T14:48:59.283Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/68/050bdfb9b710c47caf9fcc6b7269782c5a7fe3d0fd9578368634eb505392/fastsafetensors-0.5.0-cp314-cp314-win_arm64.whl", hash = "sha256:34e90f37ee587260559211eb6465be92891663ac38064692e02b06b07c4d20a3", size = 727345, upload-time = "2026-10-17T14:49:00.896Z" },
+    { url = "https://files.pythonhosted.org/packages/84/fa/3a8d9bbc3b2b4b126bffb69f9f2cd2a870ff46c1b381c7461fa813a437d5/fastsafetensors-0.5.0-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c0eec60e95ebe08a05db2d3f7ab320eeec559c0559122f39bbc7eb30dcea3f35", size = 2688233, upload-time = "2026-10-17T14:49:02.566Z" },
+    { url = "https://files.pythonhosted.org/packages/42/74/51411b9369c752a45b6cb2b3e431bdbd5accc11da8417485d046defeff11/fastsafetensors-0.5.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f4bf63b147c430d23eb86693e80bf6484f3870d4b4c5671c3f1a34f45c37b3fa", size = 2733245, upload-time = "2026-10-17T14:49:04.331Z" },
+    { url = "https://files.pythonhosted.org/packages/46/81/0e97da1f585062164c815ac9b57f7aedf85e6c27dcb39dd47cea19e32dd3/fastsafetensors-0.5.0-cp315-cp315-win_amd64.whl", hash = "sha256:6111b5dbe857037eaaff7dc8973d3f61d6aec217759bdba2750fb2e26b1aeae0", size = 522725, upload-time = "2026-10-17T14:49:06.128Z" },
+    { url = "https://files.pythonhosted.org/packages/de/94/224cb8b8e781e28b56da0715450fdd0381ad109bce6f540131e5c3931faa/fastsafetensors-0.5.0-cp315-cp315-win_arm64.whl", hash = "sha256:75fbf9f8559e1b0a8ab823741e56105ab784ec092ef25d118c18f726dd5b888c", size = 727313, upload-time = "2026-10-17T14:49:07.552Z" },
 ]
 
 [[package]]

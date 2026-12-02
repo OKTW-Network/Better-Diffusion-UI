@@ -619,6 +619,12 @@ export interface components {
              */
             tunable_op: boolean;
             /**
+             * Fast Safetensors
+             * @description load weights with fastsafetensors' parallel reads instead of mmap
+             * @default true
+             */
+            fast_safetensors: boolean;
+            /**
              * Cpu Rng
              * @description draw seeded noise on the CPU so a seed gives the same image on any GPU
              * @default true

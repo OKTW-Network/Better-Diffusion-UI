@@ -228,6 +228,7 @@ export default function App() {
           torch_compile: false,
           quant_matmul: false,
           tunable_op: false,
+          fast_safetensors: true,
           cpu_rng: true,
         })
 

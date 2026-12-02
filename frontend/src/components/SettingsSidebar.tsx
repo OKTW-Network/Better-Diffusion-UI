@@ -1142,6 +1142,26 @@ export function SettingsSidebar({
               </p>
             </section>
 
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-fast-safetensors`} className="text-xs text-muted-foreground">
+                  Fast Model Loading
+                </Label>
+                <Switch
+                  id={`${id}-fast-safetensors`}
+                  checked={systemSettings.fast_safetensors}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, fast_safetensors: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Read model files with parallel reads that bypass the OS file cache, up to several times
+                faster from fast SSDs. Turn off to use memory-mapped loading
+              </p>
+            </section>
+
             <GroupHeading>Reproducibility</GroupHeading>
             <section className="grid gap-1.5">
               <div className="flex items-center justify-between gap-2">

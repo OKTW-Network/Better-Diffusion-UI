@@ -10,10 +10,11 @@ from typing import Any, Protocol
 import torch
 from accelerate import init_empty_weights
 from diffusers.hooks import apply_group_offloading
+from fastsafetensors import SafeTensorsFileLoader
 from PIL import Image
 from safetensors import safe_open
 
-from .. import models
+from .. import models, settings
 from . import quant
 
 
@@ -39,10 +40,26 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
     metadata: dict[str, str] = {}
-    for shard in models.shard_paths(path):
-        with safe_open(str(shard), "pt", device="cpu") as f:
-            metadata.update(f.metadata() or {})
-            state_dict.update({k: f.get_tensor(k) for k in f.keys()})
+    shards = [str(shard) for shard in models.shard_paths(path)]
+    if settings.load().fast_safetensors:
+        # mmap page faults read at queue depth 1; fastsafetensors reads in parallel and bypasses the page cache
+        loader = SafeTensorsFileLoader(None, "cpu", nogds=True)
+        try:
+            loader.add_filenames({0: shards})
+            buffer = loader.copy_files_to_device()
+            try:
+                state_dict = {k: buffer.get_tensor(k) for k in buffer.key_to_rank_lidx}
+            finally:
+                buffer.close()
+            for meta, _ in loader.meta.values():
+                metadata.update(meta.metadata or {})
+        finally:
+            loader.close()
+    else:
+        for shard in shards:
+            with safe_open(shard, "pt", device="cpu") as f:
+                metadata.update(f.metadata() or {})
+                state_dict.update({k: f.get_tensor(k) for k in f.keys()})
     return quant.group_quantized_layers(state_dict, metadata)
 
 
