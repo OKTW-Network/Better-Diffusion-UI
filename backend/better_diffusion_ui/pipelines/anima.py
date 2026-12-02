@@ -29,10 +29,11 @@ from transformers import (
 )
 
 from .. import models
-from . import common
+from . import common, lora
 from .schedulers import make_flow_scheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
+_CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "net.")
 
 # Non-default values from circlestone-labs/Anima-Base-v1.0-Diffusers config.json files; its VAE uses all defaults
 _TRANSFORMER_CONFIG = {"num_attention_heads": 16, "rope_scale": (1.0, 4.0, 4.0), "extra_pos_embed_type": None}
@@ -54,7 +55,7 @@ def split_diffusion_state_dict(
     conditioner_sd: dict[str, torch.Tensor] = {}
 
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, ("model.diffusion_model.", "diffusion_model.", "net."))
+        key = common.strip_any_prefix(raw_key, _CHECKPOINT_PREFIXES)
         if key.startswith("llm_adapter."):
             conditioner_sd[key.removeprefix("llm_adapter.")] = tensor
         elif key.startswith("text_conditioner."):
@@ -90,6 +91,19 @@ def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str
     if "encoder.down_blocks.0.conv1.weight" in stripped:
         return stripped
     return convert_wan_vae_to_diffusers(stripped)
+
+
+def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
+    """Kohya / ComfyUI LoRAs to the `diffusion_model.*.lora_A/B` keys diffusers' Anima loader converts."""
+    if any(k.startswith(("transformer.", "text_conditioner.")) for k in sd):
+        return sd
+    resolve = lora.kohya_resolver(module_paths)
+    out: dict[str, torch.Tensor] = {}
+    for base, (down, up) in lora.fold_alpha(sd, _CHECKPOINT_PREFIXES).items():
+        name = "diffusion_model." + resolve(base)
+        out[f"{name}.lora_A.weight"] = down
+        out[f"{name}.lora_B.weight"] = up
+    return out
 
 
 def _apply_offload(
@@ -186,12 +200,14 @@ def load(
     config_dir: Path,
     dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode = "off",
+    offload: models.CpuOffloadMode,
+    loras: list[Path],
 ) -> AnimaRunner:
     """Load Anima component safetensors into an AnimaRunner."""
-    transformer_sd, conditioner_sd = split_diffusion_state_dict(
-        common.load_safetensors(paths["diffusion_model"])
-    )
+    raw_sd = common.load_safetensors(paths["diffusion_model"])
+    module_paths = [common.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
+    transformer_sd, conditioner_sd = split_diffusion_state_dict(raw_sd)
+    del raw_sd
     transformer = common.instantiate_and_load(
         lambda: CosmosTransformer3DModel(**_TRANSFORMER_CONFIG),
         transformer_sd,
@@ -244,5 +260,6 @@ def load(
         if hasattr(block, "set_progress_bar_config"):
             block.set_progress_bar_config(disable=True)
         blocks.extend(block.sub_blocks.values())
+    lora.load(pipe, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     hooks = _apply_offload(pipe, device, offload)
     return AnimaRunner(pipe, device, offload_hooks=hooks)

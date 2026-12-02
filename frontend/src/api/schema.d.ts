@@ -211,6 +211,8 @@ export interface components {
             label: string;
             /** Folder */
             folder: string;
+            /** Lora Folder */
+            lora_folder: string;
             /** Default Steps */
             default_steps: number;
             /** Default Cfg */
@@ -337,6 +339,8 @@ export interface components {
             components?: {
                 [key: string]: string;
             };
+            /** Loras */
+            loras?: components["schemas"]["LoraRef"][];
             /** Prompt */
             prompt: string;
             /**
@@ -457,6 +461,11 @@ export interface components {
             components: {
                 [key: string]: string;
             };
+            /**
+             * Loras
+             * @default []
+             */
+            loras: components["schemas"]["LoraRef"][];
             /** Prompt */
             prompt: string;
             /** Negative Prompt */
@@ -521,6 +530,19 @@ export interface components {
             image?: components["schemas"]["ImageMeta"] | null;
             /** Error */
             error?: string | null;
+        };
+        /** LoraRef */
+        LoraRef: {
+            /**
+             * File
+             * @description Path relative to the architecture's lora_folder
+             */
+            file: string;
+            /**
+             * Weight
+             * @default 1
+             */
+            weight: number;
         };
         /** ModelsCatalog */
         ModelsCatalog: {

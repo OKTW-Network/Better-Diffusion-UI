@@ -282,7 +282,7 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
 
     loads: list[tuple[str, str]] = []
 
-    def fake_load_pipeline(arch, _paths, _cfg, _dtype, _device, cpu_offload="off"):
+    def fake_load_pipeline(arch, _paths, _cfg, _dtype, _device, cpu_offload="off", loras=None):
         loads.append((arch, cpu_offload))
         return object()
 
@@ -299,6 +299,16 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     second = engine._load(params)
     assert second is first
     assert loads == [("sdxl", "off")]
+
+    lora_dir = tmp_path / "sdxl" / "lora"
+    lora_dir.mkdir(parents=True)
+    (lora_dir / "style.safetensors").write_bytes(b"ok")
+    with_lora = params.model_copy(update={"loras": [models.LoraRef(file="style.safetensors", weight=0.5)]})
+    lora_pipe = engine._load(with_lora)
+    assert lora_pipe is not first and len(loads) == 2  # a new LoRA file reloads
+    stronger = params.model_copy(update={"loras": [models.LoraRef(file="style.safetensors", weight=1.5)]})
+    assert engine._load(stronger) is lora_pipe and len(loads) == 2  # a strength change does not
+    loads.pop()
 
     settings.save(settings.SystemSettings(cpu_offload="model"))
     third = engine._load(params)

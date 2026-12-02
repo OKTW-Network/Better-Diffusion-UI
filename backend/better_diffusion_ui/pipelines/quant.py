@@ -183,11 +183,14 @@ class QuantWeight:
         return func(*tree_map(dense, args), **tree_map(dense, kwargs or {}))
 
 
-class QuantLinear(torch.nn.Module):
-    """Linear layer that keeps quantized storage and dequantizes its weight on each forward."""
+class QuantLinear(torch.nn.Linear):
+    """Linear layer that keeps quantized storage and dequantizes its weight on each forward.
+
+    A Linear subclass so peft wraps it with LoRA and group offload treats it as a leaf layer.
+    """
 
     def __init__(self, qw: QuantWeight, dtype: torch.dtype, bias: torch.nn.Parameter | None) -> None:
-        super().__init__()
+        torch.nn.Module.__init__(self)  # nn.Linear.__init__ would allocate a dense weight
         self.format, self.conf, self.dtype = qw.format, qw.conf, dtype
         self.out_features, self.in_features = qw.shape
         q = qw.tensors["weight"]

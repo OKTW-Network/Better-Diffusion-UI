@@ -190,6 +190,11 @@ export function HistoryInspectorPanel({
                 <span className="text-foreground/80">{slot}:</span> {file}
               </div>
             ))}
+            {image.loras?.map((lora) => (
+              <div key={lora.file} className="text-muted-foreground">
+                <span className="text-foreground/80">lora:</span> {lora.file} ({lora.weight})
+              </div>
+            ))}
           </div>
         </ParamCard>
 

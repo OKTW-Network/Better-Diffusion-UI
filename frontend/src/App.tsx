@@ -481,7 +481,8 @@ export default function App() {
           if (picked) nextComponents[slot.key] = picked
         }
       }
-      return { ...p, ...archDefaults(arch, p), components: nextComponents }
+      const loras = arch.lora_folder === activeArch?.lora_folder ? p.loras : []
+      return { ...p, ...archDefaults(arch, p), components: nextComponents, loras }
     })
   }
 
@@ -505,13 +506,14 @@ export default function App() {
     if (!targetArch) return
     setParams((p) => {
       if (p.architecture !== m.architecture) {
-        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components } }
+        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
       }
       const sampler = resolveSamplerForArch(p.sampler, targetArch, p.prediction)
       return {
         ...p,
         architecture: m.architecture,
         components: { ...m.components },
+        loras: m.loras ?? [],
         sampler,
         scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, p.prediction),
       }
@@ -531,6 +533,7 @@ export default function App() {
       ...p,
       architecture: m.architecture,
       components: { ...m.components },
+      loras: m.loras ?? [],
       prompt: m.prompt,
       negative_prompt: m.negative_prompt,
       width: m.width,

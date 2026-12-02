@@ -18,6 +18,7 @@ dependencies = [
     "torchsde>=0.2.6",
     "segno>=1.6",
     "fastsafetensors>=0.5.0",
+    "peft>=0.22.0",
 ]
 
 [project.optional-dependencies]

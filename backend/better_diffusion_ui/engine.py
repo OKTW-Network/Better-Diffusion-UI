@@ -96,6 +96,7 @@ class GenerateParams(models.SamplingOptions):
 
     architecture: models.ArchitectureId = "sdxl"
     components: dict[str, str] = Field(default_factory=dict)
+    loras: list[models.LoraRef] = Field(default_factory=list)
     prompt: str = Field(min_length=1)
     negative_prompt: str = ""
     width: int = Field(1024, ge=256, le=2048, multiple_of=8)
@@ -113,6 +114,10 @@ class GenerateParams(models.SamplingOptions):
             for k, v in self.components.items()
             if v.strip()
         }
+        for lora in self.loras:
+            lora.file = models.validate_safetensors_relpath(lora.file)
+        if len({lora.file for lora in self.loras}) != len(self.loras):
+            raise ValueError("each LoRA can only be added once")
 
         self.sampler = (self.sampler or "").strip() or None
         self.scheduler = (self.scheduler or "").strip() or None
@@ -179,7 +184,7 @@ class DeviceInfo(BaseModel):
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], str, str, bool, bool] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, bool, bool] | None = None
 
 
 def device_info() -> DeviceInfo:
@@ -219,6 +224,7 @@ def _load(
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
+    lora_paths = [models.resolve_lora(p.architecture, lora.file) for lora in p.loras]
     device = _device()
     s = settings.load()
     offload = s.cpu_offload
@@ -227,6 +233,7 @@ def _load(
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
+        tuple(str(path) for path in lora_paths),  # strengths change in place, files need a reload
         device,
         offload,
         compile_,
@@ -258,7 +265,7 @@ def _load(
         suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if compile_ else ""
         on_status(f"Loading {arch.label}{suffix}")
     pipe = pipelines.load_pipeline(
-        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload
+        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload, loras=lora_paths
     )
     if compile_:
         if offload == "group":
@@ -297,6 +304,8 @@ def _generate(
     if cancelled():
         raise InterruptedError("cancelled")
     device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
+    if p.loras:
+        pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
     s = settings.load()
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)

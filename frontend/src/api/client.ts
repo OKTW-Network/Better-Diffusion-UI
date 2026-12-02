@@ -10,6 +10,7 @@ export type Job = components['schemas']['Job']
 export type ImageMeta = components['schemas']['ImageMeta']
 export type DeviceInfo = components['schemas']['DeviceInfo']
 export type SamplingOptions = components['schemas']['SamplingOptions']
+export type LoraRef = components['schemas']['LoraRef']
 
 export const SAMPLING_OPTION_KEYS = [
   'shift',

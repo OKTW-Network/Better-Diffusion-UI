@@ -18,13 +18,32 @@ from ..vendor.pipeline_moss_image import (
     MOSSImageScheduler,
     MOSSImageTransformer,
 )
-from . import common
+from . import common, lora
 from .schedulers import make_flow_scheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
 # Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
 _TEXT_ENCODER_CONFIG = {"rope_parameters": {"rope_theta": 10000000, "partial_rotary_factor": 0.25, "rope_type": "default"}}
 _VAE_DECODER_BLOCK_OUT_CHANNELS = (96, 192, 384, 384)
+
+
+def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
+    """Kohya / ComfyUI LoRA keys to peft keys for MOSSImageTransformer, splitting fused qkv like its loader."""
+    resolve = lora.kohya_resolver(
+        module_paths + [p.removesuffix(".q") + ".qkv" for p in module_paths if p.endswith(".proj.q")]
+    )
+    out: dict[str, torch.Tensor] = {}
+    for base, (down, up) in lora.fold_alpha(sd, ("model.diffusion_model.", "diffusion_model.", "transformer.")).items():
+        base = resolve(base)
+        if base.endswith(".proj.qkv"):
+            prefix = base.removesuffix(".qkv")
+            for name, chunk in zip("qkv", up.chunk(3, dim=0)):
+                out[f"{prefix}.{name}.lora_A.weight"] = down
+                out[f"{prefix}.{name}.lora_B.weight"] = chunk
+        else:
+            out[f"{base}.lora_A.weight"] = down
+            out[f"{base}.lora_B.weight"] = up
+    return out
 
 
 def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> dict[str, torch.Tensor]:
@@ -139,7 +158,8 @@ def load(
     config_dir: Path,
     dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode = "off",
+    offload: models.CpuOffloadMode,
+    loras: list[Path],
 ) -> MossImageRunner:
     """Load MOSS-Image component safetensors into a MossImageRunner."""
     transformer = common.instantiate_and_load(
@@ -179,7 +199,8 @@ def load(
         tokenizer=tokenizer,
         vae=vae,
     )
-
+    module_paths = [n for n, _ in transformer.named_modules()]
+    lora.load(pipe, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
 
     return MossImageRunner(pipe, device)

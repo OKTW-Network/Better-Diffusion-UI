@@ -122,10 +122,16 @@ class SamplingOptions(BaseModel):
     skip_layer_stop: float | None = Field(None, ge=0, le=1, description="Fraction of steps where skipping stops")
 
 
+class LoraRef(BaseModel):
+    file: str = Field(description="Path relative to the architecture's lora_folder")
+    weight: float = Field(1.0, ge=-4, le=4)
+
+
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str
     folder: str
+    lora_folder: str
     default_steps: int
     default_cfg: float
     dimension_multiple: int
@@ -319,6 +325,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         id="sdxl",
         label="SDXL",
         folder="sdxl",
+        lora_folder="sdxl/lora",
         default_steps=25,
         default_cfg=7.0,
         dimension_multiple=8,
@@ -337,6 +344,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         id="sdxl_split",
         label="SDXL (Split)",
         folder="sdxl",
+        lora_folder="sdxl/lora",
         default_steps=25,
         default_cfg=7.0,
         dimension_multiple=8,
@@ -357,6 +365,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         id="anima",
         label="Anima",
         folder="anima",
+        lora_folder="anima/lora",
         default_steps=30,
         default_cfg=4.0,
         dimension_multiple=16,
@@ -374,6 +383,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         id="moss_image",
         label="MOSS-Image",
         folder="moss_image",
+        lora_folder="moss_image/lora",
         default_steps=50,
         default_cfg=3.0,
         dimension_multiple=16,
@@ -397,7 +407,10 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     ),
 }
 
-SLOT_FOLDERS = sorted({slot.folder for arch in ARCHITECTURES.values() for slot in arch.slots})
+SLOT_FOLDERS = sorted(
+    {slot.folder for arch in ARCHITECTURES.values() for slot in arch.slots}
+    | {arch.lora_folder for arch in ARCHITECTURES.values()}
+)
 
 
 def ensure_model_dirs() -> None:
@@ -465,6 +478,14 @@ def _component_target(folder: str, relpath: str) -> tuple[str, Path]:
     if not target.is_relative_to(base):
         raise ValueError(f"component path escapes {folder}: {relpath}")
     return clean, target
+
+
+def resolve_lora(architecture: ArchitectureId, relpath: str) -> Path:
+    folder = ARCHITECTURES[architecture].lora_folder
+    clean, target = _component_target(folder, relpath)
+    if not target.is_file():
+        raise FileNotFoundError(f"LoRA not found in {folder}: {clean}")
+    return target
 
 
 def find_default_source(

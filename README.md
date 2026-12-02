@@ -160,10 +160,14 @@ setup.bat --no-triton
 
 | 架構 | 目錄 | 元件資料夾 |
 | --- | --- | --- |
-| **SDXL** | `data/models/sdxl/` | `checkpoint/`（單檔 checkpoint）、`vae/`（選填） |
-| **SDXL (Split)** | `data/models/sdxl/` | `unet/`、`text_encoder/`（CLIP-L）、`text_encoder_2/`（CLIP-G）、`vae/`（與 SDXL 共用目錄） |
-| **Anima** | `data/models/anima/` | `transformer/`、`text_encoder/`（Qwen3-0.6B）、`vae/`（Qwen-Image VAE） |
-| **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE） |
+| **SDXL** | `data/models/sdxl/` | `checkpoint/`（單檔 checkpoint）、`vae/`（選填）、`lora/` |
+| **SDXL (Split)** | `data/models/sdxl/` | `unet/`、`text_encoder/`（CLIP-L）、`text_encoder_2/`（CLIP-G）、`vae/`、`lora/`（與 SDXL 共用目錄） |
+| **Anima** | `data/models/anima/` | `transformer/`、`text_encoder/`（Qwen3-0.6B）、`vae/`（Qwen-Image VAE）、`lora/` |
+| **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE）、`lora/` |
+
+## LoRA
+
+把 LoRA `.safetensors`（kohya、ComfyUI、diffusers / peft 格式）放進架構的 `lora/` 資料夾，在 Generation 分頁的 LoRA 清單加入並調整強度即可。只調強度不會重新載入模型；新增或移除 LoRA 檔案會重新載入。量化 checkpoint 也能套用 LoRA：LoRA 另外以 bf16 / fp16 計算後疊加，不會改動量化權重。
 
 ## 量化模型
 

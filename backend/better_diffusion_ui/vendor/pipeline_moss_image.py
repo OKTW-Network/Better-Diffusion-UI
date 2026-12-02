@@ -46,6 +46,7 @@ from diffusers import AutoencoderKLFlux2, DiffusionPipeline, FlowMatchEulerDiscr
 from diffusers.schedulers.scheduling_utils import SchedulerMixin  # Required by custom-component discovery.
 from diffusers.configuration_utils import ConfigMixin, register_to_config
 from diffusers.image_processor import VaeImageProcessor
+from diffusers.loaders import PeftAdapterMixin
 from diffusers.models.modeling_utils import ModelMixin
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
@@ -186,7 +187,7 @@ class _RoPE(nn.Module):
         return torch.cat((phase.sin(), phase.cos()), -2).flatten(-2).unsqueeze(0)
 
 
-class MOSSImageTransformer(ModelMixin, ConfigMixin):
+class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
     """MOSSImage DiT with training-compatible state-dict names and SDPA attention.
 
     Each sample is evaluated at its true text length, including text refinement;

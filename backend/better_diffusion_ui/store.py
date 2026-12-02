@@ -21,6 +21,7 @@ class ImageMeta(models.SamplingOptions):
     model: str
     architecture: models.ArchitectureId
     components: dict[str, str]
+    loras: list[models.LoraRef] = []
     prompt: str
     negative_prompt: str
     width: int
@@ -42,7 +43,7 @@ def path_of(image_id: str) -> Path | None:
 
 
 def a1111_parameters(m: ImageMeta) -> str:
-    lines = [m.prompt]
+    lines = [m.prompt + "".join(f" <lora:{Path(lora.file).stem}:{lora.weight}>" for lora in m.loras)]
     if m.negative_prompt:
         lines.append(f"Negative prompt: {m.negative_prompt}")
     summary = f"Steps: {m.steps}, Sampler: {m.sampler}, "
