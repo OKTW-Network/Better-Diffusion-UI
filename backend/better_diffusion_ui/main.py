@@ -75,6 +75,14 @@ def rotate_log(path: Path) -> None:
         path.replace(path.with_name("previous.log"))
 
 
+def skip_health_check(record: logging.LogRecord) -> bool:
+    """Drop successful /api/health polls from the access log; failures still show."""
+    args = record.args
+    return not (
+        isinstance(args, tuple) and len(args) == 5 and args[2].split("?")[0] == "/api/health" and args[4] < 400
+    )
+
+
 def build_log_config() -> dict:
     """Return Uvicorn's logging config extended to cover the app logger and the log file."""
     from uvicorn.config import LOGGING_CONFIG
@@ -94,6 +102,7 @@ def build_log_config() -> dict:
     }
     for logger in ("better_diffusion_ui", "uvicorn", "uvicorn.access"):
         config["loggers"][logger]["handlers"].append("file")
+    config["loggers"]["uvicorn.access"]["filters"] = [skip_health_check]
     return config
 
 

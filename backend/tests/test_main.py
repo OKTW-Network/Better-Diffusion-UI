@@ -19,6 +19,19 @@ def test_rotate_log_keeps_only_previous_run(tmp_path):
     assert (log.parent / "previous.log").read_text() == "run 2"
 
 
+def test_access_log_hides_only_successful_health_checks():
+    import logging
+
+    def logged(path: str, status: int) -> bool:
+        args = ("1.2.3.4:5", "GET", path, "1.1", status)
+        return main.skip_health_check(logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s", args, None))
+
+    assert not logged("/api/health", 200)
+    assert not logged("/api/health?x=1", 200)
+    assert logged("/api/health", 500)
+    assert logged("/api/jobs", 200)
+
+
 def test_ctrl_c_cancels_jobs_and_exits_cleanly(monkeypatch):
     job = jobs.Job(id="j1", params=engine.GenerateParams(architecture="sdxl", prompt="x"), status="running")
     monkeypatch.setattr(jobs, "jobs", {job.id: job})
