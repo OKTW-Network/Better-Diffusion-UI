@@ -310,8 +310,8 @@ def _generate(
 
     with (
         torch.inference_mode(),
-        _tunable_op(s.tunable_op and torch.cuda.is_available(), p),
-        _compile_and_tuning_status(on_status) if on_status else contextlib.nullcontext(),
+        _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
+        _compile_and_tuning_status(on_status, cancelled) if on_status else contextlib.nullcontext(),
     ):
         return pipe.generate(
             p,
@@ -325,12 +325,18 @@ def _generate(
 
 
 @contextlib.contextmanager
-def _compile_and_tuning_status(on_status: models.OnStatus):
-    """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts."""
+def _compile_and_tuning_status(on_status: models.OnStatus, cancelled: Callable[[], bool]):
+    """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts.
+
+    Both run inside the first denoiser forward, before any scheduler.step checks for cancellation: abort at the next
+    graph compile, and stop tuning so the remaining GEMMs run untuned until that check.
+    """
     compiles = 0
 
     def on_compile(_args) -> None:
         nonlocal compiles
+        if cancelled():
+            raise InterruptedError("cancelled")
         compiles += 1
         on_status("Compiling with torch.compile", f"{compiles} graphs")
 
@@ -341,6 +347,9 @@ def _compile_and_tuning_status(on_status: models.OnStatus):
     def poll(baseline: int) -> None:
         last = baseline
         while not stop.wait(1):
+            if cancelled():
+                tunable.tuning_enable(False)
+                return
             if (n := len(tunable.get_results())) != last:
                 last = n
                 on_status("Tuning GEMMs with TunableOp", f"{n - baseline} tuned")
@@ -362,8 +371,9 @@ def _compile_and_tuning_status(on_status: models.OnStatus):
 _tuned: set[tuple] = set()
 
 
-def _tunable_op(enabled: bool, p: GenerateParams) -> contextlib.AbstractContextManager:
-    """Configure TunableOp (CUDA/ROCm only) and return the context to run the generation in.
+@contextlib.contextmanager
+def _tunable_op(enabled: bool, p: GenerateParams, cancelled: Callable[[], bool]):
+    """Configure TunableOp (CUDA/ROCm only) and run the generation in its context.
 
     Prompt length changes the token dim (M) of text GEMMs, and with joint attention of the whole
     transformer, so exact-shape tuning would re-benchmark on every new prompt. Tune only on the first
@@ -373,7 +383,8 @@ def _tunable_op(enabled: bool, p: GenerateParams) -> contextlib.AbstractContextM
     if torch.cuda.is_available():
         torch.cuda.tunable.enable(enabled)
     if not enabled:
-        return contextlib.nullcontext()
+        yield
+        return
     tunable = torch.cuda.tunable
     # results are read on first use and appended as each GEMM is tuned. One file per validator set (torch, BLAS,
     # GPU arch): on a mismatch TunableOp skips loading the file yet still appends under the old header, so a torch
@@ -383,7 +394,13 @@ def _tunable_op(enabled: bool, p: GenerateParams) -> contextlib.AbstractContextM
     tag = hashlib.sha1(repr(sorted(tunable.get_validators())).encode()).hexdigest()[:8]
     tunable.set_filename(str(folder / f"results_{tag}.csv"), insert_device_ordinal=True)
     key = (_loaded_key, p.width, p.height)
-    tunable.tuning_enable(key not in _tuned)
+    fresh = key not in _tuned
+    tunable.tuning_enable(fresh)
     _tuned.add(key)
     tunable.wildcard_fallback_enable(True)
-    return tunable.dynamic_dims_mask(M=True)
+    try:
+        with tunable.dynamic_dims_mask(M=True):
+            yield
+    finally:
+        if fresh and cancelled():  # tuning was cut short; tune this size again next run
+            _tuned.discard(key)

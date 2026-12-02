@@ -336,22 +336,31 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
         monkeypatch.setattr(tunable, name, lambda v, name=name: calls.append((name, v)))
     monkeypatch.setattr(tunable, "set_filename", lambda *_a, **_k: None)
     monkeypatch.setattr(tunable, "get_validators", lambda: (("PT_VERSION", "2.15.0"),))
-    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: kw)
+    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: calls.append(("mask", kw)) or contextlib.nullcontext())
     monkeypatch.setattr(engine, "_tuned", set())
     monkeypatch.setattr(engine, "_loaded_key", ("sdxl",))
     monkeypatch.setattr(engine, "DATA", tmp_path)
 
+    def run(p, cancelled=False):
+        calls.clear()
+        with engine._tunable_op(True, p, lambda: cancelled):
+            pass
+
     p = engine.GenerateParams(prompt="cat")
-    assert engine._tunable_op(True, p) == {"M": True}
-    assert ("tuning_enable", True) in calls
-    calls.clear()
-    engine._tunable_op(True, p.model_copy(update={"prompt": "a much longer prompt"}))
+    run(p)
+    assert ("tuning_enable", True) in calls and ("mask", {"M": True}) in calls
+    run(p.model_copy(update={"prompt": "a much longer prompt"}))
     assert ("tuning_enable", False) in calls
-    calls.clear()
-    engine._tunable_op(True, p.model_copy(update={"width": 768}))
+    run(p.model_copy(update={"width": 768}), cancelled=True)
     assert ("tuning_enable", True) in calls
+    run(p.model_copy(update={"width": 768}))
+    assert ("tuning_enable", True) in calls  # the cancelled run's tuning was incomplete
+    run(p.model_copy(update={"width": 768}), cancelled=True)
+    run(p.model_copy(update={"width": 768}))
+    assert ("tuning_enable", False) in calls  # cancelling an already-tuned size keeps its tuning
     calls.clear()
-    assert isinstance(engine._tunable_op(False, p), contextlib.nullcontext)
+    with engine._tunable_op(False, p, lambda: False):
+        pass
     assert calls == [("enable", False)]
 
 
@@ -367,7 +376,7 @@ def test_generate_runs_on_loaded_gpu_with_tunable_op(monkeypatch):
     monkeypatch.setattr(engine, "_device", lambda: "cuda:1")  # GPU setting changed while the model loaded
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True, cpu_rng=False))
-    monkeypatch.setattr(engine, "_tunable_op", lambda enabled, p: tunable.append(enabled) or contextlib.nullcontext())
+    monkeypatch.setattr(engine, "_tunable_op", lambda enabled, p, _cancelled: tunable.append(enabled) or contextlib.nullcontext())
 
     engine._generate(engine.GenerateParams(prompt="cat"), lambda _: None, lambda: False, None, None, None, None)
 
@@ -382,13 +391,14 @@ def test_tunable_op_keeps_a_results_file_per_validator_set(monkeypatch, tmp_path
     for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
         monkeypatch.setattr(tunable, name, lambda _v: None)
     monkeypatch.setattr(tunable, "set_filename", lambda f, **_k: files.append(f))
-    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: kw)
+    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **_kw: contextlib.nullcontext())
     monkeypatch.setattr(engine, "DATA", tmp_path)
     p = engine.GenerateParams(prompt="cat")
 
     for version in ("2.15.0", "2.15.0", "2.16.0"):
         monkeypatch.setattr(tunable, "get_validators", lambda v=version: (("PT_VERSION", v),))
-        engine._tunable_op(True, p)
+        with engine._tunable_op(True, p, lambda: False):
+            pass
     assert files[0] == files[1] != files[2]
     assert all(os.path.dirname(f) == str(tmp_path / "tunableop") for f in files)
     assert (tmp_path / "tunableop").is_dir()
