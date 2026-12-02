@@ -103,16 +103,30 @@ const pickSamplingOptions = (m: ImageMeta) =>
     (typeof SAMPLING_OPTION_KEYS)[number]
   >
 
+function archDefaults(arch: ArchitectureInfo, p: GenerateParams) {
+  return {
+    architecture: arch.id,
+    steps: arch.default_steps,
+    cfg: arch.default_cfg,
+    sampler: arch.default_sampler ?? null,
+    scheduler: null,
+    ...RESET_SAMPLING_OPTIONS,
+    width: clampDimension(p.width, arch.dimension_multiple),
+    height: clampDimension(p.height, arch.dimension_multiple),
+  }
+}
+
 function defaultComponentForSlot(
   slot: ArchitectureInfo['slots'][number],
   files: ModelsCatalog['files'] | undefined,
 ): string | undefined {
   const localFiles = files?.[slot.folder] ?? []
   const defaults = slot.default_files ?? []
-  if (slot.key === 'checkpoint') {
-    return localFiles[0] ?? defaults[0]
+  const localDefault = defaults.find((f) => localFiles.includes(f))
+  if (slot.key === 'checkpoint' || slot.key === 'diffusion_model') {
+    return localDefault ?? localFiles[0] ?? defaults[0]
   }
-  return defaults.find((f) => localFiles.includes(f)) ?? defaults[0] ?? localFiles[0]
+  return localDefault ?? defaults[0] ?? localFiles[0]
 }
 
 type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
@@ -460,18 +474,7 @@ export default function App() {
           if (picked) nextComponents[slot.key] = picked
         }
       }
-      return {
-        ...p,
-        architecture: arch.id,
-        components: nextComponents,
-        steps: arch.default_steps,
-        cfg: arch.default_cfg,
-        sampler: arch.default_sampler ?? null,
-        scheduler: null,
-        ...RESET_SAMPLING_OPTIONS,
-        width: clampDimension(p.width, arch.dimension_multiple),
-        height: clampDimension(p.height, arch.dimension_multiple),
-      }
+      return { ...p, ...archDefaults(arch, p), components: nextComponents }
     })
   }
 
@@ -492,18 +495,18 @@ export default function App() {
 
   function applyModel(m: ImageMeta) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
+    if (!targetArch) return
     setParams((p) => {
-      // options such as shift have per-architecture defaults, so drop them when the architecture changes
-      const options = p.architecture === m.architecture ? {} : RESET_SAMPLING_OPTIONS
-      const prediction = p.architecture === m.architecture ? p.prediction : null
-      const sampler = resolveSamplerForArch(p.sampler, targetArch, prediction)
+      if (p.architecture !== m.architecture) {
+        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components } }
+      }
+      const sampler = resolveSamplerForArch(p.sampler, targetArch, p.prediction)
       return {
         ...p,
-        ...options,
         architecture: m.architecture,
         components: { ...m.components },
         sampler,
-        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, prediction),
+        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, p.prediction),
       }
     })
     triggerFeedback('model')
