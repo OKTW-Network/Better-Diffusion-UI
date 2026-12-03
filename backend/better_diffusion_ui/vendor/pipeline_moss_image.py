@@ -1,5 +1,8 @@
 """MOSSImage modeling and text-to-image pipeline (no Motor/TorchTitan imports).
 
+Adapted from OpenMOSS-Team/MOSS-Image-SFT pipeline_moss_image.py (Apache-2.0),
+modified by Better Diffusion UI.
+
 Dependencies: torch>=2.9, diffusers>=0.38, transformers>=5.3, safetensors,
 accelerate, Pillow. Copy this file anywhere and import it normally.
 
@@ -13,10 +16,10 @@ accelerate, Pillow. Copy this file anywhere and import it normally.
     pipe("A cat", generator=torch.Generator("cuda").manual_seed(42)).images[0].save("cat.png")
 
 Default guidance uses CFG 3 and skips block 22 only in the negative branch
-(zero-based main DiT block indices; two forwards per sampling step):
+(zero-based main DiT block indices; two branches per sampling step, packed into one DiT forward):
     pipe("A cat", guidance_scale=3.0, uncond_skip_layers=[22])
     pipe("A cat", uncond_skip_layers=[])  # disable negative-branch skipping
-Optional additional positive-branch SLG adds a third forward:
+Optional additional positive-branch SLG adds a third branch:
     pipe("A cat", slg_layers=[24], slg_scale=3.0)
 The additional SLG layer/scale above illustrates the API, not a quality-tuned setting.
 
@@ -83,12 +86,17 @@ def _rotate(x, rope):
     return x * cos + torch.cat((-b, a), -1) * sin
 
 
-def _attention(q, k, v, rope, heads):
+def _attention(q, k, v, rope, heads, lengths=None):
     shape = (*q.shape[:2], heads, q.shape[-1] // heads)
-    q = _rotate(q.reshape(shape), rope).transpose(1, 2)
-    k = _rotate(k.reshape(shape), rope).transpose(1, 2)
+    q = _rotate(q.reshape(shape), rope).transpose(1, 2).to(v.dtype)
+    k = _rotate(k.reshape(shape), rope).transpose(1, 2).to(v.dtype)
     v = v.reshape(shape).transpose(1, 2)
-    return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
+    if lengths is None or len(lengths) == 1:
+        out = F.scaled_dot_product_attention(q, k, v)
+    else:  # packed samples attend only within their own segment
+        out = torch.cat([F.scaled_dot_product_attention(*segment) for segment in zip(
+            q.split(lengths, 2), k.split(lengths, 2), v.split(lengths, 2))], 2)
+    return out.transpose(1, 2).flatten(2)
 
 
 class _TextBlock(nn.Module):
@@ -136,14 +144,14 @@ class _Block(nn.Module):
         self.proj['ffn_up_gate'] = nn.Linear(dim, 2 * ffn_dim, bias=False)
         self.proj['ffn_down'] = nn.Linear(ffn_dim, dim, bias=False)
 
-    def forward(self, x, rope, modulation):
+    def forward(self, x, rope, modulation, lengths=None):
         shift_a, scale_a, gate_a, shift_f, scale_f, gate_f = modulation.unbind(1)
         y = self.norm1(x) * (1 + scale_a[:, None]) + shift_a[:, None]
         dtype = self.proj['q'].weight.dtype
         y = y.to(dtype)
         q = self.q_norm(self.proj['q'](y).unflatten(-1, (self.heads, -1))).flatten(2)
         k = self.k_norm(self.proj['k'](y).unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads)) * gate_a[:, None]
+        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads, lengths)) * gate_a[:, None]
         y = self.norm2(x) * (1 + scale_f[:, None]) + shift_f[:, None]
         hidden, gate = self.proj['ffn_up_gate'](y.to(dtype)).chunk(2, -1)
         return x + self.proj['ffn_down'](_situ(hidden, gate)) * gate_f[:, None]
@@ -218,7 +226,8 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         return self.load_state_dict(state_dict, strict=True)
 
     def forward(self, hidden_states, timestep, encoder_hidden_states,
-                encoder_attention_mask=None, return_dict=True, skip_layers=None):
+                encoder_attention_mask=None, return_dict=True, skip_layers=None, sample_skip_layers=None):
+        """sample_skip_layers optionally gives each sample its own skip_layers."""
         skip_layers = _validate_skip_layers(skip_layers, len(self.layers))
         if hidden_states.ndim != 4 or hidden_states.shape[1] != self.config.latent_channels:
             raise ValueError('hidden_states must be [B, latent_channels, H, W].')
@@ -230,7 +239,15 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
             mask = torch.ones(encoder_hidden_states.shape[:2], dtype=torch.bool, device=hidden_states.device)
         if mask.shape != encoder_hidden_states.shape[:2] or not torch.all((mask == 0) | (mask == 1)):
             raise ValueError('encoder_attention_mask must be a binary [B, S] mask.')
+        if sample_skip_layers is None:
+            skips = [skip_layers] * batch
+        elif len(sample_skip_layers) != batch:
+            raise ValueError('sample_skip_layers needs one entry per sample.')
+        else:
+            skips = [_validate_skip_layers(s, len(self.layers), 'sample_skip_layers') for s in sample_skip_layers]
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
+        # A shared timestep gives all samples the same modulation, so they run as one packed token sequence.
+        groups = [range(batch)] if times.numel() == 1 else [[index] for index in range(batch)]
         times = times.expand(batch)
         # Training computes the sinusoid in float64 and feeds float32 into its MLP.
         half = self.config.freq_dim // 2
@@ -240,24 +257,40 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         time = self.time_embedding(embedding.to(self.time_embedding[0].weight.dtype)).float()
         mod = self.shared_block_modulation(time.to(self.shared_block_modulation.weight.dtype)).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self.video_head_modulation.weight.dtype)).view(batch, 2, -1)
+        pixels = height * width
         outputs = []
-        for index in range(batch):
-            context = encoder_hidden_states[index:index + 1, mask[index].bool()]
-            if context.shape[1] == 0:
-                raise ValueError('Each sample needs at least one valid text token.')
-            video = hidden_states[index:index + 1].flatten(2).transpose(1, 2)
-            video = self.video_embedder(video.to(self.video_embedder.weight.dtype).contiguous())
-            # Match the reference activation dtype under fp32 weights + autocast.
-            rope = self.rope(height, width, context.shape[1], hidden_states.device).to(video.dtype)
-            text = self.text_embedder(context, rope[:, height * width:])
-            x = torch.cat((video, text), 1)
+        for group in groups:
+            tokens, ropes = [], []
+            for index in group:
+                context = encoder_hidden_states[index:index + 1, mask[index].bool()]
+                if context.shape[1] == 0:
+                    raise ValueError('Each sample needs at least one valid text token.')
+                video = hidden_states[index:index + 1].flatten(2).transpose(1, 2)
+                video = self.video_embedder(video.to(self.video_embedder.weight.dtype).contiguous())
+                # Match the reference activation dtype under fp32 weights + autocast.
+                rope = self.rope(height, width, context.shape[1], hidden_states.device).to(video.dtype)
+                tokens.append(torch.cat((video, self.text_embedder(context, rope[:, pixels:])), 1))
+                ropes.append(rope)
+            lengths = [t.shape[1] for t in tokens]
+            x, rope = torch.cat(tokens, 1), torch.cat(ropes, 1)
+            modulation = mod[group[0]:group[0] + 1]
             for layer_index, layer in enumerate(self.layers):
-                if layer_index not in skip_layers:
-                    x = layer(x, rope, mod[index:index + 1])
-            x = self.final_norm_video(x[:, :height * width].to(self.final_norm_video.weight.dtype))
-            x = x * (1 + head[index:index + 1, 1, None]) + head[index:index + 1, 0, None]
-            x = self.final_linear_video(x.to(self.final_linear_video.weight.dtype))
-            outputs.append(x.transpose(1, 2).reshape(1, -1, height, width))
+                active = [j for j, index in enumerate(group) if layer_index not in skips[index]]
+                if len(active) == len(group):
+                    x = layer(x, rope, modulation, lengths)
+                elif active:
+                    segments, rope_segments = list(x.split(lengths, 1)), rope.split(lengths, 1)
+                    active_lengths = [lengths[j] for j in active]
+                    out = layer(torch.cat([segments[j] for j in active], 1),
+                                torch.cat([rope_segments[j] for j in active], 1), modulation, active_lengths)
+                    for j, segment in zip(active, out.split(active_lengths, 1)):
+                        segments[j] = segment
+                    x = torch.cat(segments, 1)
+            for index, sample in zip(group, x.split(lengths, 1)):
+                sample = self.final_norm_video(sample[:, :pixels].to(self.final_norm_video.weight.dtype))
+                sample = sample * (1 + head[index:index + 1, 1, None]) + head[index:index + 1, 0, None]
+                sample = self.final_linear_video(sample.to(self.final_linear_video.weight.dtype))
+                outputs.append(sample.transpose(1, 2).reshape(1, -1, height, width))
         sample = torch.cat(outputs)
         return Transformer2DModelOutput(sample=sample) if return_dict else (sample,)
 
@@ -336,6 +369,15 @@ class MOSSImagePipeline(DiffusionPipeline):
             mask[index, :row.shape[0]] = True
         return embeds, mask
 
+    def _predict(self, latents, timestep, branches):
+        """One DiT forward for all guidance branches, so offloaded weights stream in once per step."""
+        length = max(embeds.shape[1] for embeds, _, _ in branches)
+        embeds = torch.cat([F.pad(e, (0, 0, 0, length - e.shape[1])) for e, _, _ in branches])
+        mask = torch.cat([F.pad(m, (0, length - m.shape[1])) for _, m, _ in branches])
+        skips = [skip for e, _, skip in branches for _ in range(e.shape[0])]
+        return self.transformer(latents.repeat(len(branches), 1, 1, 1), timestep, embeds, mask,
+                                sample_skip_layers=skips).sample
+
     @torch.no_grad()
     def __call__(self, prompt=None, *, height=1024, width=1024, num_inference_steps=50,
                  guidance_scale=3.0, negative_prompt='', num_images_per_prompt=1,
@@ -347,18 +389,18 @@ class MOSSImagePipeline(DiffusionPipeline):
         """Generate images with optional full-block skipping (zero-based indices).
 
         uncond_skip_layers defaults to (22,) and replaces CFG's negative-prompt
-        prediction with a skipped-block prediction, retaining two forwards per
+        prediction with a skipped-block prediction, retaining two branches per
         step. Pass None or an empty sequence to disable skipping. slg_layers
-        adds a skipped positive-prompt forward and the fp32 correction
+        adds a skipped positive-prompt branch and the fp32 correction
         slg_scale * (cond - cond_skip) to CFG. With guidance_scale=1, active
         SLG uses cond_skip + slg_scale * (cond - cond_skip), matching Diffusers'
-        default SkipLayerGuidance formulation, with two forwards and no negative
+        default SkipLayerGuidance formulation, with two branches and no negative
         branch. Both options can combine. slg_scale=1 then gives normal cond.
         Both uncond skipping and SLG are active where
         slg_start <= step_index / num_steps < slg_stop;
         the interval follows denoising order, from initial noise to final image.
         Outside it, inference uses normal CFG without skipping.
-        slg_scale=0 or empty slg_layers disables the additional forward.
+        slg_scale=0 or empty slg_layers disables the additional branch.
         """
         uncond_skip_layers = _validate_skip_layers(
             uncond_skip_layers, len(self.transformer.layers), 'uncond_skip_layers')
@@ -409,17 +451,21 @@ class MOSSImagePipeline(DiffusionPipeline):
         num_steps = len(self.scheduler.timesteps)
         for step_index, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             skip_active = slg_start <= step_index / num_steps < slg_stop
+            branches = [(positive, positive_mask, ())]
+            if do_cfg:
+                branches.append((negative, negative_mask, uncond_skip_layers if skip_active else ()))
+            use_slg = slg_layers and slg_scale > 0 and skip_active
+            if use_slg:
+                branches.append((positive, positive_mask, slg_layers))
             # CFG must combine fp32 predictions, even when the DiT runs in bf16.
             # Converting only the combined velocity would preserve rounding errors.
-            prediction = self.transformer(latents, timestep, positive, positive_mask).sample.float()
-            conditional = prediction
+            predictions = self._predict(latents, timestep, branches).float().chunk(len(branches))
+            prediction = conditional = predictions[0]
             if do_cfg:
-                skip_kwargs = {'skip_layers': uncond_skip_layers} if uncond_skip_layers and skip_active else {}
-                uncond = self.transformer(latents, timestep, negative, negative_mask, **skip_kwargs).sample.float()
+                uncond = predictions[1]
                 prediction = uncond + guidance_scale * (prediction - uncond)
-            if slg_layers and slg_scale > 0 and skip_active:
-                skipped = self.transformer(
-                    latents, timestep, positive, positive_mask, skip_layers=slg_layers).sample.float()
+            if use_slg:
+                skipped = predictions[-1]
                 if not do_cfg:
                     prediction = skipped
                 prediction = prediction + slg_scale * (conditional - skipped)
