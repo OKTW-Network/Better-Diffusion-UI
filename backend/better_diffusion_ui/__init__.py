@@ -14,6 +14,10 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 # the user DB (~/.miopen), so turn off both lookups instead of letting them fail with a warning every run
 os.environ.setdefault("MIOPEN_DEBUG_DISABLE_SYSTEM_DB", "1")
 os.environ.setdefault("MIOPEN_DEBUG_LGBM_PCFG", "0")
+# The Windows HIP runtime keeps freed memory for reuse (~2 GB on a 16 GB card), including blocks Windows moved to shared
+# memory while VRAM was full; after offloading the text encoder, the DiT reuses them and runs ~4x slower. PyTorch's
+# caching allocator already reuses memory, so turn this cache off.
+os.environ.setdefault("GPU_MAX_RESOURCE_CACHE_SIZE", "0")
 # Triton 3.9 warns when this is unset; adopt the 3.10 default (fusion off) now
 os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "0")
 
