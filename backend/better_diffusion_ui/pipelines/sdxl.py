@@ -377,7 +377,14 @@ class SDXLRunner:
     ) -> tuple[Image.Image, str]:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
-        self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
+        self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
+        step = scheduler.step
+
+        def waiting_step(*args, **kwargs):
+            common.wait_device(self.device)  # see track_scheduler_steps
+            return step(*args, **kwargs)
+
+        scheduler.step = waiting_step
 
         tracker = common.StepTracker(
             p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps

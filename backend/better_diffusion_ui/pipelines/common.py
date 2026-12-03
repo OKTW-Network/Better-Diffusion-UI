@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -171,6 +172,16 @@ def sync_device(device: str | torch.device | None) -> None:
         torch.xpu.synchronize()
 
 
+def wait_device(device: str | torch.device | None) -> None:
+    """Sleep until queued GPU kernels have completed; synchronize() would spin a CPU core meanwhile."""
+    if not device or torch.device(device).type not in ("cuda", "xpu"):
+        return
+    done = torch.Event(torch.device(device))
+    done.record()
+    while not done.query():
+        time.sleep(0.001)
+
+
 class StepTracker:
     """Map scheduler step callbacks to normalized denoising steps and post-denoise status."""
 
@@ -238,6 +249,7 @@ def track_scheduler_steps(
     def step_wrapper(*args, **kwargs):
         if cancelled():
             raise InterruptedError("cancelled")
+        wait_device(device)  # else the step's first GPU->CPU or pageable copy spin-waits for the whole model call
         result = orig_step(*args, **kwargs)
         sync_device(device)
         if cancelled():
