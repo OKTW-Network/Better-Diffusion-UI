@@ -21,8 +21,8 @@ def test_preview_decoders_map_pipeline_latents_to_images(arch, latent_shape, ima
     spec = preview.SPECS[arch]
     decode = preview._make(spec, spec.build().eval())
     image = decode(torch.randn(latent_shape))
-    assert image.shape == (3, *image_hw)
-    assert 0 <= image.min() and image.max() <= 1
+    assert image.shape == (*image_hw, 3)
+    assert image.dtype == torch.uint8
 
     url = preview.to_data_url(image)
     assert url.startswith("data:image/jpeg;base64,")

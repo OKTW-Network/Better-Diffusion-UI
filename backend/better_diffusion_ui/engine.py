@@ -3,9 +3,12 @@
 import contextlib
 import gc
 import hashlib
+import logging
 import os
 import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import torch
 from PIL import Image
@@ -13,6 +16,8 @@ from torch._dynamo.callback import callback_handler
 from pydantic import BaseModel, Field, model_validator
 
 from . import DATA, model_downloads, models, pipelines, preview, settings
+
+log = logging.getLogger(__name__)
 
 def _pin_triton_backend() -> None:
     # Triton refuses to pick when several backends report a GPU (e.g. Intel + NVIDIA under WSL2: "2 active drivers")
@@ -313,24 +318,44 @@ def _generate(
     if on_status:
         on_status("Preparing")
 
-    def on_latents(latents: torch.Tensor | None) -> None:
-        if decode is not None and on_preview is not None and latents is not None:
-            on_preview(preview.to_data_url(decode(latents)))
+    previews = ThreadPoolExecutor(1, "preview") if decode is not None and on_preview is not None else None
+    pending: Future | None = None
 
-    with (
-        torch.inference_mode(),
-        _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
-        _compile_and_tuning_status(on_status, cancelled) if on_status else contextlib.nullcontext(),
-    ):
-        return pipe.generate(
-            p,
-            on_step,
-            cancelled,
-            on_status=on_status,
-            on_total_steps=on_total_steps,
-            on_latents=on_latents,
-            rng_device="cpu" if s.cpu_rng else device,
-        )
+    def publish(image: torch.Tensor, copied: torch.Event) -> None:
+        try:
+            while not copied.query():  # synchronize() spin-waits a whole CPU core (torch.Event ignores blocking=True)
+                time.sleep(0.005)
+            on_preview(preview.to_data_url(image))  # type: ignore[misc]
+        except Exception:  # a broken preview must never fail the generation itself
+            log.exception("preview failed")
+
+    def on_latents(latents: torch.Tensor | None) -> None:
+        nonlocal pending
+        if previews is None or latents is None or (pending is not None and not pending.done()):
+            return  # previous preview still encoding: skip this step's instead of stalling the denoiser
+        image = decode(latents).to("cpu", non_blocking=True)  # type: ignore[misc]
+        copied = torch.Event(latents.device)
+        copied.record()
+        pending = previews.submit(publish, image, copied)
+
+    try:
+        with (
+            torch.inference_mode(),
+            _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
+            _compile_and_tuning_status(on_status, cancelled) if on_status else contextlib.nullcontext(),
+        ):
+            return pipe.generate(
+                p,
+                on_step,
+                cancelled,
+                on_status=on_status,
+                on_total_steps=on_total_steps,
+                on_latents=on_latents,
+                rng_device="cpu" if s.cpu_rng else device,
+            )
+    finally:
+        if previews is not None:
+            previews.shutdown()  # jobs clears job.preview after we return; don't let a late preview land after that
 
 
 @contextlib.contextmanager

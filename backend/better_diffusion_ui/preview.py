@@ -164,7 +164,7 @@ _loaded: dict[tuple[str, str, torch.dtype], Callable[[torch.Tensor], torch.Tenso
 
 
 def _make(spec: _Spec, model: nn.Module) -> Callable[[torch.Tensor], torch.Tensor]:
-    """latents as the pipeline holds them -> [3, H, W] image in [0, 1], at most MAX_SIDE pixels."""
+    """latents as the pipeline holds them -> [H, W, 3] uint8 image, at most MAX_SIDE pixels."""
     param = next(model.parameters())
 
     @torch.inference_mode()
@@ -174,7 +174,8 @@ def _make(spec: _Spec, model: nn.Module) -> Callable[[torch.Tensor], torch.Tenso
         if max(x.shape[-2:]) > limit:
             scale = limit / max(x.shape[-2:])
             x = F.interpolate(x, size=(round(x.shape[-2] * scale), round(x.shape[-1] * scale)), mode="area")
-        return spec.decode(model, x)[0].clamp(0, 1)
+        # finish on the GPU: CPU torch ops wake OpenMP workers that then spin, ~8 cores busy at one preview per step
+        return spec.decode(model, x)[0].clamp(0, 1).mul(255).round().byte().permute(1, 2, 0).contiguous()
 
     return decode
 
@@ -206,8 +207,7 @@ def decoder(
 
 
 def to_data_url(image: torch.Tensor) -> str:
-    """[3, H, W] in [0, 1] -> JPEG data URL."""
-    arr = image.mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
+    """[H, W, 3] uint8 on the CPU -> JPEG data URL."""
     buf = io.BytesIO()
-    Image.fromarray(arr).save(buf, "JPEG", quality=85)
+    Image.fromarray(image.numpy()).save(buf, "JPEG", quality=85)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
