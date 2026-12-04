@@ -369,8 +369,6 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     if v_pred:
         if "rescale_betas_zero_snr" not in params:
             raise ValueError(f"{sampler} does not support v-prediction models")
-        if schedule in models.SDXL_NO_V_PRED_SCHEDULES:
-            raise ValueError(f"{schedule} schedule does not support v-prediction models")
         # shortcut: assumes v-prediction SDXL models use zero terminal SNR (NoobAI, Illustrious);
         # read the checkpoint's "ztsnr" key separately if a v-pred model without it shows up
         kwargs |= {"prediction_type": "v_prediction", "rescale_betas_zero_snr": True, "timestep_spacing": "trailing"}

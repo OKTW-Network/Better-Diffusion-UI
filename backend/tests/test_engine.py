@@ -784,7 +784,7 @@ def test_every_listed_sampler_and_schedule_runs():
     for name, schedules in models.SDXL_SAMPLERS.items():
         for schedule in schedules:
             for v_pred in (False, True):
-                if v_pred and (name in models.SDXL_NO_V_PRED_SAMPLERS or schedule in models.SDXL_NO_V_PRED_SCHEDULES):
+                if v_pred and name in models.SDXL_NO_V_PRED_SAMPLERS:
                     with pytest.raises(ValueError, match="does not support v-prediction"):
                         sdxl._make_scheduler(name, schedule, v_pred)
                     continue

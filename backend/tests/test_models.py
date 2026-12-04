@@ -89,11 +89,6 @@ def test_rejects_unsafe_paths_and_invalid_params():
     with pytest.raises(ValueError, match="does not support v-prediction"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Heun", prediction="v_prediction")
 
-    with pytest.raises(ValueError, match="does not support v-prediction"):
-        engine.GenerateParams(
-            architecture="sdxl", prompt="cat", sampler="Euler", scheduler="Beta", prediction="v_prediction"
-        )
-
     assert engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[41]).slg_layers == [41]
     with pytest.raises(ValueError, match="must be 0-41"):
         engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[42])

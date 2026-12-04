@@ -11,14 +11,8 @@ export function availableSamplers(
   return samplers.filter((s) => !unsupported.includes(s))
 }
 
-export function availableSchedules(
-  arch: ArchitectureInfo | undefined,
-  sampler: string | null | undefined,
-  prediction: string | null | undefined,
-): string[] {
-  const schedules = (sampler && arch?.schedulers?.[sampler]) || []
-  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_schedules ?? []) : []
-  return schedules.filter((s) => !unsupported.includes(s))
+export function availableSchedules(arch: ArchitectureInfo | undefined, sampler: string | null | undefined): string[] {
+  return (sampler && arch?.schedulers?.[sampler]) || []
 }
 
 const MAX_SEED = 2n ** 64n - 1n

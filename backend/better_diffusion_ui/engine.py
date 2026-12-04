@@ -154,8 +154,6 @@ class GenerateParams(models.SamplingOptions):
             raise ValueError("skip_layer_start must not exceed skip_layer_stop")
         if self.prediction == "v_prediction" and self.sampler in arch.v_pred_unsupported_samplers:
             raise ValueError(f"{self.sampler} does not support v-prediction models")
-        if self.prediction == "v_prediction" and self.scheduler in arch.v_pred_unsupported_schedules:
-            raise ValueError(f"{self.scheduler} schedule does not support v-prediction models")
         if arch.dit_layers is not None:
             for layer in (*(self.skip_layers or ()), *(self.slg_layers or ())):
                 if layer >= arch.dit_layers:
