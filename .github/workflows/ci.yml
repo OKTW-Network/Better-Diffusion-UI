@@ -48,6 +48,8 @@ jobs:
           cache: true
           require-lockfile: true
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
       - run: uv run --no-project scripts/package.py
       - uses: actions/upload-artifact@v7
         with:
