@@ -16,7 +16,7 @@ accelerate, Pillow. Copy this file anywhere and import it normally.
     pipe("A cat", generator=torch.Generator("cuda").manual_seed(42)).images[0].save("cat.png")
 
 Default guidance uses CFG 3 and skips block 22 only in the negative branch
-(zero-based main DiT block indices; two branches per sampling step, packed into one DiT forward):
+(zero-based main DiT block indices; two branches per sampling step, run through each DiT block together):
     pipe("A cat", guidance_scale=3.0, uncond_skip_layers=[22])
     pipe("A cat", uncond_skip_layers=[])  # disable negative-branch skipping
 Optional additional positive-branch SLG adds a third branch:
@@ -86,17 +86,12 @@ def _rotate(x, rope):
     return x * cos + torch.cat((-b, a), -1) * sin
 
 
-def _attention(q, k, v, rope, heads, lengths=None):
+def _attention(q, k, v, rope, heads):
     shape = (*q.shape[:2], heads, q.shape[-1] // heads)
-    q = _rotate(q.reshape(shape), rope).transpose(1, 2).to(v.dtype)
-    k = _rotate(k.reshape(shape), rope).transpose(1, 2).to(v.dtype)
+    q = _rotate(q.reshape(shape), rope).transpose(1, 2)
+    k = _rotate(k.reshape(shape), rope).transpose(1, 2)
     v = v.reshape(shape).transpose(1, 2)
-    if lengths is None or len(lengths) == 1:
-        out = F.scaled_dot_product_attention(q, k, v)
-    else:  # packed samples attend only within their own segment
-        out = torch.cat([F.scaled_dot_product_attention(*segment) for segment in zip(
-            q.split(lengths, 2), k.split(lengths, 2), v.split(lengths, 2))], 2)
-    return out.transpose(1, 2).flatten(2)
+    return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
 
 
 class _TextBlock(nn.Module):
@@ -110,7 +105,10 @@ class _TextBlock(nn.Module):
         self.ffn_gate, self.ffn_up = nn.Linear(dim, ffn_dim), nn.Linear(dim, ffn_dim)
         self.ffn_down = nn.Linear(ffn_dim, dim)
 
-    def forward(self, x, rope):
+    def forward(self, xs, ropes):
+        return [self._forward(x, rope) for x, rope in zip(xs, ropes)]
+
+    def _forward(self, x, rope):
         q, k, v = self.qkv(self.norm1(x)).chunk(3, -1)
         q = self.q_norm(q.unflatten(-1, (self.heads, -1))).flatten(2)
         k = self.k_norm(k.unflatten(-1, (self.heads, -1))).flatten(2)
@@ -125,11 +123,11 @@ class _TextProjection(nn.Module):
         self.proj = nn.Linear(text_dim, dim)
         self.blocks = nn.ModuleList([_TextBlock(dim, ffn_dim, heads) for _ in range(2)])
 
-    def forward(self, x, rope):
-        x = self.proj(x.to(self.proj.weight.dtype))
+    def forward(self, xs, ropes):
+        xs = [self.proj(x.to(self.proj.weight.dtype)) for x in xs]
         for block in self.blocks:
-            x = block(x, rope)
-        return x
+            xs = block(xs, ropes)
+        return xs
 
 
 class _Block(nn.Module):
@@ -144,14 +142,17 @@ class _Block(nn.Module):
         self.proj['ffn_up_gate'] = nn.Linear(dim, 2 * ffn_dim, bias=False)
         self.proj['ffn_down'] = nn.Linear(ffn_dim, dim, bias=False)
 
-    def forward(self, x, rope, modulation, lengths=None):
+    def forward(self, xs, ropes, modulations):
+        return [self._forward(*sample) for sample in zip(xs, ropes, modulations)]
+
+    def _forward(self, x, rope, modulation):
         shift_a, scale_a, gate_a, shift_f, scale_f, gate_f = modulation.unbind(1)
         y = self.norm1(x) * (1 + scale_a[:, None]) + shift_a[:, None]
         dtype = self.proj['q'].weight.dtype
         y = y.to(dtype)
         q = self.q_norm(self.proj['q'](y).unflatten(-1, (self.heads, -1))).flatten(2)
         k = self.k_norm(self.proj['k'](y).unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads, lengths)) * gate_a[:, None]
+        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads)) * gate_a[:, None]
         y = self.norm2(x) * (1 + scale_f[:, None]) + shift_f[:, None]
         hidden, gate = self.proj['ffn_up_gate'](y.to(dtype)).chunk(2, -1)
         return x + self.proj['ffn_down'](_situ(hidden, gate)) * gate_f[:, None]
@@ -227,7 +228,11 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
 
     def forward(self, hidden_states, timestep, encoder_hidden_states,
                 encoder_attention_mask=None, return_dict=True, skip_layers=None, sample_skip_layers=None):
-        """sample_skip_layers optionally gives each sample its own skip_layers."""
+        """sample_skip_layers optionally gives each sample its own skip_layers.
+
+        Each block runs every sample before the next block starts, so whole-block offload loads its
+        weights once per forward while activation memory stays at one sample's.
+        """
         skip_layers = _validate_skip_layers(skip_layers, len(self.layers))
         if hidden_states.ndim != 4 or hidden_states.shape[1] != self.config.latent_channels:
             raise ValueError('hidden_states must be [B, latent_channels, H, W].')
@@ -246,8 +251,6 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         else:
             skips = [_validate_skip_layers(s, len(self.layers), 'sample_skip_layers') for s in sample_skip_layers]
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
-        # A shared timestep gives all samples the same modulation, so they run as one packed token sequence.
-        groups = [range(batch)] if times.numel() == 1 else [[index] for index in range(batch)]
         times = times.expand(batch)
         # Training computes the sinusoid in float64 and feeds float32 into its MLP.
         half = self.config.freq_dim // 2
@@ -257,40 +260,31 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         time = self.time_embedding(embedding.to(self.time_embedding[0].weight.dtype)).float()
         mod = self.shared_block_modulation(time.to(self.shared_block_modulation.weight.dtype)).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self.video_head_modulation.weight.dtype)).view(batch, 2, -1)
-        pixels = height * width
+        videos, contexts, ropes = [], [], []
+        for index in range(batch):
+            context = encoder_hidden_states[index:index + 1, mask[index].bool()]
+            if context.shape[1] == 0:
+                raise ValueError('Each sample needs at least one valid text token.')
+            video = hidden_states[index:index + 1].flatten(2).transpose(1, 2)
+            videos.append(self.video_embedder(video.to(self.video_embedder.weight.dtype).contiguous()))
+            contexts.append(context)
+            # Match the reference activation dtype under fp32 weights + autocast.
+            ropes.append(self.rope(height, width, context.shape[1], hidden_states.device).to(videos[-1].dtype))
+        texts = self.text_embedder(contexts, [rope[:, height * width:] for rope in ropes])
+        xs = [torch.cat(pair, 1) for pair in zip(videos, texts)]
+        del videos, texts
+        mods = list(mod.split(1))
+        for layer_index, layer in enumerate(self.layers):
+            active = [index for index in range(batch) if layer_index not in skips[index]]
+            outs = layer([xs[i] for i in active], [ropes[i] for i in active], [mods[i] for i in active])
+            for index, x in zip(active, outs):
+                xs[index] = x
         outputs = []
-        for group in groups:
-            tokens, ropes = [], []
-            for index in group:
-                context = encoder_hidden_states[index:index + 1, mask[index].bool()]
-                if context.shape[1] == 0:
-                    raise ValueError('Each sample needs at least one valid text token.')
-                video = hidden_states[index:index + 1].flatten(2).transpose(1, 2)
-                video = self.video_embedder(video.to(self.video_embedder.weight.dtype).contiguous())
-                # Match the reference activation dtype under fp32 weights + autocast.
-                rope = self.rope(height, width, context.shape[1], hidden_states.device).to(video.dtype)
-                tokens.append(torch.cat((video, self.text_embedder(context, rope[:, pixels:])), 1))
-                ropes.append(rope)
-            lengths = [t.shape[1] for t in tokens]
-            x, rope = torch.cat(tokens, 1), torch.cat(ropes, 1)
-            modulation = mod[group[0]:group[0] + 1]
-            for layer_index, layer in enumerate(self.layers):
-                active = [j for j, index in enumerate(group) if layer_index not in skips[index]]
-                if len(active) == len(group):
-                    x = layer(x, rope, modulation, lengths)
-                elif active:
-                    segments, rope_segments = list(x.split(lengths, 1)), rope.split(lengths, 1)
-                    active_lengths = [lengths[j] for j in active]
-                    out = layer(torch.cat([segments[j] for j in active], 1),
-                                torch.cat([rope_segments[j] for j in active], 1), modulation, active_lengths)
-                    for j, segment in zip(active, out.split(active_lengths, 1)):
-                        segments[j] = segment
-                    x = torch.cat(segments, 1)
-            for index, sample in zip(group, x.split(lengths, 1)):
-                sample = self.final_norm_video(sample[:, :pixels].to(self.final_norm_video.weight.dtype))
-                sample = sample * (1 + head[index:index + 1, 1, None]) + head[index:index + 1, 0, None]
-                sample = self.final_linear_video(sample.to(self.final_linear_video.weight.dtype))
-                outputs.append(sample.transpose(1, 2).reshape(1, -1, height, width))
+        for index, x in enumerate(xs):
+            x = self.final_norm_video(x[:, :height * width].to(self.final_norm_video.weight.dtype))
+            x = x * (1 + head[index:index + 1, 1, None]) + head[index:index + 1, 0, None]
+            x = self.final_linear_video(x.to(self.final_linear_video.weight.dtype))
+            outputs.append(x.transpose(1, 2).reshape(1, -1, height, width))
         sample = torch.cat(outputs)
         return Transformer2DModelOutput(sample=sample) if return_dict else (sample,)
 

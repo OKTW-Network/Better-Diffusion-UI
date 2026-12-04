@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -133,6 +134,56 @@ def apply_group_offload(pipe: Any, device: torch.device) -> None:
         else:
             # leaf_level, since block_level only splits top-level ModuleLists and keeps CLIP / VAE whole
             apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)
+
+
+def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device) -> None:
+    """Offload each block whole to pinned RAM, copying block i + 1 in on a side stream while block i runs.
+
+    `blocks` is in execution order. Weights stay on the GPU for the block's whole call, so a model that runs
+    every guidance branch through a block in one call loads them once per step instead of once per branch
+    (leaf_level reloads per call). The copy of block i + 1 waits until the GPU has finished block i - 1,
+    keeping two blocks in VRAM. One copy stream, since the caching allocator reuses memory only per stream.
+    """
+    backend = torch.get_device_module(device)
+    copy_stream = backend.Stream(device)
+    pinned = []
+    for block in blocks:  # swap per block, so RAM never holds two copies of the whole model
+        pinned.append({t: t.data.pin_memory() for t in (*block.parameters(), *block.buffers())})
+        for tensor, cpu in pinned[-1].items():
+            tensor.data = cpu
+    loaded: set[int] = set()
+    finished: list[torch.Event] = []
+
+    def onload(index: int) -> None:
+        compute = backend.current_stream()
+        with backend.stream(copy_stream):
+            for tensor, cpu in pinned[index].items():
+                tensor.data = cpu.to(device, non_blocking=True)
+                tensor.data.record_stream(compute)
+        loaded.add(index)
+
+    @torch.compiler.disable
+    def before(index: int, _module: torch.nn.Module, _args: Any) -> None:
+        if index not in loaded:
+            onload(index)
+        backend.current_stream().wait_stream(copy_stream)
+
+    @torch.compiler.disable
+    def after(index: int, _module: torch.nn.Module, _args: Any, _output: Any) -> None:
+        for tensor, cpu in pinned[index].items():
+            tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
+        loaded.discard(index)
+        if finished:
+            finished.pop().synchronize()
+        event = torch.Event(device, blocking=True)
+        event.record()
+        finished.append(event)
+        if index + 1 < len(blocks):
+            onload(index + 1)
+
+    for index, block in enumerate(blocks):
+        block.register_forward_pre_hook(partial(before, index))
+        block.register_forward_hook(partial(after, index))
 
 
 def set_vae_tiling(vae: Any, tile: int | None) -> None:

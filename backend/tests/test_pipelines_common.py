@@ -1,3 +1,4 @@
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -6,7 +7,12 @@ import torch
 from safetensors.torch import save_file
 
 from better_diffusion_ui import settings
-from better_diffusion_ui.pipelines.common import apply_group_offload, instantiate_and_load, load_safetensors
+from better_diffusion_ui.pipelines.common import (
+    apply_group_offload,
+    instantiate_and_load,
+    load_safetensors,
+    stream_blocks,
+)
 from better_diffusion_ui.pipelines.quant import QuantWeight
 
 
@@ -89,3 +95,17 @@ def test_group_offload_onloads_text_encoder_weights_read_without_calling_module(
     apply_group_offload(SimpleNamespace(components={"text_encoder": encoder}), device)
     with torch.inference_mode():
         assert encoder(torch.ones(1, 4, 5, device=device)).device.type == device.type
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_stream_blocks_matches_resident_model_on_every_forward() -> None:
+    device = torch.accelerator.current_accelerator()
+    torch.manual_seed(0)
+    model = torch.nn.Sequential(*[torch.nn.Linear(8, 8) for _ in range(4)])
+    x = torch.randn(2, 8, device=device)
+    with torch.inference_mode():
+        expected = copy.deepcopy(model).to(device)(x)
+        stream_blocks(list(model), device)
+        for _ in range(2):
+            torch.testing.assert_close(model(x), expected)
+    assert all(p.device.type == "cpu" for p in model.parameters())
