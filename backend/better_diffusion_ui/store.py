@@ -12,7 +12,7 @@ from PIL.PngImagePlugin import PngInfo
 from . import DATA, models
 
 OUTPUTS = DATA / "outputs"
-_ID = re.compile(r"^(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}$")
+_ID = re.compile(r"(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}")
 
 
 class ImageMeta(models.SamplingOptions):
@@ -36,10 +36,14 @@ class ImageMeta(models.SamplingOptions):
 
 def path_of(image_id: str) -> Path | None:
     """The id comes from user requests; only the fixed format is accepted, preventing path traversal."""
-    m = _ID.match(image_id)
+    m = _ID.fullmatch(image_id)
     if not m:
         return None
-    return OUTPUTS / f"{m[1]}-{m[2]}-{m[3]}" / f"{image_id}.png"
+    base = os.path.normpath(OUTPUTS)
+    path = os.path.normpath(os.path.join(base, f"{m[1]}-{m[2]}-{m[3]}", f"{image_id}.png"))
+    if not path.startswith(base + os.sep):  # redundant with the regex, but the form CodeQL recognizes
+        return None
+    return Path(path)
 
 
 def a1111_parameters(m: ImageMeta) -> str:

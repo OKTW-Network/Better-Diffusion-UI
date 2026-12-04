@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -473,11 +474,11 @@ def validate_safetensors_relpath(relpath: str) -> str:
 
 def _component_target(folder: str, relpath: str) -> tuple[str, Path]:
     clean = validate_safetensors_relpath(relpath)
-    base = (MODELS / folder).resolve()
-    target = (base / clean).resolve()
-    if not target.is_relative_to(base):
+    base = os.path.realpath(MODELS / folder)
+    target = os.path.realpath(os.path.join(base, clean))
+    if not target.startswith(base + os.sep):
         raise ValueError(f"component path escapes {folder}: {relpath}")
-    return clean, target
+    return clean, Path(target)
 
 
 def resolve_lora(architecture: ArchitectureId, relpath: str) -> Path:

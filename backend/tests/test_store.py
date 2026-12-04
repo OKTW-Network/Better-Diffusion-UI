@@ -54,6 +54,7 @@ def test_foreign_png_skipped(tmp_path, monkeypatch):
 def test_path_of_rejects_traversal():
     assert store.path_of("../../etc/passwd") is None
     assert store.path_of("20261125-143012-a1b2/../x") is None
+    assert store.path_of("20261125-143012-a1b2\n") is None
     assert store.path_of("20261125-143012-a1b2").name == "20261125-143012-a1b2.png"
 
 
