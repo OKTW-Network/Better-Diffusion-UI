@@ -18,8 +18,9 @@ export function availableSchedules(arch: ArchitectureInfo | undefined, sampler: 
 const MAX_SEED = 2n ** 64n - 1n
 
 export function clampSeed(digits: string): string {
-  const n = BigInt(digits)
-  return String(n > MAX_SEED ? MAX_SEED : n)
+  let n = BigInt(digits)
+  while (n > MAX_SEED) n /= 10n
+  return String(n)
 }
 
 export function clampDimension(n: number, multiple = 8): number {
