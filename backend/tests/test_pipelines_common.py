@@ -70,6 +70,19 @@ def test_instantiate_and_load_keeps_fp32_modules() -> None:
     assert dtypes["norm_out.weight"] == torch.bfloat16
 
 
+def test_instantiate_and_load_warns_on_unused_weights(caplog) -> None:
+    instantiate_and_load(
+        _Model,
+        lambda m: {
+            **{k: torch.zeros_like(v, device="cpu") for k, v in m.state_dict().items()},
+            "blocks.1.proj.weight": torch.zeros(4, 4),
+        },
+        torch.float32,
+        "test",
+    )
+    assert "blocks.1.proj.weight" in caplog.text
+
+
 class _ConvReadingLayer(torch.nn.Module):
     def __init__(self) -> None:
         super().__init__()

@@ -111,6 +111,8 @@ def _adapt_clip_l_state_dict(
         "text_encoder.",
         "clip_l.",
     )
+    if any(k.startswith(prefixes) for k in raw_sd):  # full checkpoint: drop the UNet / VAE / CLIP-G tensors
+        raw_sd = {k: v for k, v in raw_sd.items() if k.startswith(prefixes)}
     needs_prefix = expected_keys is not None and any(k.startswith("text_model.") for k in expected_keys)
     adapted: dict[str, torch.Tensor] = {}
     for raw_key, tensor in raw_sd.items():

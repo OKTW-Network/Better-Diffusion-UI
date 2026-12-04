@@ -405,6 +405,12 @@ def test_state_dict_adapters():
     assert "pos_embedder.seq" not in tx_sd
     assert anima.num_transformer_blocks(tx_sd) == 40
 
+    assert sdxl._adapt_clip_l_state_dict({
+        "conditioner.embedders.0.transformer.text_model.embeddings.position_ids": torch.zeros(1),
+        "conditioner.embedders.1.model.ln_final.weight": torch.zeros(1),
+        "model.diffusion_model.out.0.weight": torch.zeros(1),
+    }).keys() == {"embeddings.position_ids"}
+
     with pytest.raises(ValueError, match="llm_adapter"):
         anima.split_diffusion_state_dict(
             {"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)}

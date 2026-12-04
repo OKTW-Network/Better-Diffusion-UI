@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from safetensors import safe_open
 from .. import models, settings
 from . import quant
 
+log = logging.getLogger(__name__)
 
 class PipelineRunner(Protocol):
     """Common interface implemented by all architecture pipeline runners."""
@@ -86,7 +88,12 @@ def instantiate_and_load(
     keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
     keep = lambda name: any(k in name.split(".") for k in keep_fp32)  # noqa: E731
     swapped = quant.install_quantized_layers(model, sd, lambda name: torch.float32 if keep(name) else dtype)
-    model.load_state_dict(sd, strict=False, assign=True)
+    unexpected = model.load_state_dict(sd, strict=False, assign=True).unexpected_keys
+    # older checkpoints store position_ids, now a non-persistent buffer in transformers
+    unexpected = [k for k in unexpected if not k.endswith("position_ids")]
+    if unexpected:
+        sample = ", ".join(unexpected[:5])
+        log.warning("%s weights have %d unused tensor(s), e.g.: %s", label, len(unexpected), sample)
     if hasattr(model, "tie_weights"):
         model.tie_weights()
 
