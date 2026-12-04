@@ -746,6 +746,8 @@ def test_sdxl_sampler_schedule_and_v_prediction(monkeypatch):
     runner = sdxl.SDXLRunner(pipe, "cpu")
     assert run(runner) == "Euler a"
     assert isinstance(pipe.scheduler, EulerAncestralDiscreteScheduler)
+    # diffusers only passes the seeded generator to step() if its signature lists one
+    assert "generator" in inspect.signature(pipe.scheduler.step).parameters
     assert pipe.scheduler.config.timestep_spacing == "leading"
     assert pipe.scheduler.config.prediction_type == "epsilon"
     assert (encode_kwargs["clip_skip"], pipe.last_kwargs["guidance_rescale"]) == (2, 0.0)

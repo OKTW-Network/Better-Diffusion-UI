@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable
 from pathlib import Path
@@ -380,6 +381,7 @@ class SDXLRunner:
         self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
         step = scheduler.step
 
+        @functools.wraps(step)  # diffusers reads step's signature to decide whether to pass the seeded generator
         def waiting_step(*args, **kwargs):
             common.wait_device(self.device)  # see track_scheduler_steps
             return step(*args, **kwargs)
