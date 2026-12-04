@@ -1,3 +1,5 @@
+<img width="960" height="200" alt="AI Slop" src="https://github.com/user-attachments/assets/3df91fd6-429a-471a-ad0d-cad65281040c" />
+
 # Better Diffusion UI
 
 在本機執行圖片生成模型，提供桌機與手機皆順手的網頁介面。
