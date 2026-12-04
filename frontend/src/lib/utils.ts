@@ -21,6 +21,13 @@ export function availableSchedules(
   return schedules.filter((s) => !unsupported.includes(s))
 }
 
+const MAX_SEED = 2n ** 64n - 1n
+
+export function clampSeed(digits: string): string {
+  const n = BigInt(digits)
+  return String(n > MAX_SEED ? MAX_SEED : n)
+}
+
 export function clampDimension(n: number, multiple = 8): number {
   const clamped = Math.min(2048, Math.max(256, Number.isFinite(n) ? n : 1024))
   return Math.round(clamped / multiple) * multiple

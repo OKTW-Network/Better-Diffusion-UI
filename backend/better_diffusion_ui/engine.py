@@ -110,7 +110,7 @@ class GenerateParams(models.SamplingOptions):
     cfg: float = Field(7.0, ge=0, le=30)
     sampler: str | None = None
     scheduler: str | None = Field(None, description="Schedule type, e.g. Karras")
-    seed: int | None = Field(None, ge=0, lt=2**32, description="random if omitted")
+    seed: models.Seed | None = Field(None, description="random if omitted")
 
     @model_validator(mode="after")
     def _validate_model_selection(self):

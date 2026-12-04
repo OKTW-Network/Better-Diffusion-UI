@@ -72,7 +72,7 @@ for arch in catalog["architectures"]:
     with Image.open(store.path_of(job["image"]["id"])) as im:
         assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
         meta = json.loads(im.info["better_diffusion_ui"])
-        assert meta["seed"] == 1 and meta["architecture"] == arch["id"], meta
+        assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
     assert any(m["id"] == job["image"]["id"] for m in call("GET", "/images"))
     print(f"smoke {arch['id']} ok")
 

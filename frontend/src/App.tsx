@@ -585,10 +585,7 @@ export default function App() {
       height: clampDimension(params.height, mult),
       steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(params.steps) ? params.steps : 1))),
       cfg: Math.min(30, Math.max(0, Number.isFinite(params.cfg) ? params.cfg : 0)),
-      seed:
-        params.seed === null || params.seed === undefined
-          ? null
-          : Math.min(4294967295, Math.max(0, Math.floor(params.seed))),
+      seed: params.seed == null ? null : String(params.seed),
     }
     setParams(sanitized)
     try {

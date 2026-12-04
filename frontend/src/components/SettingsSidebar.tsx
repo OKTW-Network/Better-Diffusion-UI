@@ -51,7 +51,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { availableSamplers, availableSchedules, clampDimension, cn } from '@/lib/utils'
+import { availableSamplers, availableSchedules, clampDimension, clampSeed, cn } from '@/lib/utils'
 import type { SettingsTab } from '@/types'
 
 interface SettingsSidebarProps {
@@ -962,13 +962,18 @@ export function SettingsSidebar({
               Random
             </Button>
           </div>
-          <NumberField
+          <Input
             id={`${id}-seed`}
-            min={0}
-            max={4294967295}
+            inputMode="numeric"
             placeholder="Random"
-            value={params.seed ?? null}
-            onValueChange={(v) => onChange('seed', v)}
+            value={params.seed ?? ''}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '')
+              onChange('seed', digits ? clampSeed(digits) : null)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
             className="font-mono text-base tabular-nums desktop:text-xs"
           />
         </section>

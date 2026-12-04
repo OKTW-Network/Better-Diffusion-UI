@@ -28,7 +28,7 @@ class ImageMeta(models.SamplingOptions):
     height: int
     steps: int
     cfg: float
-    seed: int
+    seed: models.Seed
     sampler: str
     scheduler: str | None = None
     duration_sec: float

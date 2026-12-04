@@ -379,7 +379,7 @@ export interface components {
              * Seed
              * @description random if omitted
              */
-            seed?: number | null;
+            seed?: string | null;
         };
         /** GpuInfo */
         GpuInfo: {
@@ -479,7 +479,7 @@ export interface components {
             /** Cfg */
             cfg: number;
             /** Seed */
-            seed: number;
+            seed: string;
             /** Sampler */
             sampler: string;
             /** Scheduler */

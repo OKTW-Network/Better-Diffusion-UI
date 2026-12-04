@@ -6,11 +6,19 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, Field, NonNegativeInt
+from pydantic import BaseModel, Field, NonNegativeInt, PlainSerializer, WithJsonSchema
 
 from . import MODELS
+
+# a decimal string in JSON: 64-bit values exceed JavaScript's 2**53 safe integers
+Seed = Annotated[
+    int,
+    Field(ge=0, lt=2**64),
+    PlainSerializer(str, return_type=str, when_used="json"),
+    WithJsonSchema({"type": "string", "pattern": r"^\d+$"}),
+]
 
 
 class OnStatus(Protocol):

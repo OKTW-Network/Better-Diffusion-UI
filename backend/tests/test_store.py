@@ -43,6 +43,15 @@ def test_a1111_parameters_sampling_options():
     assert params.endswith(", Clip skip: 2, VAE: sdxl-vae.safetensors")
 
 
+def test_seed_json_keeps_64_bit_precision():
+    meta = store.ImageMeta(id="x", created_at="", **FIELDS | {"seed": 2**64 - 1})
+    dumped = meta.model_dump_json()
+    assert '"seed":"18446744073709551615"' in dumped
+    assert store.ImageMeta.model_validate_json(dumped).seed == 2**64 - 1
+    # PNGs saved before seeds became strings
+    assert store.ImageMeta.model_validate_json(dumped.replace('"18446744073709551615"', "42")).seed == 42
+
+
 def test_foreign_png_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "OUTPUTS", tmp_path)
     (tmp_path / "x").mkdir()
