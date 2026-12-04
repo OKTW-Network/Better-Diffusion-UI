@@ -394,6 +394,7 @@ def test_state_dict_adapters():
         "model.diffusion_model.llm_adapter.embed.weight": torch.zeros(2, 2),
         "model.diffusion_model.llm_adapter.blocks.0.norm_self_attn.weight": torch.ones(2),
         "model.diffusion_model.blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2),
+        "model.diffusion_model.blocks.39.self_attn.q_proj.weight": torch.zeros(2, 2),
         "model.diffusion_model.x_embedder.proj.1.weight": torch.zeros(2, 2),
         "model.diffusion_model.pos_embedder.seq": torch.zeros(2),
     }
@@ -402,6 +403,7 @@ def test_state_dict_adapters():
     assert "transformer_blocks.0.attn1.to_q.weight" in tx_sd
     assert "patch_embed.proj.weight" in tx_sd
     assert "pos_embedder.seq" not in tx_sd
+    assert anima.num_transformer_blocks(tx_sd) == 40
 
     with pytest.raises(ValueError, match="llm_adapter"):
         anima.split_diffusion_state_dict(

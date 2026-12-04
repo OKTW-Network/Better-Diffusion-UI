@@ -72,6 +72,11 @@ def split_diffusion_state_dict(
     return transformer_sd, conditioner_sd
 
 
+def num_transformer_blocks(transformer_sd: dict[str, torch.Tensor]) -> int:
+    """Block count of a converted transformer state dict (2B checkpoints have 28, 2.9B have 40)."""
+    return 1 + max(int(k.split(".")[1]) for k in transformer_sd if k.startswith("transformer_blocks."))
+
+
 def adapt_qwen3_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Normalize a Qwen3 text encoder safetensors dict for transformers.Qwen3Model."""
     adapted: dict[str, torch.Tensor] = {}
@@ -208,8 +213,9 @@ def load(
     module_paths = [common.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer_sd, conditioner_sd = split_diffusion_state_dict(raw_sd)
     del raw_sd
+    num_layers = num_transformer_blocks(transformer_sd)
     transformer = common.instantiate_and_load(
-        lambda: CosmosTransformer3DModel(**_TRANSFORMER_CONFIG),
+        lambda: CosmosTransformer3DModel(**_TRANSFORMER_CONFIG, num_layers=num_layers),
         transformer_sd,
         dtype,
         "Anima Transformer",
