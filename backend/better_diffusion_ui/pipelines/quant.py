@@ -231,8 +231,12 @@ class QuantLinear(torch.nn.Linear):
             y = torch._int_mm(xq, w.to(torch.int8).t()).float() * x_scale
         if scale is not None:
             y = y * scale.float().view(1, -1)
-        y = y.to(x.dtype).view(*x.shape[:-1], self.out_features)
+        y = self.lora_activations(x, y.to(x.dtype).view(*x.shape[:-1], self.out_features))
         return y if self.bias is None else y + self.bias
+
+    def lora_activations(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """LoRA's subclass adds its deltas here, since this path never reads self.weight."""
+        return y
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, format={self.format}"

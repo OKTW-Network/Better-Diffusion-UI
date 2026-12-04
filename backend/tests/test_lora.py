@@ -23,15 +23,16 @@ def test_moss_lora_splits_fused_qkv_into_the_transformer(tmp_path) -> None:
         tmp_path / "style.safetensors",
     )
     pipe = SimpleNamespace(components={"transformer": model}, transformer=model)
+    x = torch.randn(3, 16)
+    base_k, base_o = model.layers[0].proj["k"](x), model.layers[0].proj["o"](x)
 
     paths = [n for n, _ in model.named_modules()]
     lora.load(pipe, [tmp_path / "style.safetensors"], lambda sd: moss_image.adapt_lora_state_dict(sd, paths))
     lora.set_weights(pipe, [1.5])
 
-    x = torch.randn(3, 16)
     k, o = model.layers[0].proj["k"], model.layers[0].proj["o"]
-    torch.testing.assert_close(k(x) - k.base_layer(x), x @ (up[16:32] @ down).T * 0.5 * 1.5)  # alpha 2 / rank 4
-    torch.testing.assert_close(o(x) - o.base_layer(x), x @ (o_up @ o_down).T * 1.5)  # no alpha: unscaled
+    torch.testing.assert_close(k(x) - base_k, x @ (up[16:32] @ down).T * 0.5 * 1.5)  # alpha 2 / rank 4
+    torch.testing.assert_close(o(x) - base_o, x @ (o_up @ o_down).T * 1.5)  # no alpha: unscaled
 
 
 def test_anima_kohya_and_comfy_lora_keys_become_dotted_lora_a_b() -> None:
@@ -74,20 +75,38 @@ def test_lora_rejects_dora_instead_of_dropping_its_scale(tmp_path) -> None:
 def test_lora_wraps_quantized_linear_without_touching_its_storage() -> None:
     qw = quant.QuantWeight(
         "0", {"format": "int8_tensorwise"},
-        {"weight": torch.randint(-127, 128, (8, 16), dtype=torch.int8), "weight_scale": torch.tensor(0.01)},
+        {"weight": torch.randint(-127, 128, (16, 16), dtype=torch.int8), "weight_scale": torch.tensor(0.01)},
     )
     model = torch.nn.Sequential(quant.QuantLinear(qw, torch.float32, None))
     qweight = model[0].qweight
     inject_adapter_in_model(
         LoraConfig(r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False), model, adapter_name="lora0"
     )
-    layer = model[0]
-    lora.set_weights(SimpleNamespace(components={"transformer": model}), [0.5])
+    x = torch.randn(32, 16)  # above _int_mm's minimum of 16 rows
+    delta = model[0].lora_B["lora0"](model[0].lora_A["lora0"](x))
+    pipe = SimpleNamespace(components={"transformer": model})
+    lora.unwrap_peft(pipe)
+    lora.set_weights(pipe, [0.5])
 
-    x = torch.randn(3, 16)
-    assert layer.base_layer.qweight is qweight
-    delta = layer.lora_B["lora0"](layer.lora_A["lora0"](x))
-    torch.testing.assert_close(layer(x), x @ qw.dequantize().T + 0.5 * delta)
+    expected = x @ qw.dequantize().T + 0.5 * delta
+    assert model[0].qweight is qweight
+    torch.testing.assert_close(model[0](x), expected)
+    quant.enable_quant_matmul(model, "cpu")
+    assert model[0].quant_matmul  # INT8 matmul never reads the weight, so LoRA must still apply
+    assert (model[0](x) - expected).norm() / expected.norm() < 0.02
+
+
+def test_conv_lora_folds_into_the_kernel() -> None:
+    model = torch.nn.Sequential(torch.nn.Conv2d(4, 6, 3, padding=1))
+    inject_adapter_in_model(
+        LoraConfig(r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False), model, adapter_name="lora0"
+    )
+    x = torch.randn(1, 4, 8, 8)
+    expected = model[0](x)
+    pipe = SimpleNamespace(components={"unet": model})
+    lora.unwrap_peft(pipe)
+    lora.set_weights(pipe, [1.0])
+    torch.testing.assert_close(model[0](x), expected)
 
 
 def test_set_weights_scales_each_adapter_in_place() -> None:
@@ -96,16 +115,17 @@ def test_set_weights_scales_each_adapter_in_place() -> None:
         cfg = LoraConfig(r=2, lora_alpha=4, target_modules=["0"], init_lora_weights=False)
         inject_adapter_in_model(cfg, model, adapter_name=lora.adapter_name(i))
     layer = model[0]
-    layer.set_adapter(["lora0", "lora1"])
     pipe = SimpleNamespace(components={"transformer": model, "tokenizer": object()})
     x = torch.randn(3, 4)
     base = layer.base_layer(x)
     delta = [layer.lora_B[n](layer.lora_A[n](x)) * 2 for n in ("lora0", "lora1")]  # alpha / r = 2
+    lora.unwrap_peft(pipe)
+    layer = model[0]
 
     lora.set_weights(pipe, [0.5, -1.0])
-    scaling = layer.scaling["lora0"]
+    scaling = layer.lora_adapters[0][2]
     torch.testing.assert_close(layer(x), base + 0.5 * delta[0] - delta[1])
 
     lora.set_weights(pipe, [0.0, 2.0])
-    assert layer.scaling["lora0"] is scaling  # same tensor, so torch.compile does not recompile
+    assert layer.lora_adapters[0][2] is scaling  # same tensor, so torch.compile does not recompile
     torch.testing.assert_close(layer(x), base + 2.0 * delta[1])
