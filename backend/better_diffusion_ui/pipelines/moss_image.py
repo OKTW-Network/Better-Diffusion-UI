@@ -202,11 +202,14 @@ def load(
     module_paths = [n for n, _ in transformer.named_modules()]
     lora.load(pipe, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     blocks = (transformer.layers, transformer.text_embedder.blocks)
-    if offload == "group":  # hidden from leaf_level offload, which would reload them for every guidance branch
+    stream = offload in ("group", "sequential")
+    if stream:  # hidden from per-layer offload, which would reload them for every guidance branch
         transformer.layers = transformer.text_embedder.blocks = torch.nn.ModuleList()
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
-    if offload == "group":
+    if stream:
         transformer.layers, transformer.text_embedder.blocks = blocks
-        common.stream_blocks([*transformer.text_embedder.blocks, *transformer.layers], torch.device(device))
+        common.stream_blocks(
+            [*transformer.text_embedder.blocks, *transformer.layers], torch.device(device), prefetch=offload == "group"
+        )
 
     return MossImageRunner(pipe, device)

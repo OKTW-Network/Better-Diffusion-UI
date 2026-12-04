@@ -136,16 +136,17 @@ def apply_group_offload(pipe: Any, device: torch.device) -> None:
             apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)
 
 
-def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device) -> None:
+def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefetch: bool = True) -> None:
     """Offload each block whole to pinned RAM, copying block i + 1 in on a side stream while block i runs.
 
     `blocks` is in execution order. Weights stay on the GPU for the block's whole call, so a model that runs
     every guidance branch through a block in one call loads them once per step instead of once per branch
     (leaf_level reloads per call). The copy of block i + 1 waits until the GPU has finished block i - 1,
     keeping two blocks in VRAM. One copy stream, since the caching allocator reuses memory only per stream.
+    Without prefetch, each block is copied in on the compute stream right before it runs, holding one block.
     """
     backend = torch.get_device_module(device)
-    copy_stream = backend.Stream(device)
+    copy_stream = backend.Stream(device) if prefetch else None
     pinned = []
     for block in blocks:  # swap per block, so RAM never holds two copies of the whole model
         pinned.append({t: t.data.pin_memory() for t in (*block.parameters(), *block.buffers())})
@@ -156,7 +157,7 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device) -> No
 
     def onload(index: int) -> None:
         compute = backend.current_stream()
-        with backend.stream(copy_stream):
+        with backend.stream(copy_stream if prefetch else compute):
             for tensor, cpu in pinned[index].items():
                 tensor.data = cpu.to(device, non_blocking=True)
                 tensor.data.record_stream(compute)
@@ -166,13 +167,16 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device) -> No
     def before(index: int, _module: torch.nn.Module, _args: Any) -> None:
         if index not in loaded:
             onload(index)
-        backend.current_stream().wait_stream(copy_stream)
+        if prefetch:
+            backend.current_stream().wait_stream(copy_stream)
 
     @torch.compiler.disable
     def after(index: int, _module: torch.nn.Module, _args: Any, _output: Any) -> None:
         for tensor, cpu in pinned[index].items():
             tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
         loaded.discard(index)
+        if not prefetch:
+            return
         if finished:
             finished.pop().synchronize()
         event = torch.Event(device, blocking=True)

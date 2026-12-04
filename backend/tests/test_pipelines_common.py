@@ -98,14 +98,15 @@ def test_group_offload_onloads_text_encoder_weights_read_without_calling_module(
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_stream_blocks_matches_resident_model_on_every_forward() -> None:
+@pytest.mark.parametrize("prefetch", [True, False])
+def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -> None:
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
     model = torch.nn.Sequential(*[torch.nn.Linear(8, 8) for _ in range(4)])
     x = torch.randn(2, 8, device=device)
     with torch.inference_mode():
         expected = copy.deepcopy(model).to(device)(x)
-        stream_blocks(list(model), device)
+        stream_blocks(list(model), device, prefetch)
         for _ in range(2):
             torch.testing.assert_close(model(x), expected)
     assert all(p.device.type == "cpu" for p in model.parameters())
