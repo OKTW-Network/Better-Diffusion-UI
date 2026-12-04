@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import torch
 from accelerate import cpu_offload, cpu_offload_with_hook
 from diffusers import (
@@ -145,12 +146,24 @@ def _apply_offload(
     return []
 
 
+class _ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
+    """Beta spacing (arXiv 2407.12173) over the full unshifted training range [1/T, 1], then shifted.
+
+    diffusers' `use_beta_sigmas` re-spaces the already shifted sigmas between their endpoints, discarding the shift.
+    Only the step count of passed sigmas is used: the paper rescales the steps to span the whole diffusion process.
+    """
+
+    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, sigmas: Any = None, **kwargs):
+        n = num_inference_steps if sigmas is None else len(sigmas)
+        sigmas = self._convert_to_beta(np.array([1.0, 1 / self.config.num_train_timesteps]), n)
+        super().set_timesteps(device=device, sigmas=sigmas, **kwargs)
+
+
 def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None):
-    grid = FlowMatchEulerDiscreteScheduler(
+    grid = (_ShiftedBetaGrid if schedule == "Beta" else FlowMatchEulerDiscreteScheduler)(
         shift=shift,
         use_karras_sigmas=schedule == "Karras",
         use_exponential_sigmas=schedule == "Exponential",
-        use_beta_sigmas=schedule == "Beta",
     )
     return make_flow_scheduler(sampler, grid, generator)
 

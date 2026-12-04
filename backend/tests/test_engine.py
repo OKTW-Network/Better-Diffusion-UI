@@ -795,6 +795,14 @@ def test_every_listed_sampler_and_schedule_runs():
                     latents = sched.step(torch.randn_like(latents), t, sched.scale_model_input(latents, t)).prev_sample
                 assert torch.isfinite(latents).all(), (name, schedule, v_pred)
 
+    # Beta(0.6, 0.6) is symmetric and spaces timesteps over the full 0..999 range, so they mirror around 499.5
+    # whatever the sampler's timestep spacing ("leading" Euler, "trailing" v-pred)
+    for name, v_pred in (("DPM++ 2M", False), ("Euler", False), ("Euler", True)):
+        sched = sdxl._make_scheduler(name, "Beta", v_pred)
+        sched.set_timesteps(8)
+        t = sched.timesteps.float()
+        assert torch.allclose(t + t.flip(0), torch.tensor(999.0), atol=1.0), (name, v_pred, t)
+
     for name, schedules in models.ANIMA_SAMPLERS.items():
         for schedule in schedules:
             sched = anima._make_scheduler(name, schedule, 3.0)
@@ -804,6 +812,13 @@ def test_every_listed_sampler_and_schedule_runs():
             for t in sched.timesteps:
                 latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
             assert torch.isfinite(latents).all(), (name, schedule)
+
+    # Beta spaces unshifted time, so the shift still bends the whole schedule, not just its last sigma
+    flat, shifted = (anima._make_scheduler("Euler", "Beta", shift) for shift in (1.0, 3.0))
+    for sched in (flat, shifted):
+        sched.set_timesteps(sigmas=np.linspace(1.0, 1 / 8, 8))
+    assert torch.allclose(shifted.sigmas, 3 * flat.sigmas / (1 + 2 * flat.sigmas), atol=1e-5)
+    assert torch.allclose(flat.sigmas[[0, -2]], torch.tensor([1, 1 / 1000]), rtol=1e-4)
 
     for name in models.MOSS_IMAGE_SAMPLERS:
         sched = moss_image._make_scheduler(name, 2.0)

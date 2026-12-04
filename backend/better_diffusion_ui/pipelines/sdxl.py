@@ -8,6 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import scipy.stats
 import torch
 from diffusers import (
     AutoencoderKL,
@@ -342,8 +344,23 @@ _SCHEDULES: dict[str, dict[str, Any]] = {
 }
 
 
+class _TimestepBetaMixin:
+    """Beta spacing (arXiv 2407.12173) over the full training timestep range, mapped through the noise schedule.
+
+    diffusers' `use_beta_sigmas` spaces the sigma values themselves, crowding most steps into high noise, and keeps
+    the endpoints of the sampler's timestep spacing ("leading" never reaches t=999, "trailing" stops short of t=0).
+    """
+
+    def _convert_to_beta(self, in_sigmas: Any, num_inference_steps: int, alpha: float = 0.6, beta: float = 0.6):
+        sigmas = np.array(((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5)
+        t = scipy.stats.beta.ppf(1 - np.linspace(0, 1, num_inference_steps), alpha, beta) * (len(sigmas) - 1)
+        return np.interp(t, np.arange(len(sigmas)), sigmas)
+
+
 def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False, seed: int = 0):
     cls, sampler_kwargs = _SAMPLERS[sampler]
+    if schedule == "Beta":
+        cls = type(f"TimestepBeta{cls.__name__}", (_TimestepBetaMixin, cls), {})
     params = inspect.signature(cls.__init__).parameters
     base = {k: v for k, v in _BASE_SCHEDULER_CONFIG.items() if k in params}
     kwargs = {**base, **sampler_kwargs, **_SCHEDULES[schedule]}
