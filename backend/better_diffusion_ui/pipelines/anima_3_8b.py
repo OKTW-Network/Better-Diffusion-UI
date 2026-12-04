@@ -18,6 +18,7 @@ from diffusers.models import AnimaTextConditioner
 from diffusers.models.condition_embedders.condition_embedder_anima import AnimaTextConditionerAttention
 from diffusers.modular_pipelines import PipelineState
 from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioningStep
+from diffusers.modular_pipelines.anima.denoise import AnimaLoopBeforeDenoiser
 from PIL import Image
 from torch import nn
 from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
@@ -148,8 +149,8 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         self.llm_adapter = AnimaTextConditioner()
         self.anima_v2_connector = SemanticConnector()
         self.prompts: list[dict[str, Any]] = []
-        # Qwen3.5 states per pipeline output name, set by the runner; _BindSemanticStep attaches them to `prompts`
-        self.semantic: dict[str, list[torch.Tensor]] = {}
+        # The positive prompt's Qwen3.5 states, set by the runner; _BindSemanticStep attaches them to `prompts`
+        self.semantic: list[torch.Tensor] = []
 
     def add_prompt(self, **native: torch.Tensor) -> torch.Tensor:
         """Store one prompt's native adapter inputs; returns its index."""
@@ -163,6 +164,8 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         anchor = conn.quality_anchor
         dtype = adapter.embed.weight.dtype
         source = prompt["source"].to(dtype)
+        if "semantic" not in prompt:
+            return adapter(source, prompt["target_ids"], prompt["target_mask"], prompt["source_mask"])
         semantic = [s.to(dtype) for s in prompt["semantic"]]
         target_mask = adapter._prepare_attention_mask(prompt["target_mask"])
         source_mask = adapter._prepare_attention_mask(prompt["source_mask"])
@@ -237,15 +240,27 @@ class PromptSlot(nn.Module):
 
 
 class _BindSemanticStep(AnimaTextConditioningStep):
-    """Pairs each conditioned prompt with its Qwen3.5 states by output name, whatever order diffusers runs them in."""
+    """Pairs the positive prompt with its Qwen3.5 states by output name, whatever order diffusers runs them in.
+
+    The negative prompt keeps native Anima conditioning, as in the reference ComfyUI workflow.
+    """
 
     def __call__(self, components: Any, state: PipelineState) -> tuple[Any, PipelineState]:
         components, state = super().__call__(components, state)
         transformer = components.transformer
-        for name in ("prompt_embeds", "negative_prompt_embeds"):
-            if (index := state.get(name)) is not None:
-                transformer.prompts[int(index[0, 0, 0])]["semantic"] = transformer.semantic[name]
+        transformer.prompts[int(state.get("prompt_embeds")[0, 0, 0])]["semantic"] = transformer.semantic
         return components, state
+
+
+class _ExactTimestepStep(AnimaLoopBeforeDenoiser):
+    """Keeps the timestep fp32 as ComfyUI does; diffusers rounds it to bf16, which the connector's x1000 sinusoid
+    amplifies."""
+
+    def __call__(self, components: Any, block_state: Any, i: int, t: torch.Tensor) -> tuple[Any, Any]:
+        components, block_state = super().__call__(components, block_state, i, t)
+        timestep = t.expand(block_state.latents.shape[0]).float()
+        block_state.timestep = timestep / components.scheduler.config.num_train_timesteps
+        return components, block_state
 
 
 class _Zero(nn.Module):
@@ -312,15 +327,12 @@ class Anima38Runner(anima.AnimaRunner):
     ) -> tuple[Image.Image, str]:
         transformer = self.pipe.transformer
         with torch.inference_mode():
-            transformer.semantic = {
-                name: encode_semantic(self.text_encoder_2, self.tokenizer, text, self.device)
-                for name, text in (("prompt_embeds", p.prompt), ("negative_prompt_embeds", p.negative_prompt or ""))
-            }
+            transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, p.prompt, self.device)
         transformer.prompts = []
         try:
             return super().generate(p, on_step, cancelled, **kwargs)
         finally:
-            transformer.prompts, transformer.semantic = [], {}
+            transformer.prompts, transformer.semantic = [], []
 
 
 def load(
@@ -363,6 +375,7 @@ def load(
     )
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = _BindSemanticStep()
+        core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
     tokenizer = Qwen2Tokenizer.from_pretrained(
         str(config_dir / "text_encoder_2"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
     )

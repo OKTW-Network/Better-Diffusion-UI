@@ -390,12 +390,12 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert not (model_root / "escape.safetensors").exists()
 
 
-def test_anima_3_8b_pairs_semantic_states_with_their_prompt():
+def test_anima_3_8b_pairs_semantic_states_with_the_positive_prompt():
     from diffusers.modular_pipelines import PipelineState
 
     fake = SimpleNamespace(prompts=[], dtype=torch.float32)
     fake.add_prompt = lambda **native: anima_3_8b.AnimaV2Transformer.add_prompt(fake, **native)
-    fake.semantic = {"prompt_embeds": ["positive"], "negative_prompt_embeds": ["negative"]}
+    fake.semantic = ["positive"]
     components = SimpleNamespace(
         transformer=fake, text_conditioner=anima_3_8b.PromptSlot(fake), _execution_device=torch.device("cpu")
     )
@@ -408,10 +408,10 @@ def test_anima_3_8b_pairs_semantic_states_with_their_prompt():
 
     anima_3_8b._BindSemanticStep()(components, state)
 
-    for name, length in (("prompt_embeds", 3), ("negative_prompt_embeds", 5)):
-        prompt = fake.prompts[int(state.get(name)[0, 0, 0])]
-        assert prompt["source"].shape[1] == length
-        assert prompt["semantic"] is fake.semantic[name]
+    positive, negative = (fake.prompts[int(state.get(f"{p}prompt_embeds")[0, 0, 0])] for p in ("", "negative_"))
+    assert positive["source"].shape[1] == 3 and positive["semantic"] is fake.semantic
+    # the negative prompt keeps native Anima conditioning, as in the reference workflow
+    assert negative["source"].shape[1] == 5 and "semantic" not in negative
 
 
 def test_state_dict_adapters():
