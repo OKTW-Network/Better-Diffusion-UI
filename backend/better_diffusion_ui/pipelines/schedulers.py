@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from typing import Any
 
 import torch
@@ -119,6 +120,46 @@ class ERSDEScheduler(ERSDEMixin, EulerDiscreteScheduler):
         return sample - sigma * model_output
 
 
+class FlowMatchRESMultistepScheduler(FlowMatchEulerDiscreteScheduler):
+    """Second-order multistep RES (arXiv 2308.02157, Algorithm 4).
+
+    With lambda = -log(sigma), flow latents follow dx/dlambda = -x + D(x), the semilinear ODE RES integrates.
+    """
+
+    def _init_step_index(self, timestep: Any) -> None:
+        super()._init_step_index(timestep)
+        self._prev_denoised: torch.Tensor | None = None
+
+    def step(
+        self, model_output: torch.Tensor, timestep: Any, sample: torch.Tensor, return_dict: bool = True, **_: Any
+    ) -> Any:
+        if self.step_index is None:
+            self._init_step_index(timestep)
+        n = self.step_index
+        sigma, sigma_next = self.sigmas[n].item(), self.sigmas[n + 1].item()
+        x = sample.float()
+        denoised = x - sigma * model_output.float()
+        if sigma_next == 0:
+            # h is infinite: e^-h -> 0 and h * phi_1(-h) -> 1
+            x = denoised
+        else:
+            lam = -math.log(sigma)
+            h = -math.log(sigma_next) - lam
+            phi_1 = math.expm1(-h) / -h
+            if self._prev_denoised is None:
+                # no D(x_{n-1}) yet: first-order exponential integrator
+                x = math.exp(-h) * x + h * phi_1 * denoised
+            else:
+                c_2 = (-math.log(self.sigmas[n - 1].item()) - lam) / h
+                phi_2 = (phi_1 - 1) / -h
+                b_1, b_2 = phi_1 - phi_2 / c_2, phi_2 / c_2
+                x = math.exp(-h) * x + h * (b_1 * denoised + b_2 * self._prev_denoised)
+        self._prev_denoised = denoised
+        self._step_index += 1
+        x = x.to(model_output.dtype)
+        return SchedulerOutput(prev_sample=x) if return_dict else (x,)
+
+
 class GridSigmasMixin:
     """Runs a flow-matching scheduler on the sigmas (terminal 0 included) produced by a separate `grid` scheduler."""
 
@@ -189,6 +230,7 @@ FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
         "DEIS": (DEISMultistepScheduler, {}),
         "SA-Solver": (SASolverScheduler, {}),
         "ER SDE": (FlowMatchERSDEScheduler, {}),
+        "RES Multistep": (FlowMatchRESMultistepScheduler, {}),
         "UniPC": (UniPCMultistepScheduler, {}),
         "LCM": (FlowMatchLCMScheduler, {}),
     }.items()

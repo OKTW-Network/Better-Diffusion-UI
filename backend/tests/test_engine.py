@@ -839,6 +839,23 @@ def test_every_listed_sampler_and_schedule_runs():
         # LCM and the ancestral samplers end on a posterior mean, so allow some shrinkage
         assert latents.std().item() == pytest.approx(s, abs=0.2), name
 
+    # the probability-flow ODE only rescales Gaussian latents, so RES's error must fall ~4x when the steps double.
+    # The final step to sigma 0 is skipped: it is the same x = D(x) for every sampler
+    def res_error(steps: int) -> float:
+        sched = anima._make_scheduler("RES Multistep", "Simple", 3.0)
+        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 0.05, steps))
+        start = torch.randn(1, 1, 64, 64, generator=torch.Generator().manual_seed(0)).double()
+        latents = start
+        std = lambda sigma: ((1 - sigma) ** 2 * s**2 + sigma**2) ** 0.5  # noqa: E731
+        for t in sched.timesteps[:-1]:
+            sigma = t.item() / 1000
+            x0 = (1 - sigma) * s**2 / std(sigma) ** 2 * latents
+            latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
+        exact = start * std(sched.sigmas[-2].item()) / std(sched.sigmas[0].item())
+        return (latents - exact).abs().max().item()
+
+    assert res_error(40) / res_error(80) > 3
+
     # same check for SDXL epsilon models; s > 1 so clip_sample's [-1, 1] clamp would show
     s = 2.0
     for name, schedules in models.SDXL_SAMPLERS.items():

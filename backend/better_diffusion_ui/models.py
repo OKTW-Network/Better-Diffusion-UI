@@ -66,11 +66,12 @@ FLOW_SAMPLERS = [
     "DEIS",
     "SA-Solver",
     "ER SDE",
+    "RES Multistep",
     "UniPC",
     "LCM",
 ]
 ANIMA_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
-# the Anima 3.8B model card recommends Beta
+# the Anima 3.8B model card recommends RES Multistep with Beta
 ANIMA_3_8B_SAMPLERS: dict[str, list[str]] = {s: ["Beta", "Simple", "Karras", "Exponential"] for s in FLOW_SAMPLERS}
 # MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
 MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {s: ["Simple"] for s in FLOW_SAMPLERS}
@@ -429,7 +430,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("anima_3_8b", "vae", "VAE (Qwen-Image)", "anima/vae"),
         ],
         samplers=list(ANIMA_3_8B_SAMPLERS),
-        default_sampler="ER SDE",
+        default_sampler="RES Multistep",
         schedulers=ANIMA_3_8B_SAMPLERS,
         defaults=SamplingOptions(shift=3.0),
     ),
