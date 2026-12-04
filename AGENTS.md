@@ -72,6 +72,8 @@ uv run pytest                     # unit tests
 uv run python tests/smoke_api.py  # GPU end-to-end test against a running backend (runs every architecture with local .safetensors ready in data/models/; requires at least one)
 ```
 
+CI (`.github/workflows/ci.yml`, Ubuntu) runs three parallel jobs: pytest against CPU torch pinned to `install_torch.py`'s versions (bump both together), `pnpm lint`, and `scripts/package.py`, which uploads both release archives as artifacts.
+
 ## Packaging
 
 Build the portable releases (runs `pnpm build` once, then per target bundles uv, backend source, `frontend/dist`, launchers, and end-user `README.txt` into `build/<target>/Better Diffusion UI/` plus `build/better-diffusion-ui-<version>-windows-x64.zip` / `-linux-x64.tar.gz`):

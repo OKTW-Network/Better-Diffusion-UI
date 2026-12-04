@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --inexact
+      - run: >-
+          uv pip install --no-config --python .venv
+          --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-first-match
+          torch==2.15.0+cpu torchvision==0.29.2+cpu
+      - run: uv run pytest
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+        with:
+          version: 12
+          runtime: node@lts
+          working-directory: frontend
+          cache: true
+          require-lockfile: true
+      - run: pnpm lint
+        working-directory: frontend
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/setup@v3
+        with:
+          version: 12
+          runtime: node@lts
+          working-directory: frontend
+          cache: true
+          require-lockfile: true
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --no-project scripts/package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/*-windows-x64.zip
+          archive: false
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/*-linux-x64.tar.gz
+          archive: false
