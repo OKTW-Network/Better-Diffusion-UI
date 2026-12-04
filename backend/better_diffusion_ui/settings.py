@@ -18,6 +18,9 @@ class SystemSettings(BaseModel):
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
     torch_compile: bool = False
     quant_matmul: bool = Field(False, description="INT8 / FP8 matmul for quantized layers; needs torch_compile")
+    lora_fuse: bool = Field(
+        False, description="add LoRAs into the model weights at load: no per-step cost, but a strength change reloads"
+    )
     tunable_op: bool = False
     fast_safetensors: bool = Field(True, description="load weights with fastsafetensors' parallel reads instead of mmap")
     cpu_rng: bool = Field(True, description="draw seeded noise on the CPU so a seed gives the same image on any GPU")

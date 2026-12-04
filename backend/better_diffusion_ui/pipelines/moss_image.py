@@ -159,7 +159,7 @@ def load(
     dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
-    loras: list[Path],
+    loras: list[tuple[Path, float | None]],
 ) -> MossImageRunner:
     """Load MOSS-Image component safetensors into a MossImageRunner."""
     transformer = common.instantiate_and_load(
@@ -200,7 +200,9 @@ def load(
         vae=vae,
     )
     module_paths = [n for n, _ in transformer.named_modules()]
-    lora.load(pipe, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
+    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        pipe.to(device)
+    lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
     blocks = (transformer.layers, transformer.text_embedder.blocks)
     stream = offload in ("group", "sequential")
     if stream:  # hidden from per-layer offload, which would reload them for every guidance branch

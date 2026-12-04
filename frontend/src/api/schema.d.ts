@@ -636,6 +636,12 @@ export interface components {
              */
             quant_matmul: boolean;
             /**
+             * Lora Fuse
+             * @description add LoRAs into the model weights at load: no per-step cost, but a strength change reloads
+             * @default false
+             */
+            lora_fuse: boolean;
+            /**
              * Tunable Op
              * @default false
              */

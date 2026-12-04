@@ -201,7 +201,7 @@ def load(
     dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
-    loras: list[Path],
+    loras: list[tuple[Path, float | None]],
 ) -> AnimaRunner:
     """Load Anima component safetensors into an AnimaRunner."""
     raw_sd = common.load_safetensors(paths["diffusion_model"])
@@ -260,6 +260,8 @@ def load(
         if hasattr(block, "set_progress_bar_config"):
             block.set_progress_bar_config(disable=True)
         blocks.extend(block.sub_blocks.values())
-    lora.load(pipe, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
+    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        pipe.to(device)
+    lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
     hooks = _apply_offload(pipe, device, offload)
     return AnimaRunner(pipe, device, offload_hooks=hooks)

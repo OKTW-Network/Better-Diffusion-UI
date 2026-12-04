@@ -432,7 +432,7 @@ def _build_pipeline(
     device: str,
     offload: models.CpuOffloadMode,
     v_pred: bool,
-    loras: list[Path],
+    loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     tokenizer_dir = str(config_dir / "text_encoder")
     pipe = StableDiffusionXLPipeline(
@@ -447,7 +447,9 @@ def _build_pipeline(
         unet=unet,
         scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
     )
-    lora.load(pipe, loras)
+    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        pipe.to(device)
+    lora.load(pipe, loras, device)
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
     return SDXLRunner(pipe, device, v_pred)
 
@@ -458,7 +460,7 @@ def load(
     dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
-    loras: list[Path],
+    loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
     ckpt = common.load_safetensors(paths["checkpoint"])
@@ -481,7 +483,7 @@ def load_split(
     dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
-    loras: list[Path],
+    loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
     unet_sd = common.load_safetensors(paths["diffusion_model"])

@@ -1226,6 +1226,26 @@ export function SettingsSidebar({
 
             <section className="grid gap-1.5">
               <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={`${id}-lora-fuse`} className="text-xs text-muted-foreground">
+                  Fuse LoRA
+                </Label>
+                <Switch
+                  id={`${id}-lora-fuse`}
+                  checked={systemSettings.lora_fuse}
+                  disabled={settingsDisabled}
+                  onCheckedChange={(checked) =>
+                    onSystemSettingsChange({ ...systemSettings, lora_fuse: checked })
+                  }
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Merge LoRAs into the model weights when it loads, so they add no time per step. Changing
+                a LoRA strength reloads the model
+              </p>
+            </section>
+
+            <section className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <Label htmlFor={`${id}-tunable-op`} className="text-xs text-muted-foreground">
                   TunableOp
                 </Label>

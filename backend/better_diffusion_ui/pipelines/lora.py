@@ -2,7 +2,7 @@
 
 Strengths are updated in place. The layer adds the deltas to its weight on every forward and keeps one GEMM,
 instead of peft's two rank-r GEMMs per adapter over the activations, whose extra leaf modules each get a
-group-offload hook and break the compiled graph.
+group-offload hook and break the compiled graph. A fused adapter is added into the weight once at load instead.
 """
 
 from __future__ import annotations
@@ -57,8 +57,12 @@ _LORA_CLASSES = {
 }
 
 
-def unwrap_peft(pipe: Any) -> None:
-    """Swap each peft LoRA wrapper for its base layer, which then carries the LoRA weights itself."""
+def unwrap_peft(pipe: Any, fused: list[float | None] | None = None, device: str = "cpu") -> None:
+    """Swap each peft LoRA wrapper for its base layer, which then carries the LoRA weights itself.
+
+    An adapter whose `fused` strength is set is added into the base weight once on `device`, so it costs nothing
+    per forward; QuantLinear's storage stays quantized, so there it keeps its buffers at that fixed strength.
+    """
     for mod in pipe.components.values():
         if not isinstance(mod, torch.nn.Module):
             continue
@@ -66,17 +70,35 @@ def unwrap_peft(pipe: Any) -> None:
             base = layer.get_base_layer()
             if type(base) not in _LORA_CLASSES:
                 raise ValueError(f"LoRA on {type(base).__name__} layers ({name}) is not supported")
-            dtype = base.dtype if isinstance(base, quant.QuantLinear) else base.weight.dtype
-            base.lora_adapters = []
-            for k, adapter in enumerate(layer.lora_A):
-                down, up = layer.lora_A[adapter], layer.lora_B[adapter]
+            is_quant = isinstance(base, quant.QuantLinear)
+            dtype = base.dtype if is_quant else base.weight.dtype
+            adapters: list[tuple[int, float, torch.Tensor]] = []
+            deltas: list[tuple[torch.Tensor, torch.Tensor, float]] = []
+            for adapter in layer.lora_A:
+                down, up = layer.lora_A[adapter].weight.detach(), layer.lora_B[adapter]
                 if up.bias is not None:
                     raise ValueError(f"LoRA with bias ({name}) is not supported")
-                base.register_buffer(f"lora_down{k}", down.weight.detach().flatten(1).to(dtype))
-                base.register_buffer(f"lora_up{k}", up.weight.detach().flatten(1).to(dtype))
+                up = up.weight.detach()
+                index = int(adapter.removeprefix("lora"))
                 scale = float(layer.scaling[adapter])
-                base.lora_adapters.append((int(adapter.removeprefix("lora")), scale, torch.tensor(scale)))
-            base.__class__ = _LORA_CLASSES[type(base)]
+                strength = fused[index] if fused else None
+                if strength is not None and not is_quant:
+                    deltas.append((up, down, scale * strength))
+                    continue
+                k = len(adapters)
+                base.register_buffer(f"lora_down{k}", down.flatten(1).to(dtype))
+                base.register_buffer(f"lora_up{k}", up.flatten(1).to(dtype))
+                adapters.append((index, scale, torch.tensor(scale * (1.0 if strength is None else strength))))
+            if deltas:  # one upload and download per layer; fp32 GEMMs on the CPU take 20 s for MOSS-Image
+                w = base.weight
+                with torch.no_grad():
+                    acc = w.flatten(1).to(device).float()
+                    for up, down, alpha in deltas:
+                        acc.addmm_(up.flatten(1).to(device).float(), down.flatten(1).to(device).float(), alpha=alpha)
+                    w.copy_(acc.to(w.dtype).view(w.shape))
+            if adapters:
+                base.lora_adapters = adapters
+                base.__class__ = _LORA_CLASSES[type(base)]
             parent, _, attr = name.rpartition(".")
             setattr(mod.get_submodule(parent), attr, base)
 
@@ -135,17 +157,19 @@ def kohya_resolver(module_paths: Iterable[str]) -> Callable[[str], str]:
 
 def load(
     pipe: Any,
-    paths: list[Path],
+    loras: list[tuple[Path, float | None]],
+    device: str,
     adapt: Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]] | None = None,
 ) -> None:
-    """Inject one adapter per file, all active; call before offload hooks and torch.compile.
+    """Inject one adapter per (file, fused strength or None to set it later), all active.
 
-    Pipelines without diffusers' load_lora_weights need `adapt` to produce peft keys for pipe.transformer.
+    Call before offload hooks and torch.compile. Pipelines without diffusers' load_lora_weights need `adapt`
+    to produce peft keys for pipe.transformer.
     """
-    if not paths:
+    if not loras:
         return
     transformers_logging.disable_progress_bar()  # text encoder adapters print a "Loading weights" bar each
-    for i, path in enumerate(paths):
+    for i, (path, _) in enumerate(loras):
         name = adapter_name(i)
         sd = load_file(path)
         if any("dora_scale" in k for k in sd):  # diffusers drops it with only a warning
@@ -158,7 +182,7 @@ def load(
             pipe.transformer.load_lora_adapter(sd, prefix=None, adapter_name=name)
         if not any(name in layer.lora_A for layer in _lora_layers(pipe)):
             raise ValueError(f"LoRA {path.name} matches no layers of this model")
-    unwrap_peft(pipe)
+    unwrap_peft(pipe, [strength for _, strength in loras], device)
 
 
 def set_weights(pipe: Any, weights: list[float]) -> None:

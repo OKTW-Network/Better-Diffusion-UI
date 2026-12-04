@@ -11,7 +11,9 @@ from .. import models
 from . import anima, lora, moss_image, sdxl
 from .common import PipelineRunner, compile_denoiser, set_vae_tiling
 
-_Loader = Callable[[dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode, list[Path]], PipelineRunner]
+_Loader = Callable[
+    [dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode, list[tuple[Path, float | None]]], PipelineRunner
+]
 
 _LOADERS: dict[models.ArchitectureId, _Loader] = {
     "sdxl": sdxl.load,
@@ -28,7 +30,7 @@ def load_pipeline(
     dtype: torch.dtype,
     device: str,
     cpu_offload: models.CpuOffloadMode = "off",
-    loras: list[Path] | None = None,
+    loras: list[tuple[Path, float | None]] | None = None,
 ) -> PipelineRunner:
     """Load and configure the pipeline runner for the given model architecture."""
     runner = _LOADERS[architecture](paths, config_dir, dtype, device, cpu_offload, loras or [])

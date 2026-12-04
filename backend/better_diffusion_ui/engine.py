@@ -229,16 +229,18 @@ def _load(
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
-    lora_paths = [models.resolve_lora(p.architecture, lora.file) for lora in p.loras]
     device = _device()
     s = settings.load()
+    loras = [
+        (models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras
+    ]
     offload = s.cpu_offload
     compile_ = s.torch_compile and _triton_available()
     quant_matmul = compile_ and s.quant_matmul
     cache_key = (
         p.architecture,
         tuple(sorted((k, str(v)) for k, v in paths.items())),
-        tuple(str(path) for path in lora_paths),  # strengths change in place, files need a reload
+        tuple((str(path), strength) for path, strength in loras),  # unfused strengths change in place
         device,
         offload,
         compile_,
@@ -270,7 +272,7 @@ def _load(
         suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if compile_ else ""
         on_status(f"Loading {arch.label}{suffix}")
     pipe = pipelines.load_pipeline(
-        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload, loras=lora_paths
+        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload, loras=loras
     )
     if compile_:
         if offload == "group":

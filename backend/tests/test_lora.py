@@ -27,7 +27,7 @@ def test_moss_lora_splits_fused_qkv_into_the_transformer(tmp_path) -> None:
     base_k, base_o = model.layers[0].proj["k"](x), model.layers[0].proj["o"](x)
 
     paths = [n for n, _ in model.named_modules()]
-    lora.load(pipe, [tmp_path / "style.safetensors"], lambda sd: moss_image.adapt_lora_state_dict(sd, paths))
+    lora.load(pipe, [(tmp_path / "style.safetensors", None)], "cpu", lambda sd: moss_image.adapt_lora_state_dict(sd, paths))
     lora.set_weights(pipe, [1.5])
 
     k, o = model.layers[0].proj["k"], model.layers[0].proj["o"]
@@ -69,7 +69,7 @@ def test_lora_rejects_dora_instead_of_dropping_its_scale(tmp_path) -> None:
     }, tmp_path / "dora.safetensors")
     pipe = SimpleNamespace(load_lora_weights=lambda *a, **k: pytest.fail("reached diffusers"))
     with pytest.raises(ValueError, match="DoRA"):
-        lora.load(pipe, [tmp_path / "dora.safetensors"])
+        lora.load(pipe, [(tmp_path / "dora.safetensors", None)], "cpu")
 
 
 def test_lora_wraps_quantized_linear_without_touching_its_storage() -> None:
@@ -129,3 +129,23 @@ def test_set_weights_scales_each_adapter_in_place() -> None:
     lora.set_weights(pipe, [0.0, 2.0])
     assert layer.lora_adapters[0][2] is scaling  # same tensor, so torch.compile does not recompile
     torch.testing.assert_close(layer(x), base + 2.0 * delta[1])
+
+
+@pytest.mark.parametrize("fused", [[0.5, -1.0], [0.5, None]])
+def test_fused_adapters_are_added_into_the_weight(fused) -> None:
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    for i in range(2):
+        cfg = LoraConfig(r=2, lora_alpha=4, target_modules=["0"], init_lora_weights=False)
+        inject_adapter_in_model(cfg, model, adapter_name=lora.adapter_name(i))
+    x = torch.randn(3, 4)
+    base = model[0].base_layer(x)
+    delta = [model[0].lora_B[n](model[0].lora_A[n](x)) * 2 for n in ("lora0", "lora1")]
+    pipe = SimpleNamespace(components={"transformer": model})
+    lora.unwrap_peft(pipe, fused, str(torch.accelerator.current_accelerator() or "cpu"))
+    lora.set_weights(pipe, [0.5, -1.0])
+
+    torch.testing.assert_close(model[0](x), base + 0.5 * delta[0] - delta[1])
+    if None in fused:  # the unfused adapter keeps buffers, renumbered from 0
+        assert [a[0] for a in model[0].lora_adapters] == [1]
+    else:
+        assert type(model[0]) is torch.nn.Linear  # no per-forward LoRA work left

@@ -227,6 +227,7 @@ export default function App() {
           vae_tile_size: 512,
           torch_compile: false,
           quant_matmul: false,
+          lora_fuse: false,
           tunable_op: false,
           fast_safetensors: true,
           cpu_rng: true,
