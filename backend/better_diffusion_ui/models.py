@@ -19,7 +19,7 @@ class OnStatus(Protocol):
     def __call__(self, message: str, detail: str | None = None, /) -> None: ...
 
 
-ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "moss_image"]
+ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 
 _SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "Beta", "SGM Uniform"]
@@ -70,6 +70,8 @@ FLOW_SAMPLERS = [
     "LCM",
 ]
 ANIMA_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
+# the Anima 3.8B model card recommends Beta
+ANIMA_3_8B_SAMPLERS: dict[str, list[str]] = {s: ["Beta", "Simple", "Karras", "Exponential"] for s in FLOW_SAMPLERS}
 # MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
 MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {s: ["Simple"] for s in FLOW_SAMPLERS}
 
@@ -79,6 +81,9 @@ UNSLOTH_MOSS_REVISIONS = {
     "SFT": "8fb0d8c3a126cfd1406acaf96698dbfe9d99b680",
     "Base": "599ababd2e98f69839d83bbeb1dc81bb2cc63996",
 }
+QWEN35_4B_REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+# Pinned: the loader understands this snapshot's Semantic Connector v2 bundle
+ANIMA_3_8B_REVISION = "3ef641256377dc4e7efbf35d426ca31c1fe5180b"
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
 
@@ -156,31 +161,54 @@ class ModelsCatalog(BaseModel):
     files: dict[str, list[str]]
 
 
-CONFIG_SOURCES: dict[str, ConfigSource] = {
-    "sdxl": ConfigSource(
-        "stabilityai/stable-diffusion-xl-base-1.0",
-        {
-            "text_encoder/vocab.json": "tokenizer/vocab.json",
-            "text_encoder/merges.txt": "tokenizer/merges.txt",
-        },
+_ANIMA_CONFIG = ConfigSource(
+    "circlestone-labs/Anima-Base-v1.0-Diffusers",
+    {
+        "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
+        "text_encoder/t5_tokenizer/tokenizer.json": "t5_tokenizer/tokenizer.json",
+    },
+)
+CONFIG_SOURCES: dict[str, tuple[ConfigSource, ...]] = {
+    "sdxl": (
+        ConfigSource(
+            "stabilityai/stable-diffusion-xl-base-1.0",
+            {
+                "text_encoder/vocab.json": "tokenizer/vocab.json",
+                "text_encoder/merges.txt": "tokenizer/merges.txt",
+            },
+        ),
     ),
-    "anima": ConfigSource(
-        "circlestone-labs/Anima-Base-v1.0-Diffusers",
-        {
-            "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
-            "text_encoder/t5_tokenizer/tokenizer.json": "t5_tokenizer/tokenizer.json",
-        },
+    "anima": (_ANIMA_CONFIG,),
+    "anima_3_8b": (
+        _ANIMA_CONFIG,
+        ConfigSource(
+            "Qwen/Qwen3.5-4B",
+            {"text_encoder_2/tokenizer.json": "tokenizer.json"},
+            revision=QWEN35_4B_REVISION,
+        ),
     ),
-    "moss_image": ConfigSource(
-        "OpenMOSS-Team/MOSS-Image-SFT",
-        {
-            "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
-            "text_encoder/chat_template.jinja": "tokenizer/chat_template.jinja",
-        },
-        revision=MOSS_CONFIG_REVISION,
+    "moss_image": (
+        ConfigSource(
+            "OpenMOSS-Team/MOSS-Image-SFT",
+            {
+                "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
+                "text_encoder/chat_template.jinja": "tokenizer/chat_template.jinja",
+            },
+            revision=MOSS_CONFIG_REVISION,
+        ),
     ),
 }
 
+_ANIMA_TEXT_ENCODER = DefaultWeightSource(
+    filename="qwen_3_06b_base.safetensors",
+    repo_id="circlestone-labs/Anima",
+    repo_file="split_files/text_encoders/qwen_3_06b_base.safetensors",
+)
+_ANIMA_VAE = DefaultWeightSource(
+    filename="qwen_image_vae.safetensors",
+    repo_id="circlestone-labs/Anima",
+    repo_file="split_files/vae/qwen_image_vae.safetensors",
+)
 DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSource, ...]] = {
     ("sdxl", "checkpoint"): (
         DefaultWeightSource(
@@ -241,20 +269,26 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             repo_file="split_files/diffusion_models/anima-base-v1.0.safetensors",
         ),
     ),
-    ("anima", "text_encoder"): (
+    ("anima", "text_encoder"): (_ANIMA_TEXT_ENCODER,),
+    ("anima", "vae"): (_ANIMA_VAE,),
+    ("anima_3_8b", "diffusion_model"): (
         DefaultWeightSource(
-            filename="qwen_3_06b_base.safetensors",
-            repo_id="circlestone-labs/Anima",
-            repo_file="split_files/text_encoders/qwen_3_06b_base.safetensors",
+            filename="Anima-3.8B-v1.1.safetensors",
+            repo_id="lylogummy/Anima-3.8B",
+            repo_file="difussion_models/Anima-3.8B-v1.1.safetensors",
+            revision=ANIMA_3_8B_REVISION,
         ),
     ),
-    ("anima", "vae"): (
+    ("anima_3_8b", "text_encoder"): (_ANIMA_TEXT_ENCODER,),
+    ("anima_3_8b", "text_encoder_2"): (
         DefaultWeightSource(
-            filename="qwen_image_vae.safetensors",
-            repo_id="circlestone-labs/Anima",
-            repo_file="split_files/vae/qwen_image_vae.safetensors",
+            filename="qwen35_4b.safetensors",
+            repo_id="lylogummy/Anima-3.8B",
+            repo_file="text_encoders/qwen35_4b.safetensors",
+            revision=ANIMA_3_8B_REVISION,
         ),
     ),
+    ("anima_3_8b", "vae"): (_ANIMA_VAE,),
     ("moss_image", "diffusion_model"): (
         DefaultWeightSource(
             filename="moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
@@ -378,6 +412,25 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(ANIMA_SAMPLERS),
         default_sampler="ER SDE",
         schedulers=ANIMA_SAMPLERS,
+        defaults=SamplingOptions(shift=3.0),
+    ),
+    "anima_3_8b": ArchitectureInfo(
+        id="anima_3_8b",
+        label="Anima 3.8B",
+        folder="anima_3_8b",
+        lora_folder="anima_3_8b/lora",
+        default_steps=30,
+        default_cfg=5.0,
+        dimension_multiple=16,
+        slots=[
+            _slot("anima_3_8b", "diffusion_model", "Diffusion Model", "anima_3_8b/transformer"),
+            _slot("anima_3_8b", "text_encoder", "Text Encoder (Qwen3-0.6B)", "anima/text_encoder"),
+            _slot("anima_3_8b", "text_encoder_2", "Text Encoder 2 (Qwen3.5-4B)", "anima_3_8b/text_encoder_2"),
+            _slot("anima_3_8b", "vae", "VAE (Qwen-Image)", "anima/vae"),
+        ],
+        samplers=list(ANIMA_3_8B_SAMPLERS),
+        default_sampler="ER SDE",
+        schedulers=ANIMA_3_8B_SAMPLERS,
         defaults=SamplingOptions(shift=3.0),
     ),
     "moss_image": ArchitectureInfo(

@@ -145,14 +145,16 @@ _SDXL = _Spec(
     "madebyollin/taesdxl", "taesdxl_decoder.safetensors", "b20258aaef75ef61e659c1e0f14f251cf0ad153e",
     lambda: _taesd_decoder(4), lambda sd: sd, lambda x: x,
 )  # fmt: skip
+# unmodified mirror of madebyollin/taehv safetensors/taew2_1.safetensors (sha256 04766eac…a93f)
+_ANIMA = _Spec(
+    "OzzyGT/taew2_1", "taew2_1.safetensors", "4f23bfa06fbb9bc3331d70db8c1dfc5eb2cd1441",
+    _taew_decoder, _taew_keys, lambda x: x[:, :, -1], _decode_taew,
+)  # fmt: skip
 SPECS: dict[str, _Spec] = {
     "sdxl": _SDXL,
     "sdxl_split": _SDXL,
-    # unmodified mirror of madebyollin/taehv safetensors/taew2_1.safetensors (sha256 04766eac…a93f)
-    "anima": _Spec(
-        "OzzyGT/taew2_1", "taew2_1.safetensors", "4f23bfa06fbb9bc3331d70db8c1dfc5eb2cd1441",
-        _taew_decoder, _taew_keys, lambda x: x[:, :, -1], _decode_taew,
-    ),
+    "anima": _ANIMA,
+    "anima_3_8b": _ANIMA,
     "moss_image": _Spec(
         "madebyollin/taef2", "taef2.safetensors", "bd244ebfe4398c84fbf312a2f1c868c676b500e3",
         lambda: _taesd_decoder(32, use_midblock_gn=True), _diffusers_tiny_keys, _unpatchify,

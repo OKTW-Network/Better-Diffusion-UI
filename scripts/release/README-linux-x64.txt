@@ -69,6 +69,7 @@ torch.compile 與使用 linear attention 的模型會用到 Triton，它需要 C
 啟動時會自動建立 data/models/、data/outputs/ 與 data/logs/：
 - data/models/sdxl/         SDXL：checkpoint/、unet/、text_encoder/、text_encoder_2/、vae/、lora/
 - data/models/anima/        Anima：transformer/、text_encoder/、vae/、lora/
+- data/models/anima_3_8b/   Anima 3.8B：transformer/、text_encoder_2/、lora/（另沿用 anima/ 的 text_encoder/ 與 vae/）
 - data/models/moss_image/   MOSS-Image：transformer/、text_encoder/、vae/、lora/
 - data/outputs/             生成的 PNG 圖片（參數內嵌於 PNG metadata）
 - data/logs/                執行紀錄（latest.log 為本次、previous.log 為上一次啟動，回報問題時請附上）

@@ -196,8 +196,12 @@ def ensure_config(
 ) -> Path:
     """Return the architecture folder after downloading any missing config/tokenizer files into it."""
     target = models.MODELS / arch.folder
-    src = models.CONFIG_SOURCES[arch.folder]
-    missing = {dst: repo_file for dst, repo_file in src.files.items() if not (target / dst).is_file()}
+    missing = [
+        (src, dst, repo_file)
+        for src in models.CONFIG_SOURCES[arch.folder]
+        for dst, repo_file in src.files.items()
+        if not (target / dst).is_file()
+    ]
     if not missing:
         return target
     if on_progress:
@@ -207,7 +211,7 @@ def ensure_config(
 
     staging = target / ".hf_cfg"
     try:
-        for idx, (dst, repo_file) in enumerate(missing.items(), start=1):
+        for idx, (src, dst, repo_file) in enumerate(missing, start=1):
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             downloaded = hf_hub_download(

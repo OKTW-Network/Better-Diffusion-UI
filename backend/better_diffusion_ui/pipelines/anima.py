@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -112,32 +113,35 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
 
 
 def _apply_offload(
-    pipe: Any, device: str, offload: models.CpuOffloadMode
+    pipe: Any, device: str, offload: models.CpuOffloadMode, extra: dict[str, torch.nn.Module] | None = None
 ) -> list[Any]:
+    """`extra` holds components kept outside the pipeline; they run first, before the pipeline's text encoder."""
+    extra = extra or {}
     if offload == "off":
         pipe.to(device)
+        for mod in extra.values():
+            mod.to(device)
         return []
 
     dev = torch.device(device)
     exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
+    modules = [*extra.values(), *(getattr(pipe, name, None) for name in _OFFLOAD_ORDER)]
+    # accelerate's hooks fail on a module without parameters, which has nothing to offload anyway
+    modules = [mod for mod in modules if isinstance(mod, torch.nn.Module) and next(mod.parameters(), None) is not None]
     if offload == "model":
         hooks: list[Any] = []
         prev_hook = None
-        for name in _OFFLOAD_ORDER:
-            mod = getattr(pipe, name, None)
-            if not isinstance(mod, torch.nn.Module):
-                continue
+        for mod in modules:
             _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
             hooks.append(prev_hook)
         return hooks
     if offload == "group":
         common.apply_group_offload(pipe, exec_device)
+        common.apply_group_offload(SimpleNamespace(components=extra), exec_device)
         return []
 
-    for name in _OFFLOAD_ORDER:
-        mod = getattr(pipe, name, None)
-        if isinstance(mod, torch.nn.Module):
-            cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
+    for mod in modules:
+        cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
     return []
 
 
@@ -149,6 +153,16 @@ def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.
         use_beta_sigmas=schedule == "Beta",
     )
     return make_flow_scheduler(sampler, grid, generator)
+
+
+def disable_progress_bars(pipe: Any) -> None:
+    # ModularPipeline.set_progress_bar_config only reaches top-level blocks; the denoise loop is nested
+    blocks = [pipe._blocks]  # pipe.blocks returns a copy
+    while blocks:
+        block = blocks.pop()
+        if hasattr(block, "set_progress_bar_config"):
+            block.set_progress_bar_config(disable=True)
+        blocks.extend(block.sub_blocks.values())
 
 
 class AnimaRunner:
@@ -226,7 +240,23 @@ def load(
         dtype,
         "Anima Text Conditioner",
     )
+    pipe, hooks = build_pipe(paths, config_dir, dtype, device, offload, loras, module_paths, transformer, text_conditioner)
+    return AnimaRunner(pipe, device, offload_hooks=hooks)
 
+
+def build_pipe(
+    paths: dict[str, Path],
+    config_dir: Path,
+    dtype: torch.dtype,
+    device: str,
+    offload: models.CpuOffloadMode,
+    loras: list[tuple[Path, float | None]],
+    module_paths: list[str],
+    transformer: torch.nn.Module,
+    text_conditioner: torch.nn.Module,
+    extra: dict[str, torch.nn.Module] | None = None,
+) -> tuple[Any, list[Any]]:
+    """Load the shared Anima components around a transformer and text conditioner, then apply LoRAs and offload."""
     text_encoder = common.instantiate_and_load(
         lambda: Qwen3Model(Qwen3Config(**_TEXT_ENCODER_CONFIG)),
         adapt_qwen3_state_dict(common.load_safetensors(paths["text_encoder"])),
@@ -259,15 +289,8 @@ def load(
         vae=vae,
         scheduler=scheduler,
     )
-    # ModularPipeline.set_progress_bar_config only reaches top-level blocks; the denoise loop is nested
-    blocks = [pipe._blocks]  # pipe.blocks returns a copy
-    while blocks:
-        block = blocks.pop()
-        if hasattr(block, "set_progress_bar_config"):
-            block.set_progress_bar_config(disable=True)
-        blocks.extend(block.sub_blocks.values())
+    disable_progress_bars(pipe)
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
-    hooks = _apply_offload(pipe, device, offload)
-    return AnimaRunner(pipe, device, offload_hooks=hooks)
+    return pipe, _apply_offload(pipe, device, offload, extra)

@@ -8,7 +8,7 @@
 
 ## 功能特色
 
-- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
+- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`Anima 3.8B`、`MOSS-Image`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
 - **自動下載或自訂模型**：選擇預設權重後按下 Generate 會自動下載缺少的模型與設定檔（支援斷點續傳）；也可自行放入 `.safetensors` 檔案替換任一元件，包含 FP8 / INT8 / W4A8 等[量化模型](#量化模型)。
 - **即時進度與預覽**：生成時即時顯示下載進度、`torch.compile` / TunableOp 編譯進度、生成步數與去噪預覽，可隨時取消。
 - **桌機與手機皆好用**：支援深色／淺色模式、可收合／展開的懸浮提示詞列（`Ctrl + Enter` 觸發生成）、常用比例尺寸預設，並在重整頁面時保留當次設定。
@@ -167,6 +167,7 @@ setup.bat --no-triton
 | **SDXL** | `data/models/sdxl/` | `checkpoint/`（單檔 checkpoint）、`vae/`（選填）、`lora/` |
 | **SDXL (Split)** | `data/models/sdxl/` | `unet/`、`text_encoder/`（CLIP-L）、`text_encoder_2/`（CLIP-G）、`vae/`、`lora/`（與 SDXL 共用目錄） |
 | **Anima** | `data/models/anima/` | `transformer/`、`text_encoder/`（Qwen3-0.6B）、`vae/`（Qwen-Image VAE）、`lora/` |
+| **Anima 3.8B** | `data/models/anima_3_8b/` | `transformer/`、`text_encoder_2/`（Qwen3.5-4B）、`lora/`；Qwen3-0.6B 與 VAE 沿用 Anima 的資料夾 |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE）、`lora/` |
 
 ## LoRA

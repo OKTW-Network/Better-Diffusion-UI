@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from accelerate import init_empty_weights
 from fastapi import HTTPException
 from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressReporter
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
 from better_diffusion_ui import engine, model_downloads, models, pipelines, server
-from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
+from better_diffusion_ui.pipelines import anima, anima_3_8b, common, moss_image, quant, sdxl
 
 
 @pytest.fixture
@@ -298,7 +299,7 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
     assert [c["filename"] for c in calls] == ["tokenizer/chat_template.jinja"]
     assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "edited"
     assert sorted(p.relative_to(arch_dir).as_posix() for p in arch_dir.rglob("*") if p.is_file()) == sorted(
-        models.CONFIG_SOURCES["moss_image"].files
+        dst for src in models.CONFIG_SOURCES["moss_image"] for dst in src.files
     )
 
     calls.clear()
@@ -389,6 +390,30 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert not (model_root / "escape.safetensors").exists()
 
 
+def test_anima_3_8b_pairs_semantic_states_with_their_prompt():
+    from diffusers.modular_pipelines import PipelineState
+
+    fake = SimpleNamespace(prompts=[], dtype=torch.float32)
+    fake.add_prompt = lambda **native: anima_3_8b.AnimaV2Transformer.add_prompt(fake, **native)
+    fake.semantic = {"prompt_embeds": ["positive"], "negative_prompt_embeds": ["negative"]}
+    components = SimpleNamespace(
+        transformer=fake, text_conditioner=anima_3_8b.PromptSlot(fake), _execution_device=torch.device("cpu")
+    )
+    state = PipelineState()
+    for prefix, length in (("", 3), ("negative_", 5)):
+        state.set(f"{prefix}qwen_prompt_embeds", torch.zeros(1, length, 4))
+        state.set(f"{prefix}qwen_attention_mask", torch.ones(1, length))
+        state.set(f"{prefix}t5_input_ids", torch.zeros(1, 2, dtype=torch.long))
+        state.set(f"{prefix}t5_attention_mask", torch.ones(1, 2))
+
+    anima_3_8b._BindSemanticStep()(components, state)
+
+    for name, length in (("prompt_embeds", 3), ("negative_prompt_embeds", 5)):
+        prompt = fake.prompts[int(state.get(name)[0, 0, 0])]
+        assert prompt["source"].shape[1] == length
+        assert prompt["semantic"] is fake.semantic[name]
+
+
 def test_state_dict_adapters():
     raw_anima = {
         "model.diffusion_model.llm_adapter.embed.weight": torch.zeros(2, 2),
@@ -415,6 +440,28 @@ def test_state_dict_adapters():
         anima.split_diffusion_state_dict(
             {"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)}
         )
+
+    with pytest.raises(ValueError, match="Semantic Connector"):
+        anima_3_8b.split_bundle(dict(raw_anima))
+    bundle = anima_3_8b.split_bundle(raw_anima | {"net.anima_v2_connector.v2_query_norms.0.weight": torch.ones(2)})
+    assert {
+        "anima_v2_connector.v2_query_norms.0.weight",
+        "llm_adapter.embed.weight",
+        "transformer_blocks.0.attn1.to_q.weight",
+    } <= bundle.keys()
+
+    with init_empty_weights():
+        qwen35_keys = set(anima_3_8b.build_qwen35_encoder().state_dict())
+    fp8 = torch.zeros(2, 2, dtype=torch.float8_e4m3fn)
+    qwen35 = anima_3_8b.adapt_qwen35_state_dict({
+        **{k: fp8 if k.endswith("proj.weight") else torch.zeros(1) for k in qwen35_keys},
+        # the shipped file's v1 projection head; a full model also has layer 31's MLP
+        "norm.0.weight": fp8,
+        "layers.31.mlp.up_proj.weight": fp8,
+        "layers.31.post_attention_layernorm.weight": torch.zeros(1),
+    })
+    assert qwen35.keys() == qwen35_keys
+    assert isinstance(qwen35["layers.0.mlp.up_proj.weight"], quant.QuantWeight)
 
     flux_cfg = {
         "down_block_types": ["DownEncoderBlock2D", "DownEncoderBlock2D"],
