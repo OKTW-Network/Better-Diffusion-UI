@@ -169,7 +169,11 @@ setup.bat --no-triton
 
 ## LoRA
 
-把 LoRA `.safetensors`（kohya、ComfyUI、diffusers / peft 格式）放進架構的 `lora/` 資料夾，在 Generation 分頁的 LoRA 清單加入並調整強度即可。只調強度不會重新載入模型；新增或移除 LoRA 檔案會重新載入。量化 checkpoint 也能套用 LoRA：LoRA 另外以 bf16 / fp16 計算後疊加，不會改動量化權重。
+把 LoRA `.safetensors`（kohya、ComfyUI、diffusers / peft 格式）放進架構的 `lora/` 資料夾，在 Generation 分頁的 LoRA 清單加入並調整強度即可。新增或移除 LoRA 檔案會重新載入模型。
+
+預設每一步運算時才把 LoRA 疊加到權重上，因此只調強度不會重新載入模型，但每步會多一點時間。開啟 System 分頁的 **Fuse LoRA** 則在載入時直接把 LoRA 合併進模型權重，生成時沒有額外開銷，但改變強度會重新載入模型；適合強度已經決定、要大量生成的情況。
+
+量化 checkpoint 也能套用 LoRA，且不會改動量化權重：LoRA 在運算時疊加到還原後的權重上；開啟 INT8 / FP8 Matmul 時則疊加在輸出上。開啟 Fuse LoRA 時量化層同樣維持這種方式，只是強度固定在載入時的值。
 
 ## 量化模型
 
