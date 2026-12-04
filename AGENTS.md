@@ -43,6 +43,14 @@ When `frontend/dist` exists, FastAPI serves it directly on the single backend po
 - Override GPU detection with `--gpu nvidia|amd|intel` (auto priority: NVIDIA > AMD > Intel) or `ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201`.
 - **`uv sync` and `uv remove` remove `torch`, `torchvision`, and Triton** (keeping only locked packages). Re-run `install_torch.py` afterward, or use `uv sync --inexact`. `uv run` and `uv add` are unaffected.
 
+## Licensing
+
+The project is Apache-2.0. Never copy, port, or transcribe code from GPL / AGPL / non-commercial sources, above all ComfyUI (`comfyanonymous/ComfyUI`, `Comfy-Org/ComfyUI`, GPL-3.0); this includes one-line formulas and test expectations produced by running its code.
+
+- Reading such code to explain a behavior difference is fine. Implement the fix from the original paper or a permissive source (MIT, BSD, Apache-2.0, e.g. diffusers, transformers, `Comfy-Org/comfy-kitchen`), and name that source in the reply.
+- If only a GPL source shows the behavior, report the difference and ask before implementing.
+- Code adapted from a permissive source gets a row in `THIRD_PARTY_NOTICES.md`.
+
 ## Testing
 
 Lazy about test count, never about risk. A test must catch a bug someone would actually ship.
