@@ -4,6 +4,8 @@
 
 在本機執行圖片生成模型，提供桌機與手機皆順手的網頁介面。
 
+![Better Diffusion UI 介面截圖](docs/app-screenshot.webp)
+
 ## 功能特色
 
 - **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`MOSS-Image`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
