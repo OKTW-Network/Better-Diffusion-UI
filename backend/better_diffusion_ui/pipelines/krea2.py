@@ -166,11 +166,6 @@ def load(
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
-    blocks = transformer.transformer_blocks
-    if offload == "group":  # leaf_level lets the CPU queue copies of most of the DiT ahead, filling VRAM
-        transformer.transformer_blocks = torch.nn.ModuleList()
-    common.apply_diffusion_pipeline_offload(pipe, device, offload)
-    if offload == "group":
-        transformer.transformer_blocks = blocks
-        common.stream_blocks(blocks, torch.device(device))
+    streamed = transformer.transformer_blocks if offload == "group" else ()
+    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
     return Krea2Runner(pipe, device)

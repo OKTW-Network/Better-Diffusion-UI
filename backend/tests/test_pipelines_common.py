@@ -147,3 +147,19 @@ def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -
         for _ in range(2):
             torch.testing.assert_close(model(x), expected)
     assert all(p.device.type == "cpu" for p in model.parameters())
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_group_offload_leaves_streamed_blocks_to_stream_blocks_in_order() -> None:
+    device = torch.accelerator.current_accelerator()
+    torch.manual_seed(0)
+    inner = torch.nn.Sequential(*[torch.nn.Linear(8, 8) for _ in range(3)])
+    model = torch.nn.Sequential(torch.nn.Linear(8, 8), inner, torch.nn.Linear(8, 8))
+    blocks = list(inner)
+    x = torch.randn(2, 8, device=device)
+    with torch.inference_mode():
+        expected = copy.deepcopy(model).to(device)(x)
+        apply_group_offload(SimpleNamespace(components={"transformer": model}), device, blocks)
+        assert list(inner) == blocks
+        assert not any(hasattr(b, "_diffusers_hook") for b in blocks)
+        torch.testing.assert_close(model(x), expected)

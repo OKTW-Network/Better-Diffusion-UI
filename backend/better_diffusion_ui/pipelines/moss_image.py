@@ -177,15 +177,8 @@ def load(
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
-    blocks = (transformer.layers, transformer.text_embedder.blocks)
-    stream = offload in ("group", "sequential")
-    if stream:  # hidden from per-layer offload, which would reload them for every guidance branch
-        transformer.layers = transformer.text_embedder.blocks = torch.nn.ModuleList()
-    common.apply_diffusion_pipeline_offload(pipe, device, offload)
-    if stream:
-        transformer.layers, transformer.text_embedder.blocks = blocks
-        common.stream_blocks(
-            [*transformer.text_embedder.blocks, *transformer.layers], torch.device(device), prefetch=offload == "group"
-        )
+    # streamed, since per-layer offload would reload them for every guidance branch
+    streamed = [*transformer.text_embedder.blocks, *transformer.layers]
+    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
 
     return MossImageRunner(pipe, device)

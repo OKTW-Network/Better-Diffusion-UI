@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -149,17 +149,42 @@ def instantiate_and_load(
 
 
 def apply_diffusion_pipeline_offload(
-    pipe: Any, device: str, offload: models.CpuOffloadMode
+    pipe: Any, device: str, offload: models.CpuOffloadMode, streamed: Sequence[torch.nn.Module] = ()
 ) -> None:
-    """Configure CPU offload or move a standard DiffusionPipeline onto the execution device."""
+    """Configure CPU offload or move a standard DiffusionPipeline onto the execution device.
+
+    Under sequential or group offload, `streamed` (in execution order) goes through stream_blocks instead.
+    """
     if offload == "model" and hasattr(pipe, "enable_model_cpu_offload"):
         pipe.enable_model_cpu_offload(device=device)
     elif offload == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
-        pipe.enable_sequential_cpu_offload(device=device)
+        with _detached(pipe.components.values(), streamed):
+            pipe.enable_sequential_cpu_offload(device=device)
+        stream_blocks(streamed, torch.device(device), prefetch=False)
     elif offload == "group":
-        apply_group_offload(pipe, torch.device(device))
+        apply_group_offload(pipe, torch.device(device), streamed)
     else:
         pipe.to(device)
+
+
+@contextmanager
+def _detached(roots: Iterable[Any], modules: Sequence[torch.nn.Module]) -> Generator[None]:
+    """Detach `modules` from their parents under `roots` for the block, so offload hooks skip them."""
+    ids = {id(m) for m in modules}
+    saved = [
+        (parent, parent._modules)
+        for root in roots
+        if isinstance(root, torch.nn.Module)
+        for parent in root.modules()
+        if any(id(child) in ids for child in parent._modules.values())
+    ]
+    for parent, children in saved:
+        parent._modules = {name: child for name, child in children.items() if id(child) not in ids}
+    try:
+        yield
+    finally:
+        for parent, children in saved:
+            parent._modules = children  # the original dict, so a ModuleList keeps its order
 
 
 def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
@@ -190,23 +215,30 @@ def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
         remaining -= n + 511
 
 
-def apply_group_offload(pipe: Any, device: torch.device) -> None:
-    """Per-layer offload from pinned RAM, prefetching the next layer on a side stream while this one runs."""
-    for name, mod in pipe.components.items():
-        if not isinstance(mod, torch.nn.Module):
-            continue
-        if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
-            mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
-            continue
-        pin_packed([*mod.parameters(), *mod.buffers()])  # diffusers' pin_memory() then keeps these as they are
-        if name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
-            # per decoder layer, since Qwen3.5's linear attention reads conv1d.weight without calling conv1d
-            apply_group_offloading(
-                mod, device, offload_type="block_level", num_blocks_per_group=1, use_stream=True, record_stream=True
-            )
-        else:
-            # leaf_level, since block_level only splits top-level ModuleLists and keeps CLIP / VAE whole
-            apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)
+def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torch.nn.Module] = ()) -> None:
+    """Per-layer offload from pinned RAM, prefetching the next layer on a side stream while this one runs.
+
+    `streamed` (in execution order) goes through stream_blocks instead: leaf_level lets the CPU queue copies of
+    most of a model ahead, filling VRAM.
+    """
+    with _detached(pipe.components.values(), streamed):
+        for name, mod in pipe.components.items():
+            if not isinstance(mod, torch.nn.Module):
+                continue
+            if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
+                mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
+                continue
+            pin_packed([*mod.parameters(), *mod.buffers()])  # diffusers' pin_memory() then keeps these as they are
+            if name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
+                # per decoder layer, since Qwen3.5's linear attention reads conv1d.weight without calling conv1d
+                apply_group_offloading(
+                    mod, device, offload_type="block_level", num_blocks_per_group=1, use_stream=True,
+                    record_stream=True,
+                )
+            else:
+                # leaf_level, since block_level only splits top-level ModuleLists and keeps CLIP / VAE whole
+                apply_group_offloading(mod, device, offload_type="leaf_level", use_stream=True, record_stream=True)
+    stream_blocks(streamed, device)
 
 
 def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefetch: bool = True) -> None:
@@ -221,6 +253,8 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream right
     before it runs, holding one block.
     """
+    if not blocks:
+        return
     backend = torch.get_device_module(device)
     copy_stream = backend.Stream(device) if prefetch else None
     pin_packed(t for block in blocks for t in (*block.parameters(), *block.buffers()))

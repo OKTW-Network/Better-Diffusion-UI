@@ -114,12 +114,8 @@ def _apply_offload(
             hooks.append(prev_hook)
         return hooks
     if offload == "group":
-        blocks = pipe.transformer.transformer_blocks
-        pipe.transformer.transformer_blocks = torch.nn.ModuleList()  # leaf_level would queue most of the DiT ahead
-        common.apply_group_offload(pipe, exec_device)
+        common.apply_group_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
         common.apply_group_offload(SimpleNamespace(components=extra), exec_device)
-        pipe.transformer.transformer_blocks = blocks
-        common.stream_blocks(blocks, exec_device)
         return []
 
     for mod in modules:
