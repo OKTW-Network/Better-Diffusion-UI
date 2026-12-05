@@ -160,6 +160,54 @@ def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path, monkeyp
     assert not model.int8.quant_matmul and not model.fp8.quant_matmul  # zero point and missing FP8 keep the dense path
 
 
+def _tiled(scales: torch.Tensor) -> torch.Tensor:
+    """Block scales in cuBLAS's tiled layout, placed by its documented offset formula."""
+    n, cols = scales.shape
+    padded_rows, padded_cols = -(-n // 128) * 128, -(-cols // 4) * 4
+    out = torch.zeros(padded_rows * padded_cols)
+    for r in range(n):
+        for c in range(cols):
+            out[(r // 128) * 128 * padded_cols + (c // 4) * 512 + (r % 32) * 16 + (r % 128) // 32 * 4 + c % 4] = scales[r, c]
+    return out.view(padded_rows, padded_cols)
+
+
+def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeypatch) -> None:
+    torch.manual_seed(0)
+    w_mx, w_nv = torch.randn(N, K), torch.randn(N, K)
+    exp = torch.ceil(torch.log2(w_mx.view(N, -1, 32).abs().amax(-1) / 448))
+    scale_2 = w_nv.abs().amax() / (448 * 6)
+    block_scales = (w_nv.view(N, -1, 16).abs().amax(-1) / 6 / scale_2).to(torch.float8_e4m3fn)
+    values = w_nv.view(N, -1, 16) / (block_scales.float() * scale_2)[..., None]
+    grid = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6])
+    codes = ((values.abs()[..., None] - grid).abs().argmin(-1) | ((values < 0).long() << 3)).view(N, K)
+    sd = {
+        "mx.weight": (w_mx.view(N, -1, 32) / 2 ** exp[..., None]).view(N, K).to(torch.float8_e4m3fn),
+        "mx.weight_scale": _tiled(exp + 127).to(torch.uint8),
+        "nv.weight": ((codes[:, 0::2] << 4) | codes[:, 1::2]).to(torch.uint8),
+        "nv.weight_scale": _tiled(block_scales.float()).to(torch.float8_e4m3fn),
+        "nv.weight_scale_2": scale_2,
+        **{f"{n}.bias": torch.zeros(N) for n in (*_LAYERS, "mx", "nv")},
+        **{f"{n}.weight": torch.randn(N, K) for n in _LAYERS},
+    }
+    metadata = {"_quantization_metadata": json.dumps({"layers": {"mx": {"format": "mxfp8"}, "nv": {"format": "nvfp4"}}})}
+    save_file(sd, tmp_path / "b.safetensors", metadata=metadata)
+
+    class Model(_Model):
+        def __init__(self) -> None:
+            super().__init__()
+            self.mx, self.nv = torch.nn.Linear(K, N), torch.nn.Linear(K, N)
+
+    model = instantiate_and_load(Model, load_safetensors(tmp_path / "b.safetensors"), torch.float32, "test")
+
+    for name, w, tol in (("mx", w_mx, 0.04), ("nv", w_nv, 0.12)):
+        layer = getattr(model, name)
+        assert isinstance(layer, QuantLinear)
+        assert (layer.weight - w).norm() / w.norm() < tol, name
+    monkeypatch.setattr(quant, "_fp8_mm", lambda *_: None)
+    enable_quant_matmul(model, "cpu")
+    assert not model.mx.quant_matmul and not model.nv.quant_matmul  # the FP8 / INT8 paths ignore block scales
+
+
 def test_scaled_weights_without_a_known_marker_are_rejected(tmp_path) -> None:
     sd = {"a.weight": torch.randn(N, K).to(torch.float8_e4m3fn), "a.weight_scale": torch.rand(N, 1)}
     save_file(sd, tmp_path / "ct.safetensors")

@@ -1,7 +1,7 @@
 """Quantized safetensors (ComfyUI comfy_quant, Unsloth/torchao): grouping, dequantization, and QuantLinear.
 
-The decoders (bit-plane unpacking, grouped INT3-6 to INT8 grid, int4 nibbles, regular Hadamard rotation)
-are modified from the eager backend of Comfy-Org/comfy-kitchen (Apache-2.0, Copyright (c) 2025 Comfy Org;
+The decoders (bit-plane unpacking, grouped INT3-6 to INT8 grid, int4 nibbles, regular Hadamard rotation,
+MXFP8 / NVFP4 block scales in the cuBLAS tiled layout) are modified from the eager backend of Comfy-Org/comfy-kitchen (Apache-2.0, Copyright (c) 2025 Comfy Org;
 see THIRD_PARTY_NOTICES.md).
 """
 
@@ -17,15 +17,21 @@ from torch.utils._pytree import tree_map
 
 _FP8 = {"float8_e4m3fn": torch.float8_e4m3fn, "float8_e5m2": torch.float8_e5m2}
 _GROUPED_BITS = {"w3a8_int8": 3, "asym_w4a8_int8": 4, "w5a8_int8": 5, "w6a8_int8": 6}
-_SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS)
-_TENSOR_KEYS = ("weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel", "weight_codebook")
-_SIDE_KEYS = (*_TENSOR_KEYS[1:], "weight_scale_2", "input_scale", "pre_quant_scale", "weight_correction")
+# Elements per block scale along K
+_BLOCK_SCALED = {"mxfp8": 32, "nvfp4": 16}
+_SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS, *_BLOCK_SCALED)
+_TENSOR_KEYS = (
+    "weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel", "weight_codebook", "weight_scale_2"
+)
+_SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale", "pre_quant_scale", "weight_correction")
 # Per-output-row tensors that a row split (fused qkv chunk) must slice; scalars and codebooks are shared
 _ROW_KEYS = ("weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel")
 # Unsloth prequantized files: torchao tensor subclasses saved as <layer>._weight_<field>
 _TORCHAO_FORMATS = {"Float8Tensor": "float8_e4m3fn", "Int8Tensor": "int8_tensorwise"}
 _H4 = ((1, 1, 1, -1), (1, 1, -1, 1), (1, -1, 1, 1), (-1, 1, 1, 1))
 _HADAMARD: dict[tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
+_E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
+_E2M1_LUT: dict[torch.device, torch.Tensor] = {}
 
 
 def _option(conf: dict[str, Any], key: str, default: Any) -> Any:
@@ -74,11 +80,44 @@ def _grouped_codes(q: torch.Tensor, k: int, bits: int) -> torch.Tensor:
     return codes
 
 
+def _scale_tiles(n: int, cols: int) -> tuple[int, int]:
+    """Row and column tiles of an [n, cols] block-scale matrix in cuBLAS's layout, padded to 128 x 4 tiles."""
+    return -(-n // 128), -(-cols // 4)
+
+
+def _untile_scales(s: torch.Tensor, n: int, cols: int) -> torch.Tensor:
+    """cuBLAS block-scale layout -> [n, cols]: each 128x4 tile is stored as 32 rows of (4 row groups x 4 cols)."""
+    rt, ct = _scale_tiles(n, cols)
+    return s.reshape(rt, ct, 32, 4, 4).permute(0, 3, 2, 1, 4).reshape(rt * 128, ct * 4)[:n, :cols]
+
+
+def _decode_block_scaled(fmt: str, t: dict[str, torch.Tensor]) -> torch.Tensor:
+    q = t["weight"]
+    if fmt == "mxfp8":
+        w = q.float()
+        scales = (t["weight_scale"].view(torch.uint8).to(torch.int32) << 23).view(torch.float32)  # E8M0 = 2^(e-127)
+    else:
+        if q.device not in _E2M1_LUT:
+            _E2M1_LUT[q.device] = torch.tensor(_E2M1, device=q.device)
+        x = q.view(torch.uint8)
+        w = _E2M1_LUT[q.device][torch.stack((x >> 4, x & 0xF), dim=-1).flatten(1).int()]  # high nibble = even column
+        scales = t["weight_scale"].float()
+    n, k = w.shape
+    block = _BLOCK_SCALED[fmt]
+    s = _untile_scales(scales, n, k // block)
+    return (w.view(n, k // block, block) * s.unsqueeze(-1)).view(n, k)
+
+
 def _decode(
     fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor]
 ) -> tuple[torch.Tensor, torch.Tensor | None, int | None]:
-    """(unscaled fp32 [N, K] weight, per-row or per-tensor scale, rotation group); integer-valued unless fp8."""
+    """(fp32 [N, K] weight before its per-row or per-tensor scale, that scale, rotation group).
+
+    Integer-valued unless fp8 or block-scaled.
+    """
     q = t["weight"]
+    if fmt in _BLOCK_SCALED:
+        return _decode_block_scaled(fmt, t), t.get("weight_scale_2"), None
     rotation = int(_option(conf, "convrot_groupsize", 256))
     if fmt in _FP8 or fmt == "int8_tensorwise":
         zero_point = t.get("weight_zero_point")
@@ -140,6 +179,14 @@ class QuantWeight:
                     raise ValueError(f"{self.layer}: {key} must be per-tensor or per-row, got {tuple(t.shape)}")
         elif self.format == "convrot_w4a4":
             k, rotate = cols * 2, True
+        elif self.format in _BLOCK_SCALED:
+            k, rotate = cols * (2 if self.format == "nvfp4" else 1), False
+            rt, ct = _scale_tiles(n, k // _BLOCK_SCALED[self.format])
+            scale = self.tensors.get("weight_scale")
+            if k % _BLOCK_SCALED[self.format] or scale is None or scale.numel() != rt * ct * 512:
+                raise ValueError(f"{self.layer}: {self.format} needs weight_scale in cuBLAS's tiled block-scale layout")
+            if self.format == "nvfp4" and "weight_scale_2" not in self.tensors:
+                raise ValueError(f"{self.layer}: nvfp4 needs weight_scale_2")
         else:
             bits = _GROUPED_BITS[self.format]
             s_rel, s_channel = self.tensors.get("weight_s_rel"), self.tensors.get("weight_s_channel")
@@ -160,7 +207,7 @@ class QuantWeight:
 
     def chunk(self, chunks: int, dim: int = 0) -> tuple[Any, ...]:
         """Split output rows (fused qkv) without dequantizing."""
-        if dim != 0:
+        if dim != 0 or self.format in _BLOCK_SCALED:  # tiled scales split only at 128-row boundaries
             return self.dequantize().chunk(chunks, dim)
         parts = [dict(self.tensors) for _ in range(chunks)]
         for key in _ROW_KEYS:
@@ -294,7 +341,8 @@ def enable_quant_matmul(module: torch.nn.Module, device: str) -> None:
     """
     fp8_works: dict[torch.dtype, bool] = {}
     for layer in module.modules():
-        if not isinstance(layer, QuantLinear) or layer.in_features % 16 or layer.out_features % 16:
+        if (not isinstance(layer, QuantLinear) or layer.format in _BLOCK_SCALED
+                or layer.in_features % 16 or layer.out_features % 16):
             continue
         if fp8 := layer._fp8:
             if fp8 not in fp8_works:

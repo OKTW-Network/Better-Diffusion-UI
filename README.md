@@ -189,13 +189,13 @@ Krea 2 的 transformer 權重採 Krea 2 Community License，不提供自動下�
 
 | 來源 | 支援的格式 |
 | --- | --- |
-| **ComfyUI**（每層帶 `comfy_quant` 標記） | `float8_e4m3fn`、`float8_e5m2`、`int8_tensorwise`（含 ConvRot）、`convrot_w4a4`、`asym_w4a8_int8`、`w3a8_int8`、`w5a8_int8`、`w6a8_int8` |
+| **ComfyUI**（每層帶 `comfy_quant` 標記） | `float8_e4m3fn`、`float8_e5m2`、`int8_tensorwise`（含 ConvRot）、`convrot_w4a4`、`asym_w4a8_int8`、`w3a8_int8`、`w5a8_int8`、`w6a8_int8`、`mxfp8`、`nvfp4`（這兩種一律還原權重運算，不使用 INT8 / FP8 Matmul） |
 | **ComfyUI 舊版** | `scaled_fp8` 檔、`_quantization_metadata` 檔頭 |
 | **Unsloth**（torchao 格式，例如 [`unsloth/MOSS-Image-SFT-FP8`](https://huggingface.co/unsloth/MOSS-Image-SFT-FP8)） | FP8、INT8、INT8-ConvRot（MOSS-Image 的 SFT / Base 與 text encoder 可直接從元件選單自動下載） |
 
 不支援：
 
-- `nvfp4`、`mxfp8`、其他 torchao 量化型別（例如 int4）：載入時會顯示錯誤。
+- 其他 torchao 量化型別（例如 int4）：載入時會顯示錯誤。
 - GGUF（`.gguf`）、bitsandbytes、compressed-tensors（vLLM / llm-compressor）等格式：無法使用。
 - 沒有 scale 也沒有量化標記的純 FP8 檔可以載入，但會在載入時轉回 bf16 / fp16，不會節省記憶體。
 
