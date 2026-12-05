@@ -53,6 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
+      - id: uv-release
+        run: |
+          url=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/astral-sh/uv/releases/latest)
+          echo "version=${url##*/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: build/cache/uv
+          key: uv-release-${{ steps.uv-release.outputs.version }}
       - run: uv run --no-project scripts/package.py
       - uses: actions/upload-artifact@v7
         with:

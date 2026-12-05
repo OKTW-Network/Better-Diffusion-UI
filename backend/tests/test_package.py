@@ -61,7 +61,7 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
     monkeypatch.setattr(
         package,
         "download_uv",
-        lambda _version, target, bin_dir: (bin_dir / package.UV_ASSETS[target][2]).write_bytes(b"fake-uv"),
+        lambda _version, target, bin_dir, _cache: (bin_dir / package.UV_ASSETS[target][2]).write_bytes(b"fake-uv"),
     )
 
     (stage_dir, zip_path), (linux_stage, tar_path) = package.package_release(repo_root=repo, output_dir=out_dir)
@@ -140,21 +140,38 @@ def test_download_uv_verifies_sha256(tmp_path, monkeypatch, target):
     archive = buf.getvalue()
     sha = hashlib.sha256(archive).hexdigest()
 
+    downloads = []
+
     def fake_urlopen(url):
         assert f"/download/0.13.10/{asset}" in url
-        return io.BytesIO(f"{sha}  {asset}\n".encode()) if url.endswith(".sha256") else io.BytesIO(archive)
+        if url.endswith(".sha256"):
+            return io.BytesIO(f"{sha}  {asset}\n".encode())
+        downloads.append(url)
+        return io.BytesIO(archive)
 
     monkeypatch.setattr(package.urllib.request, "urlopen", fake_urlopen)
+    cache = tmp_path / "cache"
+    (cache / "0.13.9").mkdir(parents=True)
+    (cache / "0.13.9" / asset).write_bytes(b"old")
 
-    package.download_uv("0.13.10", target, tmp_path)
-    assert (tmp_path / name).read_bytes() == b"uv-bin!"
+    for bin_dir in (tmp_path / "a", tmp_path / "b"):
+        bin_dir.mkdir()
+        package.download_uv("0.13.10", target, bin_dir, cache)
+        assert (bin_dir / name).read_bytes() == b"uv-bin!"
+    assert len(downloads) == 1
+    assert [p.name for p in cache.iterdir()] == ["0.13.10"]
+
+    (cache / "0.13.10" / asset).write_bytes(b"corrupt")
+    package.download_uv("0.13.10", target, tmp_path / "b", cache)
+    assert len(downloads) == 2
 
     bad = tmp_path / "bad"
     bad.mkdir()
     sha = "0" * 64
     with pytest.raises(ValueError, match="SHA-256"):
-        package.download_uv("0.13.10", target, bad)
+        package.download_uv("0.13.10", target, bad, cache)
     assert not any(bad.iterdir())
+    assert (cache / "0.13.10" / asset).read_bytes() == archive
 
 
 def test_latest_uv_version(monkeypatch):

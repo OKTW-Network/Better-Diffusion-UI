@@ -55,17 +55,29 @@ def latest_uv_version() -> str:
     return version
 
 
-def download_uv(version: str, target: str, bin_dir: Path) -> None:
-    """Download target's official uv binary into bin_dir after verifying the release's SHA-256."""
+def download_uv(version: str, target: str, bin_dir: Path, cache_dir: Path) -> None:
+    """Extract target's official uv binary into bin_dir, reusing cache_dir/<version>/ when its SHA-256 matches."""
     asset, member, name = UV_ASSETS[target]
     url = f"{UV_RELEASES}/download/{version}/{asset}"
-    print(f"> download {url}", flush=True)
-    with urllib.request.urlopen(url) as r:
-        data = r.read()
     with urllib.request.urlopen(url + ".sha256") as r:
         expected = r.read().decode().split()[0]
-    if hashlib.sha256(data).hexdigest() != expected:
-        raise ValueError(f"SHA-256 mismatch for {url}")
+    cached = cache_dir / version / asset
+    data = cached.read_bytes() if cached.is_file() else b""
+    if hashlib.sha256(data).hexdigest() == expected:
+        print(f"> cached {cached}", flush=True)
+    else:
+        print(f"> download {url}", flush=True)
+        with urllib.request.urlopen(url) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"SHA-256 mismatch for {url}")
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cached.with_name(cached.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, cached)
+        for old in cache_dir.iterdir():
+            if old.name != version:
+                shutil.rmtree(old)
     if asset.endswith(".zip"):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             content = zf.read(member)
@@ -172,7 +184,7 @@ def _package_target(
 
     bin_dir = app_dir / "bin"
     bin_dir.mkdir()
-    download_uv(uv_version, target, bin_dir)
+    download_uv(uv_version, target, bin_dir, output_dir / "cache" / "uv")
 
     # Copy backend manifests, installer, and package source (no .venv, no __pycache__)
     stage_backend = app_dir / "backend"

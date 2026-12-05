@@ -91,5 +91,5 @@ uv run --no-project scripts/package.py                      # both targets
 uv run --no-project scripts/package.py --target linux-x64   # repeatable; windows-x64 | linux-x64
 ```
 
-- Both targets download the latest official uv release (`/releases/latest` redirect, SHA-256 verified), so any host can build either.
+- Both targets download the latest official uv release (`/releases/latest` redirect, SHA-256 verified, cached in `build/cache/uv/<version>/`, older versions pruned on download; CI caches that directory keyed on the version), so any host can build either.
 - Launchers and the end-user readme (`scripts/release/README-<target>.txt`, copied as `README.txt`) are written as `.bat` / CRLF for `windows-x64` and `.sh` / LF for `linux-x64`; the tarball sets `0755` on `.sh` / `app/bin/uv` since Windows has no exec bits.
