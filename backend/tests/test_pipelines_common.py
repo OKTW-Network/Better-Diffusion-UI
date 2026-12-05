@@ -11,6 +11,7 @@ from better_diffusion_ui.pipelines.common import (
     apply_group_offload,
     instantiate_and_load,
     load_safetensors,
+    pin_packed,
     stream_blocks,
 )
 from better_diffusion_ui.pipelines.quant import QuantWeight
@@ -108,6 +109,16 @@ def test_group_offload_onloads_text_encoder_weights_read_without_calling_module(
     apply_group_offload(SimpleNamespace(components={"text_encoder": encoder}), device)
     with torch.inference_mode():
         assert encoder(torch.ones(1, 4, 5, device=device)).device.type == device.type
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_pin_packed_keeps_values_in_less_pinned_memory_than_pinning_each() -> None:
+    tensors = [torch.randn(n) for n in (300_000, 5, 130_000, 70_000)]  # pinned one by one: 3.5 MiB
+    expected = [t.clone() for t in tensors]
+    pin_packed(tensors)
+    assert all(t.is_pinned() and torch.equal(t, e) for t, e in zip(tensors, expected))
+    storages = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}
+    assert sum(storages.values()) == 2 << 20
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

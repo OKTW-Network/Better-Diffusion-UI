@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -126,6 +126,31 @@ def apply_diffusion_pipeline_offload(
         pipe.to(device)
 
 
+def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
+    """Move tensors in place into shared pinned buffers, each into the first buffer with room left.
+
+    torch's pinned allocator rounds every allocation up to a power of two (SDXL's 6.5 GB of weights pinned one by one
+    take 8.6 GB), so the buffers are power-of-two sized themselves and later tensors fill their tails. Input order is
+    kept, so the loaded storage each tensor came from is freed as soon as its last tensor moves.
+    """
+    tensors = [t for t in tensors if t.nbytes]
+    remaining = sum(t.nbytes + 511 for t in tensors)
+    buffers: list[list] = []  # [buffer, used bytes]
+    for t in tensors:
+        n = t.nbytes
+        slot = next((b for b in buffers if b[1] + n <= b[0].numel()), None)
+        if slot is None:
+            size = max(1 << (n - 1).bit_length(), min(chunk, 1 << (remaining - 1).bit_length()))
+            slot = [torch.empty(size, dtype=torch.uint8, pin_memory=True), 0]
+            buffers.append(slot)
+        buf, off = slot
+        view = buf[off : off + n].view(t.dtype).view(t.shape)
+        view.copy_(t.data)
+        t.data = view
+        slot[1] = (off + n + 511) & ~511
+        remaining -= n + 511
+
+
 def apply_group_offload(pipe: Any, device: torch.device) -> None:
     """Per-layer offload from pinned RAM, prefetching the next layer on a side stream while this one runs."""
     for name, mod in pipe.components.items():
@@ -133,7 +158,9 @@ def apply_group_offload(pipe: Any, device: torch.device) -> None:
             continue
         if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
             mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
-        elif name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
+            continue
+        pin_packed([*mod.parameters(), *mod.buffers()])  # diffusers' pin_memory() then keeps these as they are
+        if name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
             # per decoder layer, since Qwen3.5's linear attention reads conv1d.weight without calling conv1d
             apply_group_offloading(
                 mod, device, offload_type="block_level", num_blocks_per_group=1, use_stream=True, record_stream=True
@@ -154,11 +181,8 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     """
     backend = torch.get_device_module(device)
     copy_stream = backend.Stream(device) if prefetch else None
-    pinned = []
-    for block in blocks:  # swap per block, so RAM never holds two copies of the whole model
-        pinned.append({t: t.data.pin_memory() for t in (*block.parameters(), *block.buffers())})
-        for tensor, cpu in pinned[-1].items():
-            tensor.data = cpu
+    pin_packed(t for block in blocks for t in (*block.parameters(), *block.buffers()))
+    pinned = [{t: t.data for t in (*block.parameters(), *block.buffers())} for block in blocks]
     loaded: set[int] = set()
     finished: list[torch.Event] = []
 
