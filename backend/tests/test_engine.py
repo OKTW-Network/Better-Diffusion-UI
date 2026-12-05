@@ -784,7 +784,7 @@ def test_every_listed_sampler_and_schedule_runs():
     for name, schedules in models.SDXL_SAMPLERS.items():
         for schedule in schedules:
             for v_pred in (False, True):
-                if v_pred and name in models.SDXL_NO_V_PRED_SAMPLERS:
+                if v_pred and (name in models.SDXL_NO_V_PRED_SAMPLERS or schedule in models.SDXL_NO_V_PRED_SCHEDULES):
                     with pytest.raises(ValueError, match="does not support v-prediction"):
                         sdxl._make_scheduler(name, schedule, v_pred)
                     continue
@@ -794,6 +794,23 @@ def test_every_listed_sampler_and_schedule_runs():
                 for t in sched.timesteps:
                     latents = sched.step(torch.randn_like(latents), t, sched.scale_model_input(latents, t)).prev_sample
                 assert torch.isfinite(latents).all(), (name, schedule, v_pred)
+
+    # diffusers' trailing spacing returns 62 timesteps for 61 steps, the last one -1; LCM / TCD cap steps at 50
+    refused = {"Euler a", "LMS", "DPM2", "DPM2 a", "DPM++ SDE", "DEIS", "SA-Solver", "UniPC", "DDIM", "PLMS"}
+    for name, schedules in models.SDXL_SAMPLERS.items():
+        if "SGM Uniform" in schedules:
+            sched = sdxl._make_scheduler(name, "SGM Uniform")
+            if name in ("LCM", "TCD"):
+                with pytest.raises(ValueError, match="original_steps"):
+                    sched.set_timesteps(61)
+                continue
+            if name in refused:
+                with pytest.raises(ValueError, match="use 60 or 62"):
+                    sched.set_timesteps(61)
+                continue
+            sched.set_timesteps(61)
+            assert sched.timesteps.min() >= 0, name
+            assert torch.unique(sched.timesteps[:: sched.order]).numel() == 61, name
 
     # Beta(0.6, 0.6) is symmetric and spaces timesteps over the full 0..999 range, so they mirror around 499.5
     # whatever the sampler's timestep spacing ("leading" Euler, "trailing" v-pred)
@@ -818,7 +835,7 @@ def test_every_listed_sampler_and_schedule_runs():
     for sched in (flat, shifted):
         sched.set_timesteps(sigmas=np.linspace(1.0, 1 / 8, 8))
     assert torch.allclose(shifted.sigmas, 3 * flat.sigmas / (1 + 2 * flat.sigmas), atol=1e-5)
-    assert torch.allclose(flat.sigmas[[0, -2]], torch.tensor([1, 1 / 1000]), rtol=1e-4)
+    assert flat.sigmas[0].item() == pytest.approx(1, rel=1e-4)
 
     for name in models.MOSS_IMAGE_SAMPLERS:
         sched = moss_image._make_scheduler(name, 2.0)
@@ -922,6 +939,25 @@ def test_every_listed_sampler_and_schedule_runs():
                 output = (latents - x0) / sigma
             latents = sched.step(output, t, latents, generator=gen).prev_sample
             assert latents.std().item() == pytest.approx(marginal_std[i + 1], rel=0.03), (kind, i)
+
+
+def test_flow_samplers_keep_gaussian_data_std():
+    s = 0.5
+
+    def std_ratio(sampler: str, schedule: str, steps: int) -> float:
+        sched = anima._make_scheduler(sampler, schedule, 3.0, torch.Generator().manual_seed(1))
+        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / steps, steps))
+        latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
+        for t in sched.timesteps:
+            sigma = t.item() / 1000
+            x0 = (1 - sigma) * s**2 / ((1 - sigma) ** 2 * s**2 + sigma**2) * latents
+            latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
+        return latents.std().item() / s
+
+    # diffusers' third-order SDE weight is alpha_t * D2 off, an error that grows with the steps (1.14 at 100)
+    assert std_ratio("DPM++ 3M SDE", "Simple", 100) == pytest.approx(1, abs=0.04)
+    # a Beta grid ending at sigma 1/T makes the step into it too long for multistep extrapolation (1.29)
+    assert std_ratio("RES Multistep", "Beta", 20) == pytest.approx(1, abs=0.15)
 
 
 def _run_sync(coro):

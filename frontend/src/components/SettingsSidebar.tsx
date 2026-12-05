@@ -516,7 +516,7 @@ export function SettingsSidebar({
   const shift = option('shift')
   const clipSkip = option('clip_skip')
   const prediction = option('prediction')
-  const schedules = availableSchedules(activeArch, activeSampler)
+  const schedules = availableSchedules(activeArch, activeSampler, prediction)
   const cfgRescale = option('cfg_rescale')
   const skipLayers = option('skip_layers')
   const slgLayers = option('slg_layers') ?? []
@@ -741,7 +741,10 @@ export function SettingsSidebar({
                 <p className="text-[11px] text-muted-foreground">
                   V-prediction uses zero terminal SNR; pick it for v-pred models without the
                   checkpoint marker.{' '}
-                  {(activeArch?.v_pred_unsupported_samplers ?? []).join(' / ')}{' '}
+                  {[
+                    ...(activeArch?.v_pred_unsupported_samplers ?? []),
+                    ...(activeArch?.v_pred_unsupported_schedules ?? []),
+                  ].join(' / ')}{' '}
                   can't run v-prediction models
                 </p>
               </section>

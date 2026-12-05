@@ -49,7 +49,7 @@ from transformers import (
 
 from .. import models
 from . import common, lora
-from .schedulers import ERSDEScheduler, RESScheduler, res_schedulers
+from .schedulers import DPMPP3MSDEScheduler, ERSDEScheduler, RESScheduler, res_schedulers
 
 # Non-default values from stabilityai/stable-diffusion-xl-base-1.0 config.json files
 _UNET_CONFIG = {
@@ -324,7 +324,7 @@ _SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
         DPMSolverMultistepScheduler,
         {"algorithm_type": "sde-dpmsolver++", "solver_order": 2, "solver_type": "heun"},
     ),
-    "DPM++ 3M SDE": (DPMSolverMultistepScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
+    "DPM++ 3M SDE": (DPMPP3MSDEScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
     "DEIS": (DEISMultistepScheduler, {}),
     "SA-Solver": (SASolverScheduler, {}),
     "ER SDE": (ERSDEScheduler, {}),
@@ -358,10 +358,27 @@ class _TimestepBetaMixin:
         return np.interp(t, np.arange(len(sigmas)), sigmas)
 
 
+class _TrailingFixMixin:
+    """diffusers' "trailing" spacing, `np.arange(T, 0, -T / N)`, returns N + 1 timesteps, the last one -1, when float
+    error lengthens the arange (N = 61, 103, 121, 122). Passes the N right ones where custom timesteps are accepted."""
+
+    def set_timesteps(self, num_inference_steps: int | None = None, *args: Any, **kwargs: Any) -> None:
+        n, t = num_inference_steps, self.config.num_train_timesteps  # type: ignore[attr-defined]
+        if n is None or len(np.arange(t, 0, -t / n)) == n:
+            return super().set_timesteps(n, *args, **kwargs)  # type: ignore[misc]
+        if "timesteps" not in inspect.signature(super().set_timesteps).parameters:  # type: ignore[misc]
+            raise ValueError(f"{n} steps hit a diffusers bug with this sampler and schedule; use {n - 1} or {n + 1}")
+        trailing = np.round(t - np.arange(n) * t / n) - 1
+        super().set_timesteps(None, *args, **kwargs, timesteps=trailing.astype(np.int64).tolist())  # type: ignore[misc]
+
+
 def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False, seed: int = 0):
     cls, sampler_kwargs = _SAMPLERS[sampler]
     if schedule == "Beta":
         cls = type(f"TimestepBeta{cls.__name__}", (_TimestepBetaMixin, cls), {})
+    # Beta, LCM and TCD space their own timesteps, so only these keep diffusers' trailing ones
+    if (schedule == "SGM Uniform" or (v_pred and schedule == "Automatic")) and sampler not in ("LCM", "TCD"):
+        cls = type(f"Trailing{cls.__name__}", (_TrailingFixMixin, cls), {})
     params = inspect.signature(cls.__init__).parameters
     base = {k: v for k, v in _BASE_SCHEDULER_CONFIG.items() if k in params}
     kwargs = {**base, **sampler_kwargs, **_SCHEDULES[schedule]}
@@ -370,6 +387,8 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     if v_pred:
         if "rescale_betas_zero_snr" not in params:
             raise ValueError(f"{sampler} does not support v-prediction models")
+        if schedule in models.SDXL_NO_V_PRED_SCHEDULES:
+            raise ValueError(f"The {schedule} schedule does not support v-prediction models")
         # shortcut: assumes v-prediction SDXL models use zero terminal SNR (NoobAI, Illustrious);
         # read the checkpoint's "ztsnr" key separately if a v-pred model without it shows up
         kwargs |= {"prediction_type": "v_prediction", "rescale_betas_zero_snr": True, "timestep_spacing": "trailing"}

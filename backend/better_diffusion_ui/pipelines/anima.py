@@ -155,7 +155,9 @@ class _ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
 
     def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, sigmas: Any = None, **kwargs):
         n = num_inference_steps if sigmas is None else len(sigmas)
-        sigmas = self._convert_to_beta(np.array([1.0, 1 / self.config.num_train_timesteps]), n)
+        # drop the 1/T end, the sampler steps to 0 instead: the step into 1/T is ~2.5x as long in log sigma as the one
+        # before it, which multistep solvers overshoot extrapolating across
+        sigmas = self._convert_to_beta(np.array([1.0, 1 / self.config.num_train_timesteps]), n + 1)[:-1]
         super().set_timesteps(device=device, sigmas=sigmas, **kwargs)
 
 

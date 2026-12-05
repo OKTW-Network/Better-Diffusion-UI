@@ -8,6 +8,7 @@ It includes code adapted from the projects below, which remain under their own l
 | Component | Used in | License | Copyright |
 |---|---|---|---|
 | [QinpengCui/ER-SDE-Solver](https://github.com/QinpengCui/ER-SDE-Solver) | `backend/better_diffusion_ui/pipelines/schedulers.py` (ER-SDE step) | MIT | Copyright (c) 2023 Qinpeng Cui |
+| [crowsonkb/k-diffusion](https://github.com/crowsonkb/k-diffusion) | `backend/better_diffusion_ui/pipelines/schedulers.py` (DPM++ 3M SDE third-order weight) | MIT | Copyright (c) 2022 Katherine Crowson |
 | [madebyollin/taesd](https://github.com/madebyollin/taesd) | `backend/better_diffusion_ui/preview.py` (TAESD decoder layout) | MIT | Copyright (c) 2023 Ollin Boer Bohan |
 | [madebyollin/taehv](https://github.com/madebyollin/taehv) | `backend/better_diffusion_ui/preview.py` (TAEHV decoder layout) | MIT | Copyright (c) 2025 Ollin Boer Bohan |
 | [Comfy-Org/comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) | `backend/better_diffusion_ui/pipelines/quant.py` (quantized weight decoders, modified) | Apache-2.0 | Copyright (c) 2025 Comfy Org |
@@ -35,7 +36,7 @@ The Apache License 2.0 text is in `LICENSE`.
 
 ## MIT License
 
-Applies to ER-SDE-Solver, taesd, taehv, comfyui-anima-3-8B and uv, each under the copyright line listed above.
+Applies to ER-SDE-Solver, k-diffusion, taesd, taehv, comfyui-anima-3-8B and uv, each under the copyright line listed above.
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

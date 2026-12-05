@@ -86,9 +86,10 @@ function resolveSchedulerForArch(
   sampler: string | null,
   scheduler: string | null | undefined,
   arch: ArchitectureInfo | undefined,
+  prediction?: string | null,
 ): string | null {
   if (!arch) return scheduler ?? null
-  const schedules = availableSchedules(arch, sampler)
+  const schedules = availableSchedules(arch, sampler, prediction)
   return scheduler && schedules.includes(scheduler) ? scheduler : (schedules[0] ?? null)
 }
 
@@ -308,7 +309,7 @@ export default function App() {
     ...params,
     components: effectiveComponents,
     sampler: effectiveSampler,
-    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch),
+    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch, params.prediction),
   }
 
   const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
@@ -515,7 +516,7 @@ export default function App() {
         components: { ...m.components },
         loras: m.loras ?? [],
         sampler,
-        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch),
+        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, p.prediction),
       }
     })
     triggerFeedback('model')

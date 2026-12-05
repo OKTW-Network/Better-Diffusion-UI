@@ -65,6 +65,8 @@ SDXL_SAMPLERS: dict[str, list[str]] = {
 DEFAULT_SDXL_SAMPLER = "Euler a"
 # these diffusers schedulers lack rescale_betas_zero_snr, which v-prediction SDXL needs
 SDXL_NO_V_PRED_SAMPLERS = ["LMS", "Heun", "DPM2", "DPM2 a", "DPM++ 2S", "DPM++ SDE", "DEIS", "SA-Solver", "PLMS"]
+# zero terminal SNR puts sigma_max at ~4096, so these spend most steps where the image has no signal
+SDXL_NO_V_PRED_SCHEDULES = ["Karras", "Exponential"]
 FLOW_SAMPLERS = [
     "Euler",
     "Euler a",
@@ -88,8 +90,11 @@ FLOW_SAMPLERS = [
 ANIMA_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
 # the Anima 3.8B model card recommends RES Multistep with Beta
 ANIMA_3_8B_SAMPLERS: dict[str, list[str]] = {s: ["Beta", "Simple", "Karras", "Exponential"] for s in FLOW_SAMPLERS}
-# MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice
-MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {s: ["Simple"] for s in FLOW_SAMPLERS}
+# MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice. The grid's last step before 0 is
+# ~5x longer in log sigma than the one before it, which the multistep solvers overshoot extrapolating across
+MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {
+    s: ["Simple"] for s in ["Euler", "Euler a", "Heun", "DPM++ 2S", "DEIS", "ER SDE", "RES 2S", "RES 3S", "LCM"]
+}
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"
 # Pinned: the loader understands this snapshot's unsloth_prequant formats
@@ -167,6 +172,7 @@ class ArchitectureInfo(BaseModel):
         default_factory=SamplingOptions, description="Default sampling options; unset ones are unsupported"
     )
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
+    v_pred_unsupported_schedules: list[str] = Field(default_factory=list)
     dit_layers: int | None = Field(None, description="DiT block count; skip layer indices must be below it")
 
 
@@ -388,6 +394,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
+        v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
     "sdxl_split": ArchitectureInfo(
         id="sdxl_split",
@@ -408,6 +415,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
+        v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
     "anima": ArchitectureInfo(
         id="anima",

@@ -276,6 +276,27 @@ def res_schedulers(base: type) -> dict[str, type]:
     return {name: type(name.replace(" ", "") + base.__name__, (base,), attrs) for name, attrs in variants.items()}
 
 
+class DPMPP3MSDEScheduler(DPMSolverMultistepScheduler):
+    """Fixes the third-order SDE step, whose D2 weight diffusers sets to alpha_t * (phi - 0.5) for the alpha_t * (phi +
+    0.5) of k-diffusion's `sample_dpmpp_3m_sde` (MIT, see THIRD_PARTY_NOTICES.md): an O(1) error that grows with steps.
+    """
+
+    def multistep_dpm_solver_third_order_update(
+        self, model_output_list: list[torch.Tensor], *args: Any, sample: Any = None, noise: Any = None, **kwargs: Any
+    ) -> torch.Tensor:
+        x_t = super().multistep_dpm_solver_third_order_update(
+            model_output_list, *args, sample=sample, noise=noise, **kwargs
+        )
+        if self.config.algorithm_type != "sde-dpmsolver++":
+            return x_t
+        k = self.step_index
+        alpha_t, _ = self._sigma_to_alpha_sigma_t(self.sigmas[k + 1])
+        l2, l1, l0, lt = (torch.log(a / s) for a, s in map(self._sigma_to_alpha_sigma_t, self.sigmas[k - 2 : k + 2]))
+        r0, r1 = (l0 - l1) / (lt - l0), (l1 - l2) / (lt - l0)
+        m0, m1, m2 = model_output_list[-1], model_output_list[-2], model_output_list[-3]
+        return x_t + alpha_t * ((m0 - m1) / r0 - (m1 - m2) / r1) / (r0 + r1)
+
+
 class GridSigmasMixin:
     """Runs a flow-matching scheduler on the sigmas (terminal 0 included) produced by a separate `grid` scheduler."""
 
@@ -354,7 +375,7 @@ FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
         "DPM++ 2M": (_DPM, {"algorithm_type": "dpmsolver++", "solver_order": 2}),
         "DPM++ 2M SDE": (_DPM, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2}),
         "DPM++ 2M SDE Heun": (_DPM, {"algorithm_type": "sde-dpmsolver++", "solver_order": 2, "solver_type": "heun"}),
-        "DPM++ 3M SDE": (_DPM, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
+        "DPM++ 3M SDE": (DPMPP3MSDEScheduler, {"algorithm_type": "sde-dpmsolver++", "solver_order": 3}),
         "DEIS": (DEISMultistepScheduler, {}),
         "SA-Solver": (SASolverScheduler, {}),
         "ER SDE": (FlowMatchERSDEScheduler, {}),
