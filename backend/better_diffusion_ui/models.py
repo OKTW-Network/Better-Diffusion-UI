@@ -45,9 +45,9 @@ SDXL_SAMPLERS: dict[str, list[str]] = {
     "DPM++ 2M": _SIGMA_SCHEDULES,
     "DPM++ 2M SDE": _SIGMA_SCHEDULES,
     "DPM++ 2M SDE Heun": _SIGMA_SCHEDULES,
-    # Beta's coarse low-sigma tail diverges these high-order SDE solvers
-    "DPM++ 3M SDE": ["Automatic", "Karras", "Exponential", "SGM Uniform"],
+    "DPM++ 3M SDE": _SIGMA_SCHEDULES,
     "DEIS": _SIGMA_SCHEDULES,
+    # Beta overshoots it far more than Karras at few steps (4 steps: ~14x the target std vs ~3.7x)
     "SA-Solver": ["Automatic", "Karras", "Exponential", "SGM Uniform"],
     "ER SDE": _SIGMA_SCHEDULES,
     "UniPC": _SIGMA_SCHEDULES,
