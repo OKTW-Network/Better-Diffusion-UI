@@ -214,9 +214,12 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
 
     `blocks` is in execution order. Weights stay on the GPU for the block's whole call, so a model that runs
     every guidance branch through a block in one call loads them once per step instead of once per branch
-    (leaf_level reloads per call). The copy of block i + 1 waits until the GPU has finished block i - 1,
-    keeping two blocks in VRAM. One copy stream, since the caching allocator reuses memory only per stream.
-    Without prefetch, each block is copied in on the compute stream right before it runs, holding one block.
+    (leaf_level reloads per call). Block i + 1 is queued once block i is copied and the GPU has finished block
+    i - 2, bounding VRAM to three blocks (two when the copies are slower than compute) where leaf_level lets the
+    CPU queue copies of most of the model ahead. The CPU waits for each copy instead of the compute stream waiting
+    on the copy stream, which on ROCm ran the copies serially with compute. One copy stream, since the caching
+    allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream right
+    before it runs, holding one block.
     """
     backend = torch.get_device_module(device)
     copy_stream = backend.Stream(device) if prefetch else None
@@ -238,7 +241,9 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
         if index not in loaded:
             onload(index)
         if prefetch:
-            backend.current_stream().wait_stream(copy_stream)
+            copy_stream.synchronize()
+            if index + 1 < len(blocks):
+                onload(index + 1)
 
     @torch.compiler.disable
     def after(index: int, _module: torch.nn.Module, _args: Any, _output: Any) -> None:
@@ -252,8 +257,6 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
         event = torch.Event(device, blocking=True)
         event.record()
         finished.append(event)
-        if index + 1 < len(blocks):
-            onload(index + 1)
 
     for index, block in enumerate(blocks):
         block.register_forward_pre_hook(partial(before, index))
