@@ -21,7 +21,7 @@ from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioni
 from diffusers.modular_pipelines.anima.denoise import AnimaLoopBeforeDenoiser
 from PIL import Image
 from torch import nn
-from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
+from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
 from .. import models
 from . import anima, common, quant
@@ -376,7 +376,5 @@ def load(
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = _BindSemanticStep()
         core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
-    tokenizer = Qwen2Tokenizer.from_pretrained(
-        str(config_dir / "text_encoder_2"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
-    )
+    tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder_2")
     return Anima38Runner(pipe, device, hooks, text_encoder_2, tokenizer)

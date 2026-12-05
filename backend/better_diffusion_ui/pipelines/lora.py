@@ -45,6 +45,14 @@ class _Lora:
             w = torch.addmm(w, up * scale, down)  # the add rides in the GEMM epilogue, not a weight-sized pass
         return w.view(shape)
 
+    @property
+    def bias(self) -> torch.Tensor | None:
+        b = self._parameters.get("bias")  # QuantLinear keeps a None bias as a plain attribute instead
+        for k, (_, _, scale) in enumerate(self.lora_adapters):
+            if (delta := getattr(self, f"lora_bias{k}", None)) is not None:
+                b = b + delta * scale
+        return b
+
     def lora_activations(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         for down, up, scale in self._lora():
             y = y + F.linear(F.linear(x, down), up) * scale
@@ -57,13 +65,19 @@ _LORA_CLASSES = {
 }
 
 
-def unwrap_peft(pipe: Any, fused: list[float | None] | None = None, device: str = "cpu") -> None:
+def unwrap_peft(
+    pipe: Any,
+    fused: list[float | None] | None = None,
+    device: str = "cpu",
+    biases: list[dict[str, torch.Tensor]] | None = None,
+) -> None:
     """Swap each peft LoRA wrapper for its base layer, which then carries the LoRA weights itself.
 
     An adapter whose `fused` strength is set is added into the base weight once on `device`, so it costs nothing
     per forward; QuantLinear's storage stays quantized, so there it keeps its buffers at that fixed strength.
+    `biases[i]` holds adapter i's bias deltas keyed "component.module", each on a layer that adapter also targets.
     """
-    for mod in pipe.components.values():
+    for component, mod in pipe.components.items():
         if not isinstance(mod, torch.nn.Module):
             continue
         for name, layer in [(n, m) for n, m in mod.named_modules() if isinstance(m, LoraLayer)]:
@@ -82,12 +96,20 @@ def unwrap_peft(pipe: Any, fused: list[float | None] | None = None, device: str 
                 index = int(adapter.removeprefix("lora"))
                 scale = float(layer.scaling[adapter])
                 strength = fused[index] if fused else None
+                bias = biases[index].pop(f"{component}.{name}", None) if biases else None
+                if bias is not None and base.bias is None:
+                    raise ValueError(f"LoRA bias on {name}, which has no bias")
                 if strength is not None and not is_quant:
                     deltas.append((up, down, scale * strength))
+                    if bias is not None:
+                        with torch.no_grad():
+                            base.bias.add_(bias.to(base.bias), alpha=scale * strength)
                     continue
                 k = len(adapters)
                 base.register_buffer(f"lora_down{k}", down.flatten(1).to(dtype))
                 base.register_buffer(f"lora_up{k}", up.flatten(1).to(dtype))
+                if bias is not None:
+                    base.register_buffer(f"lora_bias{k}", bias.to(base.bias))
                 adapters.append((index, scale, torch.tensor(scale * (1.0 if strength is None else strength))))
             if deltas:  # one upload and download per layer; fp32 GEMMs on the CPU take 20 s for MOSS-Image
                 w = base.weight
@@ -101,6 +123,9 @@ def unwrap_peft(pipe: Any, fused: list[float | None] | None = None, device: str 
                 base.__class__ = _LORA_CLASSES[type(base)]
             parent, _, attr = name.rpartition(".")
             setattr(mod.get_submodule(parent), attr, base)
+    for left in biases or ():
+        if left:
+            raise ValueError(f"LoRA bias on {next(iter(left))} has no LoRA weights on the same layer")
 
 
 def _lora_layers(pipe: Any) -> list[LoraLayer]:
@@ -164,11 +189,12 @@ def load(
     """Inject one adapter per (file, fused strength or None to set it later), all active.
 
     Call before offload hooks and torch.compile. Pipelines without diffusers' load_lora_weights need `adapt`
-    to produce peft keys for pipe.transformer.
+    to produce peft keys for pipe.transformer. `adapt` may also return "component.module.diff_b" bias deltas.
     """
     if not loras:
         return
     transformers_logging.disable_progress_bar()  # text encoder adapters print a "Loading weights" bar each
+    biases: list[dict[str, torch.Tensor]] = []
     for i, (path, _) in enumerate(loras):
         name = adapter_name(i)
         sd = load_file(path)
@@ -176,13 +202,16 @@ def load(
             raise ValueError(f"LoRA {path.name} is a DoRA, which is not supported")
         if adapt:
             sd = adapt(sd)
+        biases.append(
+            {k.removesuffix(".diff_b"): sd.pop(k) for k in [k for k in sd if k.endswith(".diff_b")]} if adapt else {}
+        )
         if hasattr(pipe, "load_lora_weights"):
             pipe.load_lora_weights(sd, adapter_name=name)
         else:
             pipe.transformer.load_lora_adapter(sd, prefix=None, adapter_name=name)
         if not any(name in layer.lora_A for layer in _lora_layers(pipe)):
             raise ValueError(f"LoRA {path.name} matches no layers of this model")
-    unwrap_peft(pipe, [strength for _, strength in loras], device)
+    unwrap_peft(pipe, [strength for _, strength in loras], device, biases)
 
 
 def set_weights(pipe: Any, weights: list[float]) -> None:

@@ -13,9 +13,11 @@ from typing import Any, Protocol
 import torch
 from accelerate import init_empty_weights
 from diffusers.hooks import apply_group_offloading
+from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
 from fastsafetensors import SafeTensorsFileLoader
 from PIL import Image
 from safetensors import safe_open
+from transformers import Qwen2Tokenizer
 
 from .. import models, settings
 from . import quant
@@ -73,6 +75,40 @@ def strip_any_prefix(key: str, prefixes: tuple[str, ...]) -> str:
         if key.startswith(prefix):
             return key.removeprefix(prefix)
     return key
+
+
+def adapt_llm_text_encoder_state_dict(
+    raw_sd: dict[str, torch.Tensor], expected_keys: set[str]
+) -> dict[str, torch.Tensor]:
+    """Align text encoder key prefixes against expected_keys and drop unrelated visual/head weights."""
+    strip_prefixes = ("model.language_model.", "language_model.model.", "language_model.", "model.")
+    candidate_prefixes = ("", "model.", "language_model.", "model.language_model.")
+    adapted: dict[str, torch.Tensor] = {}
+
+    for key, tensor in raw_sd.items():
+        if key in expected_keys:
+            adapted[key] = tensor
+            continue
+        bare = strip_any_prefix(key, strip_prefixes)
+        for prefix in candidate_prefixes:
+            cand = prefix + bare
+            if cand in expected_keys:
+                adapted[cand] = tensor
+                break
+    return adapted
+
+
+def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Normalize a Qwen-Image VAE safetensors dict for AutoencoderKLQwenImage."""
+    stripped = {strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
+    if "encoder.down_blocks.0.conv1.weight" in stripped:
+        return stripped
+    return convert_wan_vae_to_diffusers(stripped)
+
+
+def load_qwen_tokenizer(path: Path) -> Qwen2Tokenizer:
+    """A Qwen tokenizer saved as a bare tokenizer.json, which alone does not set the chat EOS."""
+    return Qwen2Tokenizer.from_pretrained(str(path), local_files_only=True, eos_token="<|im_end|>", unk_token=None)
 
 
 def instantiate_and_load(

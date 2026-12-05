@@ -10,7 +10,7 @@ import torch
 from diffusers import AutoencoderKLFlux2
 from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
-from transformers import Qwen2Tokenizer, Qwen3_5TextConfig, Qwen3_5TextModel
+from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
 from .. import models
 from ..vendor.pipeline_moss_image import (
@@ -74,27 +74,6 @@ def adapt_transformer_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, t
             adapted[f"{prefix}.proj.v.{suffix}"] = v
         else:
             adapted[key] = tensor
-    return adapted
-
-
-def adapt_llm_text_encoder_state_dict(
-    raw_sd: dict[str, torch.Tensor], expected_keys: set[str]
-) -> dict[str, torch.Tensor]:
-    """Align text encoder key prefixes against expected_keys and drop unrelated visual/head weights."""
-    strip_prefixes = ("model.language_model.", "language_model.model.", "language_model.", "model.")
-    candidate_prefixes = ("", "model.", "language_model.", "model.language_model.")
-    adapted: dict[str, torch.Tensor] = {}
-
-    for key, tensor in raw_sd.items():
-        if key in expected_keys:
-            adapted[key] = tensor
-            continue
-        bare = common.strip_any_prefix(key, strip_prefixes)
-        for prefix in candidate_prefixes:
-            cand = prefix + bare
-            if cand in expected_keys:
-                adapted[cand] = tensor
-                break
     return adapted
 
 
@@ -172,7 +151,7 @@ def load(
     # Prompts are text-only, so the vision tower in the checkpoint is never built
     text_encoder = common.instantiate_and_load(
         lambda: Qwen3_5TextModel(Qwen3_5TextConfig(**_TEXT_ENCODER_CONFIG)),
-        lambda m: adapt_llm_text_encoder_state_dict(
+        lambda m: common.adapt_llm_text_encoder_state_dict(
             common.load_safetensors(paths["text_encoder"]), set(m.state_dict())
         ),
         dtype,
@@ -187,16 +166,11 @@ def load(
         "MOSS-Image FLUX.2 VAE",
     )
 
-    tokenizer = Qwen2Tokenizer.from_pretrained(
-        str(config_dir / "text_encoder"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
-    )
-    scheduler = MOSSImageScheduler()
-
     pipe = MOSSImagePipeline(
         transformer=transformer,
-        scheduler=scheduler,
+        scheduler=MOSSImageScheduler(),
         text_encoder=text_encoder,
-        tokenizer=tokenizer,
+        tokenizer=common.load_qwen_tokenizer(config_dir / "text_encoder"),
         vae=vae,
     )
     module_paths = [n for n, _ in transformer.named_modules()]

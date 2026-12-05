@@ -27,7 +27,7 @@ class OnStatus(Protocol):
     def __call__(self, message: str, detail: str | None = None, /) -> None: ...
 
 
-ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image"]
+ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 
 _SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "Beta", "SGM Uniform"]
@@ -87,7 +87,8 @@ FLOW_SAMPLERS = [
     "UniPC",
     "LCM",
 ]
-ANIMA_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
+# schedules of pipelines.schedulers.make_shifted_flow_scheduler
+SHIFTED_FLOW_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
 # the Anima 3.8B model card recommends RES Multistep with Beta
 ANIMA_3_8B_SAMPLERS: dict[str, list[str]] = {s: ["Beta", "Simple", "Karras", "Exponential"] for s in FLOW_SAMPLERS}
 # MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice. The grid's last step before 0 is
@@ -103,6 +104,7 @@ UNSLOTH_MOSS_REVISIONS = {
     "Base": "599ababd2e98f69839d83bbeb1dc81bb2cc63996",
 }
 QWEN35_4B_REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+QWEN3_VL_4B_REVISION = "ebb281ec70b05090aa6165b016eac8ec08e71b17"
 # Pinned: the loader understands this snapshot's Semantic Connector v2 bundle
 ANIMA_3_8B_REVISION = "3ef641256377dc4e7efbf35d426ca31c1fe5180b"
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
@@ -218,6 +220,12 @@ CONFIG_SOURCES: dict[str, tuple[ConfigSource, ...]] = {
             revision=MOSS_CONFIG_REVISION,
         ),
     ),
+    # Krea's repos are gated; Krea 2 uses the unmodified Qwen3-VL-4B tokenizer
+    "krea2": (
+        ConfigSource(
+            "Qwen/Qwen3-VL-4B-Instruct", {"text_encoder/tokenizer.json": "tokenizer.json"}, revision=QWEN3_VL_4B_REVISION
+        ),
+    ),
 }
 
 _ANIMA_TEXT_ENCODER = DefaultWeightSource(
@@ -225,10 +233,19 @@ _ANIMA_TEXT_ENCODER = DefaultWeightSource(
     repo_id="circlestone-labs/Anima",
     repo_file="split_files/text_encoders/qwen_3_06b_base.safetensors",
 )
-_ANIMA_VAE = DefaultWeightSource(
+# same weights as the ComfyUI-format qwen_image_vae.safetensors in Anima / Krea 2 repos, which the loader also reads
+_QWEN_IMAGE_VAE = DefaultWeightSource(
     filename="qwen_image_vae.safetensors",
-    repo_id="circlestone-labs/Anima",
-    repo_file="split_files/vae/qwen_image_vae.safetensors",
+    repo_id="Qwen/Qwen-Image",
+    repo_file="vae/diffusion_pytorch_model.safetensors",
+    revision="75e0b4be04f60ec59a75f475837eced720f823b6",
+)
+# Krea 2's text encoder is the unmodified Qwen3-VL-4B-Instruct
+_QWEN3_VL_4B = DefaultWeightSource(
+    filename="qwen3_vl_4b_instruct_bf16/model-00001-of-00002.safetensors",
+    repo_id="Qwen/Qwen3-VL-4B-Instruct",
+    repo_file="model.safetensors.index.json",
+    revision=QWEN3_VL_4B_REVISION,
 )
 DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSource, ...]] = {
     ("sdxl", "checkpoint"): (
@@ -291,7 +308,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
         ),
     ),
     ("anima", "text_encoder"): (_ANIMA_TEXT_ENCODER,),
-    ("anima", "vae"): (_ANIMA_VAE,),
+    ("anima", "vae"): (_QWEN_IMAGE_VAE,),
     ("anima_3_8b", "diffusion_model"): (
         DefaultWeightSource(
             filename="Anima-3.8B-v1.1.safetensors",
@@ -309,7 +326,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             revision=ANIMA_3_8B_REVISION,
         ),
     ),
-    ("anima_3_8b", "vae"): (_ANIMA_VAE,),
+    ("anima_3_8b", "vae"): (_QWEN_IMAGE_VAE,),
     ("moss_image", "diffusion_model"): (
         DefaultWeightSource(
             filename="moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
@@ -353,6 +370,10 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             repo_file="vae/diffusion_pytorch_model.safetensors",
         ),
     ),
+    ("krea2", "text_encoder"): (_QWEN3_VL_4B,),
+    ("krea2", "vae"): (_QWEN_IMAGE_VAE,),
+    ("krea2_turbo", "text_encoder"): (_QWEN3_VL_4B,),
+    ("krea2_turbo", "vae"): (_QWEN_IMAGE_VAE,),
 }
 
 
@@ -430,9 +451,9 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             _slot("anima", "text_encoder", "Text Encoder (Qwen3-0.6B)", "anima/text_encoder"),
             _slot("anima", "vae", "VAE (Qwen-Image)", "anima/vae"),
         ],
-        samplers=list(ANIMA_SAMPLERS),
+        samplers=list(SHIFTED_FLOW_SAMPLERS),
         default_sampler="ER SDE",
-        schedulers=ANIMA_SAMPLERS,
+        schedulers=SHIFTED_FLOW_SAMPLERS,
         defaults=SamplingOptions(shift=3.0),
     ),
     "anima_3_8b": ArchitectureInfo(
@@ -480,6 +501,30 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         ),
         dit_layers=42,
     ),
+    **{
+        arch_id: ArchitectureInfo(
+            id=arch_id,
+            label=label,
+            folder="krea2",
+            lora_folder="krea2/lora",
+            default_steps=steps,
+            default_cfg=cfg,
+            dimension_multiple=16,
+            slots=[
+                _slot(arch_id, "diffusion_model", "Diffusion Model", "krea2/transformer"),
+                _slot(arch_id, "text_encoder", "Text Encoder (Qwen3-VL-4B)", "krea2/text_encoder"),
+                _slot(arch_id, "vae", "VAE (Qwen-Image)", "krea2/vae"),
+            ],
+            samplers=list(SHIFTED_FLOW_SAMPLERS),
+            default_sampler="Euler",
+            schedulers=SHIFTED_FLOW_SAMPLERS,
+        )
+        # no shift option: the runner sets the shift each checkpoint was distilled / trained with
+        for arch_id, label, steps, cfg in (
+            ("krea2", "Krea 2 Raw", 28, 5.5),
+            ("krea2_turbo", "Krea 2 Turbo", 8, 1.0),
+        )
+    },
 }
 
 SLOT_FOLDERS = sorted(

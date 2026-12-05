@@ -395,3 +395,30 @@ def make_flow_scheduler(sampler: str, grid: Any, generator: torch.Generator | No
     scheduler.grid = grid
     scheduler.generator = generator
     return scheduler
+
+
+class ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
+    """Beta spacing (arXiv 2407.12173) over the full unshifted training range [1/T, 1], then shifted.
+
+    diffusers' `use_beta_sigmas` re-spaces the already shifted sigmas between their endpoints, discarding the shift.
+    Only the step count of passed sigmas is used: the paper rescales the steps to span the whole diffusion process.
+    """
+
+    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, sigmas: Any = None, **kwargs):
+        n = num_inference_steps if sigmas is None else len(sigmas)
+        # drop the 1/T end, the sampler steps to 0 instead: the step into 1/T is ~2.5x as long in log sigma as the one
+        # before it, which multistep solvers overshoot extrapolating across
+        sigmas = self._convert_to_beta(np.array([1.0, 1 / self.config.num_train_timesteps]), n + 1)[:-1]
+        super().set_timesteps(device=device, sigmas=sigmas, **kwargs)
+
+
+def make_shifted_flow_scheduler(
+    sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None
+) -> Any:
+    """A FLOW_SAMPLERS sampler on a static-shift grid spaced by `schedule`: Simple, Karras, Exponential or Beta."""
+    grid = (ShiftedBetaGrid if schedule == "Beta" else FlowMatchEulerDiscreteScheduler)(
+        shift=shift,
+        use_karras_sigmas=schedule == "Karras",
+        use_exponential_sigmas=schedule == "Exponential",
+    )
+    return make_flow_scheduler(sampler, grid, generator)

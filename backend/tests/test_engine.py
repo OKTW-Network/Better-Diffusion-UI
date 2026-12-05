@@ -19,7 +19,7 @@ from diffusers.modular_pipelines.anima.before_denoise import retrieve_timesteps
 from PIL import Image
 
 from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, server, settings, store
-from better_diffusion_ui.pipelines import anima, common, moss_image, sdxl
+from better_diffusion_ui.pipelines import anima, common, moss_image, schedulers, sdxl
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
 
 
@@ -820,9 +820,9 @@ def test_every_listed_sampler_and_schedule_runs():
         t = sched.timesteps.float()
         assert torch.allclose(t + t.flip(0), torch.tensor(999.0), atol=1.0), (name, v_pred, t)
 
-    for name, schedules in models.ANIMA_SAMPLERS.items():
+    for name, schedules in models.SHIFTED_FLOW_SAMPLERS.items():
         for schedule in schedules:
-            sched = anima._make_scheduler(name, schedule, 3.0)
+            sched = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0)
             # mirrors Anima's set-timesteps block, which always passes custom sigmas
             sched.set_timesteps(sigmas=np.linspace(1.0, 0.25, 4))
             latents = sample
@@ -831,7 +831,7 @@ def test_every_listed_sampler_and_schedule_runs():
             assert torch.isfinite(latents).all(), (name, schedule)
 
     # Beta spaces unshifted time, so the shift still bends the whole schedule, not just its last sigma
-    flat, shifted = (anima._make_scheduler("Euler", "Beta", shift) for shift in (1.0, 3.0))
+    flat, shifted = (schedulers.make_shifted_flow_scheduler("Euler", "Beta", shift) for shift in (1.0, 3.0))
     for sched in (flat, shifted):
         sched.set_timesteps(sigmas=np.linspace(1.0, 1 / 8, 8))
     assert torch.allclose(shifted.sigmas, 3 * flat.sigmas / (1 + 2 * flat.sigmas), atol=1e-5)
@@ -860,7 +860,7 @@ def test_every_listed_sampler_and_schedule_runs():
     # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
     s = 0.5
     for name in models.FLOW_SAMPLERS:
-        sched = anima._make_scheduler(name, "Karras", 3.0, torch.Generator().manual_seed(1))
+        sched = schedulers.make_shifted_flow_scheduler(name, "Karras", 3.0, torch.Generator().manual_seed(1))
         retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / 30, 30))
         latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
         for t in sched.timesteps:
@@ -874,7 +874,7 @@ def test_every_listed_sampler_and_schedule_runs():
     # steps double. The final step to sigma 0 is skipped: it is the same x = D(x) for every sampler
     def res_error(name: str, steps: int, flow: bool) -> float:
         if flow:
-            sched = anima._make_scheduler(name, "Simple", 3.0)
+            sched = schedulers.make_shifted_flow_scheduler(name, "Simple", 3.0)
             retrieve_timesteps(sched, sigmas=np.linspace(1.0, 0.05, steps))
         else:
             sched = sdxl._make_scheduler(name, "Karras")
@@ -917,7 +917,7 @@ def test_every_listed_sampler_and_schedule_runs():
     cases = []
     # RES Multistep SDE is only second order: ~5% std drift at 30 steps, ~1% at 60
     for name, steps in (("ER SDE", 30), ("RES Multistep SDE", 60)):
-        flow = anima._make_scheduler(name, "Simple", 3.0)
+        flow = schedulers.make_shifted_flow_scheduler(name, "Simple", 3.0)
         retrieve_timesteps(flow, sigmas=np.linspace(1.0, 1 / steps, steps))
         cases.append((flow, "flow", lambda sigma: 1 - sigma))
         for v_pred in (False, True):
@@ -945,7 +945,7 @@ def test_flow_samplers_keep_gaussian_data_std():
     s = 0.5
 
     def std_ratio(sampler: str, schedule: str, steps: int) -> float:
-        sched = anima._make_scheduler(sampler, schedule, 3.0, torch.Generator().manual_seed(1))
+        sched = schedulers.make_shifted_flow_scheduler(sampler, schedule, 3.0, torch.Generator().manual_seed(1))
         retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / steps, steps))
         latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
         for t in sched.timesteps:

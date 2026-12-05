@@ -8,7 +8,7 @@
 
 ## 功能特色
 
-- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`Anima 3.8B`、`MOSS-Image`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
+- **多架構支援**：支援 `SDXL`、`SDXL (Split)`、`Anima`、`Anima 3.8B`、`MOSS-Image`、`Krea 2 Raw`、`Krea 2 Turbo`；SDXL 支援長提示詞。各架構可選用多種取樣器（例如 `Euler a`、`DPM++ 2M SDE`、`ER SDE`、`UniPC`、`LCM`），並可依架構另外指定排程類型（`Karras`、`Exponential`、`Beta` 等）。
 - **自動下載或自訂模型**：選擇預設權重後按下 Generate 會自動下載缺少的模型與設定檔（支援斷點續傳）；也可自行放入 `.safetensors` 檔案替換任一元件，包含 FP8 / INT8 / W4A8 等[量化模型](#量化模型)。
 - **即時進度與預覽**：生成時即時顯示下載進度、`torch.compile` / TunableOp 編譯進度、生成步數與去噪預覽，可隨時取消。
 - **桌機與手機皆好用**：支援深色／淺色模式、可收合／展開的懸浮提示詞列（`Ctrl + Enter` 觸發生成）、常用比例尺寸預設，並在重整頁面時保留當次設定。
@@ -169,10 +169,13 @@ setup.bat --no-triton
 | **Anima** | `data/models/anima/` | `transformer/`、`text_encoder/`（Qwen3-0.6B）、`vae/`（Qwen-Image VAE）、`lora/` |
 | **Anima 3.8B** | `data/models/anima_3_8b/` | `transformer/`、`text_encoder_2/`（Qwen3.5-4B）、`lora/`；Qwen3-0.6B 與 VAE 沿用 Anima 的資料夾 |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`（Qwen3.5-9B）、`vae/`（FLUX.2 VAE）、`lora/` |
+| **Krea 2 Raw / Turbo** | `data/models/krea2/` | `transformer/`、`text_encoder/`（Qwen3-VL-4B）、`vae/`（Qwen-Image VAE）、`lora/`（Raw 與 Turbo 共用目錄） |
+
+Krea 2 的 transformer 權重採 Krea 2 Community License，不提供自動下載，需自行下載後放入 `transformer/`，例如 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2) 的 `diffusion_models/krea2_{raw,turbo}_*.safetensors`。Text encoder（原版 Qwen3-VL-4B-Instruct）與 VAE（Qwen-Image VAE）為 Apache-2.0，會自動下載；想省記憶體也可改放 `Comfy-Org/Krea-2` 的 `text_encoders/qwen3vl_4b_{fp8_scaled,int8_convrot}.safetensors`。Raw 與 Turbo 架構相同，請選擇與權重相符的架構：Raw 的 shift 依解析度自動決定，Turbo 預設 8 步、CFG 1（不使用 negative prompt）。
 
 ## LoRA
 
-把 LoRA `.safetensors`（kohya、ComfyUI、diffusers / peft 格式）放進架構的 `lora/` 資料夾，在 Generation 分頁的 LoRA 清單加入並調整強度即可。新增或移除 LoRA 檔案會重新載入模型。
+把 LoRA `.safetensors`（kohya、ComfyUI、diffusers / peft 格式；Krea 2 另支援 bias 差值 `diff_b` 與 AI-Toolkit 格式）放進架構的 `lora/` 資料夾，在 Generation 分頁的 LoRA 清單加入並調整強度即可。新增或移除 LoRA 檔案會重新載入模型。
 
 預設每一步運算時才把 LoRA 疊加到權重上，因此只調強度不會重新載入模型，但每步會多一點時間。開啟 System 分頁的 **Fuse LoRA** 則在載入時直接把 LoRA 合併進模型權重，生成時沒有額外開銷，但改變強度會重新載入模型；適合強度已經決定、要大量生成的情況。
 

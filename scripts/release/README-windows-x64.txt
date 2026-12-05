@@ -74,6 +74,7 @@ PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢�
 - data\models\anima\        Anima：transformer\、text_encoder\、vae\、lora\
 - data\models\anima_3_8b\   Anima 3.8B：transformer\、text_encoder_2\、lora\（另沿用 anima\ 的 text_encoder\ 與 vae\）
 - data\models\moss_image\   MOSS-Image：transformer\、text_encoder\、vae\、lora\
+- data\models\krea2\        Krea 2 Raw / Turbo：transformer\、text_encoder\、vae\、lora\（transformer 權重需自行下載）
 - data\outputs\              生成的 PNG 圖片（參數內嵌於 PNG metadata）
 - data\logs\                 執行紀錄（latest.log 為本次、previous.log 為上一次啟動，回報問題時請附上）
 各元件資料夾放 .safetensors 權重，tokenizer 會自動下載到 text_encoder\

@@ -7,32 +7,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
 import torch
 from accelerate import cpu_offload, cpu_offload_with_hook
-from diffusers import (
-    AutoencoderKLQwenImage,
-    CosmosTransformer3DModel,
-    FlowMatchEulerDiscreteScheduler,
-)
+from diffusers import AutoencoderKLQwenImage, CosmosTransformer3DModel
 from diffusers.guiders import ClassifierFreeGuidance
-from diffusers.loaders.single_file_utils import (
-    convert_cosmos_transformer_checkpoint_to_diffusers,
-    convert_wan_vae_to_diffusers,
-)
+from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
 from diffusers.models import AnimaTextConditioner
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
 from PIL import Image
-from transformers import (
-    Qwen2Tokenizer,
-    Qwen3Config,
-    Qwen3Model,
-    T5TokenizerFast,
-)
+from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
 from .. import models
 from . import common, lora
-from .schedulers import make_flow_scheduler
+from .schedulers import make_shifted_flow_scheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
 _CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "net.")
@@ -90,16 +77,6 @@ def adapt_qwen3_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.T
     return adapted
 
 
-def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    """Normalize a Qwen-Image VAE safetensors dict for AutoencoderKLQwenImage."""
-    stripped = {
-        common.strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()
-    }
-    if "encoder.down_blocks.0.conv1.weight" in stripped:
-        return stripped
-    return convert_wan_vae_to_diffusers(stripped)
-
-
 def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
     """Kohya / ComfyUI LoRAs to the `diffusion_model.*.lora_A/B` keys diffusers' Anima loader converts."""
     if any(k.startswith(("transformer.", "text_conditioner.")) for k in sd):
@@ -146,30 +123,6 @@ def _apply_offload(
     return []
 
 
-class _ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
-    """Beta spacing (arXiv 2407.12173) over the full unshifted training range [1/T, 1], then shifted.
-
-    diffusers' `use_beta_sigmas` re-spaces the already shifted sigmas between their endpoints, discarding the shift.
-    Only the step count of passed sigmas is used: the paper rescales the steps to span the whole diffusion process.
-    """
-
-    def set_timesteps(self, num_inference_steps: int | None = None, device: Any = None, sigmas: Any = None, **kwargs):
-        n = num_inference_steps if sigmas is None else len(sigmas)
-        # drop the 1/T end, the sampler steps to 0 instead: the step into 1/T is ~2.5x as long in log sigma as the one
-        # before it, which multistep solvers overshoot extrapolating across
-        sigmas = self._convert_to_beta(np.array([1.0, 1 / self.config.num_train_timesteps]), n + 1)[:-1]
-        super().set_timesteps(device=device, sigmas=sigmas, **kwargs)
-
-
-def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None):
-    grid = (_ShiftedBetaGrid if schedule == "Beta" else FlowMatchEulerDiscreteScheduler)(
-        shift=shift,
-        use_karras_sigmas=schedule == "Karras",
-        use_exponential_sigmas=schedule == "Exponential",
-    )
-    return make_flow_scheduler(sampler, grid, generator)
-
-
 def disable_progress_bars(pipe: Any) -> None:
     # ModularPipeline.set_progress_bar_config only reaches top-level blocks; the denoise loop is nested
     blocks = [pipe._blocks]  # pipe.blocks returns a copy
@@ -201,7 +154,7 @@ class AnimaRunner:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         self.pipe.update_components(
             guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
-            scheduler=_make_scheduler(p.sampler, p.scheduler, p.shift, generator),
+            scheduler=make_shifted_flow_scheduler(p.sampler, p.scheduler, p.shift, generator),
         )
         try:
             with common.track_scheduler_steps(
@@ -281,18 +234,16 @@ def build_pipe(
 
     vae = common.instantiate_and_load(
         AutoencoderKLQwenImage,
-        adapt_qwen_image_vae_state_dict(common.load_safetensors(paths["vae"])),
+        common.adapt_qwen_image_vae_state_dict(common.load_safetensors(paths["vae"])),
         dtype,
         "Anima VAE",
     )
 
-    tokenizer = Qwen2Tokenizer.from_pretrained(
-        str(config_dir / "text_encoder"), local_files_only=True, eos_token="<|im_end|>", unk_token=None
-    )
+    tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder")
     t5_tokenizer = T5TokenizerFast.from_pretrained(
         str(config_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
-    scheduler = _make_scheduler("Euler", "Simple", models.ARCHITECTURES["anima"].defaults.shift)
+    scheduler = make_shifted_flow_scheduler("Euler", "Simple", models.ARCHITECTURES["anima"].defaults.shift)
 
     pipe = AnimaAutoBlocks().init_pipeline()
     pipe.update_components(
