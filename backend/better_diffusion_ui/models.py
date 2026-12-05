@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -242,7 +241,7 @@ _QWEN_IMAGE_VAE = DefaultWeightSource(
 )
 # Krea 2's text encoder is the unmodified Qwen3-VL-4B-Instruct
 _QWEN3_VL_4B = DefaultWeightSource(
-    filename="qwen3_vl_4b_instruct_bf16/model-00001-of-00002.safetensors",
+    filename="qwen3_vl_4b_instruct_bf16",
     repo_id="Qwen/Qwen3-VL-4B-Instruct",
     repo_file="model.safetensors.index.json",
     revision=QWEN3_VL_4B_REVISION,
@@ -329,12 +328,12 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ("anima_3_8b", "vae"): (_QWEN_IMAGE_VAE,),
     ("moss_image", "diffusion_model"): (
         DefaultWeightSource(
-            filename="moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+            filename="moss_image_sft_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
         ),
         DefaultWeightSource(
-            filename="moss_image_base_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+            filename="moss_image_base_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-Base",
             repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
         ),
@@ -351,7 +350,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ),
     ("moss_image", "text_encoder"): (
         DefaultWeightSource(
-            filename="qwen3.5_9b_bf16/model-00001-of-00004.safetensors",
+            filename="qwen3.5_9b_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="text_encoder/model.safetensors.index.json",
         ),
@@ -540,7 +539,9 @@ def ensure_model_dirs() -> None:
 
 
 def shard_paths(path: Path) -> list[Path]:
-    """Return every file of a sharded set named like model-00001-of-00004.safetensors, or just path."""
+    """Return every file of a shard folder or of a set named like model-00001-of-00004.safetensors, or just path."""
+    if path.is_dir():
+        path = next((p for p in sorted(path.iterdir()) if _SHARD_RE.match(p.name)), path)
     m = _SHARD_RE.match(path.name)
     if not m:
         return [path]
@@ -548,20 +549,23 @@ def shard_paths(path: Path) -> list[Path]:
     return [path.with_name(f"{prefix}-{k:05d}-of-{count:05d}.safetensors") for k in range(1, count + 1)]
 
 
+def component_ready(path: Path) -> bool:
+    """Return whether path is a .safetensors file or a shard set with every shard in place."""
+    return all(p.is_file() for p in shard_paths(path))
+
+
 def _scan_safetensors(folder: Path) -> list[str]:
     if not folder.is_dir():
         return []
     found: list[str] = []
-    for p in folder.rglob("*"):
-        if not p.is_file() or p.suffix.lower() != ".safetensors":
+    for p in folder.iterdir():
+        if p.name.startswith("."):
             continue
         shard = _SHARD_RE.match(p.name)
-        if shard and int(shard.group(2)) != 1:
+        if p.is_file() and (p.suffix.lower() != ".safetensors" or (shard and int(shard.group(2)) != 1)):
             continue
-        rel = p.relative_to(folder)
-        if any(part.startswith(".") for part in rel.parts):
-            continue
-        found.append(rel.as_posix())
+        if component_ready(p):
+            found.append(p.name)
     return sorted(found)
 
 
@@ -575,34 +579,28 @@ def catalog() -> ModelsCatalog:
     )
 
 
-def validate_safetensors_relpath(relpath: str) -> str:
-    """Validate and normalize a relative .safetensors path inside a component folder."""
-    normalized = relpath.strip().replace("\\", "/")
-    if not normalized:
+def validate_component_relpath(relpath: str) -> str:
+    """Validate a .safetensors file or shard folder name directly inside a component folder."""
+    name = relpath.strip()
+    if not name:
         raise ValueError("component filename cannot be empty")
-    if normalized.startswith("/") or ":" in normalized.split("/", 1)[0]:
+    if name in (".", "..") or any(c in name for c in "/\\:"):
         raise ValueError(f"invalid component path: {relpath}")
-    parts = [part for part in normalized.split("/") if part]
-    if not parts or any(part in (".", "..") for part in parts):
-        raise ValueError(f"invalid component path: {relpath}")
-    clean = "/".join(parts)
+    return name
+
+
+def validate_safetensors_relpath(relpath: str) -> str:
+    """Validate a .safetensors file name directly inside a component folder."""
+    clean = validate_component_relpath(relpath)
     if not clean.lower().endswith(".safetensors"):
         raise ValueError(f"only .safetensors files are supported: {relpath}")
     return clean
 
 
-def _component_target(folder: str, relpath: str) -> tuple[str, Path]:
-    clean = validate_safetensors_relpath(relpath)
-    base = os.path.realpath(MODELS / folder)
-    target = os.path.realpath(os.path.join(base, clean))
-    if not target.startswith(base + os.sep):
-        raise ValueError(f"component path escapes {folder}: {relpath}")
-    return clean, Path(target)
-
-
 def resolve_lora(architecture: ArchitectureId, relpath: str) -> Path:
     folder = ARCHITECTURES[architecture].lora_folder
-    clean, target = _component_target(folder, relpath)
+    clean = validate_safetensors_relpath(relpath)
+    target = MODELS / folder / clean
     if not target.is_file():
         raise FileNotFoundError(f"LoRA not found in {folder}: {clean}")
     return target
@@ -640,8 +638,11 @@ def resolve_components(
             if slot.required:
                 raise ValueError(f"missing required component '{slot.key}' ({slot.label}) for {architecture}")
             continue
-        clean, target = _component_target(slot.folder, raw)
-        if target.is_file():
+        clean = validate_component_relpath(raw)
+        target = MODELS / slot.folder / clean
+        if target.is_file() and not clean.lower().endswith(".safetensors"):
+            raise ValueError(f"only .safetensors files are supported: {clean}")
+        if component_ready(target):
             resolved[slot.key] = target
         elif allow_missing_defaults and find_default_source(architecture, slot.key, clean) is not None:
             resolved[slot.key] = target

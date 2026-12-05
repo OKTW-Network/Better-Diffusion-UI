@@ -88,13 +88,12 @@ def download_default_weight(
         raise ValueError(f"no default weight source for {architecture}.{slot_key}")
     if src is None:
         raise ValueError(f"unknown default weight '{filename}' for {architecture}.{slot_key}")
-    if not src.repo_file.lower().endswith((".safetensors", SHARD_INDEX_SUFFIX)) or not src.filename.lower().endswith(
-        ".safetensors"
-    ):
+    sharded = src.repo_file.endswith(SHARD_INDEX_SUFFIX)
+    if not sharded and not all(name.lower().endswith(".safetensors") for name in (src.repo_file, src.filename)):
         raise ValueError(f"default source must be a .safetensors file: {src.filename}")
 
     target = models.MODELS / slot.folder / src.filename
-    if target.is_file():
+    if models.component_ready(target):
         return target
     if cancelled and cancelled():
         raise InterruptedError("download cancelled")
@@ -102,7 +101,7 @@ def download_default_weight(
     target.parent.mkdir(parents=True, exist_ok=True)
     # Stage inside a hidden sibling folder on the same volume so scans skip in-progress files and files finished before a
     # cancel (e.g. completed shards) are reused; huggingface_hub deletes partial files, so a single file never resumes.
-    staging = target.parent / f".hf_dl_{target.stem}"
+    staging = target.parent / f".hf_dl_{target.name.removesuffix('.safetensors')}"
 
     def fetch(repo_file: str, progress: Callable[[int, int], None] | None) -> Path:
         return Path(
@@ -115,28 +114,31 @@ def download_default_weight(
             )
         )
 
-    if src.repo_file.endswith(SHARD_INDEX_SUFFIX):
+    if sharded:
         index = json.loads(fetch(src.repo_file, None).read_text(encoding="utf-8"))
         total = int(index.get("metadata", {}).get("total_size", 0))
         names = sorted(set(index["weight_map"].values()))
-        if names != [p.name for p in models.shard_paths(target)]:
+        if names != [p.name for p in models.shard_paths(target / names[0])]:
             raise ValueError(f"shards in {src.repo_id}/{src.repo_file} do not match {src.filename}: {names}")
         shards: list[Path] = []
         for name in names:
             base = sum(p.stat().st_size for p in shards)
+            if (target / name).is_file():
+                shards.append(target / name)
+                continue
             report = None if on_progress is None else (lambda done, _t, base=base: on_progress(base + done, total))
             shards.append(fetch(posixpath.join(posixpath.dirname(src.repo_file), name), report))
         if cancelled and cancelled():
             raise InterruptedError("download cancelled")
-        # The first shard lands last so its presence means the whole set is in place
-        for shard in shards[1:]:
-            os.replace(shard, target.with_name(shard.name))
-        downloaded = shards[0]
+        target.mkdir(exist_ok=True)
+        for shard in shards:
+            if shard.parent != target:
+                os.replace(shard, target / shard.name)
     else:
         downloaded = fetch(src.repo_file, on_progress)
-    if cancelled and cancelled():
-        raise InterruptedError("download cancelled")
-    os.replace(downloaded, target)
+        if cancelled and cancelled():
+            raise InterruptedError("download cancelled")
+        os.replace(downloaded, target)
     shutil.rmtree(staging, ignore_errors=True)
     return target
 
@@ -153,9 +155,9 @@ def ensure_components(
     try:
         for slot in models.ARCHITECTURES[architecture].slots:
             path = paths.get(slot.key)
-            if path is None or path.is_file():
+            if path is None or models.component_ready(path):
                 continue
-            filename = models.validate_safetensors_relpath(components[slot.key])
+            filename = models.validate_component_relpath(components[slot.key])
             last_report = 0.0
             if on_progress:
                 on_progress(0.0)

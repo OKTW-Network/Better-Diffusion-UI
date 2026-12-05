@@ -25,8 +25,6 @@ def model_root(tmp_path, monkeypatch):
 def test_catalog_lists_only_visible_safetensors(model_root):
     models.ensure_model_dirs()
     ckpt = model_root / "sdxl" / "checkpoint"
-    (ckpt / "sub").mkdir()
-    (ckpt / "sub" / "model_a.safetensors").write_bytes(b"ok")
     (ckpt / ".hf_dl_partial").mkdir()
     (ckpt / ".hf_dl_partial" / "temp.safetensors").write_bytes(b"tmp")
     (ckpt / ".cache").mkdir()
@@ -35,11 +33,17 @@ def test_catalog_lists_only_visible_safetensors(model_root):
     (ckpt / "ignored.ckpt").write_bytes(b"no")
     (model_root / "sdxl" / "vae" / "my_vae.SAFETENSORS").write_bytes(b"ok")
     (model_root / "sdxl" / "vae" / "config.json").write_text("{}")
+    (model_root / "anima" / "text_encoder" / "t5_tokenizer").mkdir()
+    (model_root / "anima" / "text_encoder" / "t5_tokenizer" / "tokenizer.json").write_text("{}")
+    (ckpt / "sharded").mkdir()
+    for k in (1, 2):
+        (ckpt / "sharded" / f"model-{k:05d}-of-00002.safetensors").write_bytes(b"ok")
 
     cat = models.catalog()
-    assert cat.files["sdxl/checkpoint"] == ["sub/model_a.safetensors"]
+    assert cat.files["sdxl/checkpoint"] == ["sharded"]
     assert cat.files["sdxl/vae"] == ["my_vae.SAFETENSORS"]
     assert cat.files["anima/transformer"] == []
+    assert cat.files["anima/text_encoder"] == []
 
 
 def test_rejects_unsafe_paths_and_invalid_params():
@@ -50,6 +54,7 @@ def test_rejects_unsafe_paths_and_invalid_params():
         "C:\\abs.safetensors",
         "../escape.safetensors",
         "sub/../../escape.safetensors",
+        "sub/model.safetensors",
         "model.bin",
         "model.ckpt",
         "model.pt",
@@ -114,7 +119,7 @@ def test_resolve_components_and_create_job_validation(model_root):
         {"checkpoint": "sd_xl_base_1.0.safetensors"},
         allow_missing_defaults=True,
     )
-    assert resolved["checkpoint"] == (model_root / "sdxl" / "checkpoint" / "sd_xl_base_1.0.safetensors").resolve()
+    assert resolved["checkpoint"] == (model_root / "sdxl" / "checkpoint" / "sd_xl_base_1.0.safetensors")
 
     anima_resolved = models.resolve_components(
         "anima",
@@ -134,8 +139,10 @@ def test_resolve_components_and_create_job_validation(model_root):
             allow_missing_defaults=True,
         )
 
+    (model_root / "sdxl" / "checkpoint" / "notes.txt").write_text("x")
     for bad_components, pattern in (
         ({}, "missing required component"),
+        ({"checkpoint": "notes.txt"}, "only .safetensors"),
         ({"checkpoint": "a.safetensors", "text_encoder": "b.safetensors"}, "unknown component"),
     ):
         with pytest.raises(ValueError, match=pattern):
@@ -339,9 +346,18 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
 
     monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
 
-    sft = "moss_image_sft_bf16/diffusion_pytorch_model-00001-of-00003.safetensors"
+    sft = "moss_image_sft_bf16"
     (model_root / "moss_image" / "text_encoder" / "te.safetensors").write_bytes(b"x")
     (model_root / "moss_image" / "vae" / "vae.safetensors").write_bytes(b"x")
+    shard_folder = model_root / "moss_image" / "transformer" / sft
+    with pytest.raises(InterruptedError):
+        model_downloads.download_default_weight(
+            "moss_image", "diffusion_model", filename=sft, cancelled=lambda: len(calls) >= 3
+        )
+    assert not shard_folder.exists()
+    assert models.catalog().files["moss_image/transformer"] == []
+    calls.clear()
+
     statuses: list[str] = []
     comp_progress: list[float | None] = []
     paths = model_downloads.ensure_components(
@@ -356,13 +372,12 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert comp_nums[-1] == 1.0
     assert any(0.0 < p < 1.0 for p in comp_nums)
     assert all(0.0 <= p <= 1.0 for p in comp_nums)
-    assert paths["diffusion_model"] == (model_root / "moss_image" / "transformer" / sft).resolve()
+    assert paths["diffusion_model"] == shard_folder
     assert calls == [
         ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
         *[("OpenMOSS-Team/MOSS-Image-SFT", f"transformer/{name}") for name in sorted(set(weight_map.values()))],
     ]
     assert statuses[-1] == "Downloading Diffusion Model"
-    shard_folder = model_root / "moss_image" / "transformer" / "moss_image_sft_bf16"
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
     loaded = common.load_safetensors(paths["diffusion_model"])
@@ -370,11 +385,25 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert loaded.keys() == expected.keys()
     assert all(torch.equal(loaded[k], v) for k, v in expected.items())
 
+    (shard_folder / "diffusion_pytorch_model-00003-of-00003.safetensors").unlink()
+    assert models.catalog().files["moss_image/transformer"] == []
+    with pytest.raises(FileNotFoundError, match="missing"):
+        common.load_safetensors(shard_folder)
+    calls.clear()
+    model_downloads.ensure_components(
+        "moss_image", {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"}
+    )
+    assert calls == [
+        ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
+        ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model-00003-of-00003.safetensors"),
+    ]
+    assert models.catalog().files["moss_image/transformer"] == [sft]
+
     progress: list[tuple[int, int]] = []
     model_downloads.download_default_weight(
         "moss_image",
         "diffusion_model",
-        filename="moss_image_base_bf16/diffusion_pytorch_model-00001-of-00003.safetensors",
+        filename="moss_image_base_bf16",
         on_progress=lambda done, total: progress.append((done, total)),
     )
     assert {total for _, total in progress} == {total_size}

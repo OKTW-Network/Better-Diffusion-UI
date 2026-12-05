@@ -46,6 +46,8 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
     metadata: dict[str, str] = {}
+    if not models.component_ready(path):
+        raise FileNotFoundError(f"missing .safetensors file or shard in {path}")
     shards = [str(shard) for shard in models.shard_paths(path)]
     if settings.load().fast_safetensors:
         # mmap page faults read at queue depth 1; fastsafetensors reads in parallel and bypasses the page cache

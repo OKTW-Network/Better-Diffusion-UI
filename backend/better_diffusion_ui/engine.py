@@ -115,7 +115,7 @@ class GenerateParams(models.SamplingOptions):
     @model_validator(mode="after")
     def _validate_model_selection(self):
         self.components = {
-            k: models.validate_safetensors_relpath(v)
+            k: models.validate_component_relpath(v)
             for k, v in self.components.items()
             if v.strip()
         }
