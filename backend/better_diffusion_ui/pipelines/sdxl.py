@@ -494,7 +494,28 @@ def _build_pipeline(
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device)
+    if offload != "group":
+        common.apply_diffusion_pipeline_offload(pipe, device, offload)
+        return SDXLRunner(pipe, device, v_pred)
+    # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so stream each resnet and transformer
+    # block (at most ~100 MB) and leave the rest to leaf_level
+    blocks = [*unet.down_blocks, unet.mid_block, *unet.up_blocks]
+    units: list[torch.nn.Module] = []
+    for block in blocks:
+        attentions = getattr(block, "attentions", None) or ()
+        for i, resnet in enumerate(block.resnets):
+            units.append(resnet)
+            if i < len(attentions):
+                units.extend(attentions[i].transformer_blocks)
+    hidden = [(b, "resnets") for b in blocks]
+    hidden += [(a, "transformer_blocks") for b in blocks for a in getattr(b, "attentions", None) or ()]
+    saved = [getattr(owner, name) for owner, name in hidden]
+    for owner, name in hidden:
+        setattr(owner, name, torch.nn.ModuleList())
     common.apply_diffusion_pipeline_offload(pipe, device, offload)
+    for (owner, name), modules in zip(hidden, saved):
+        setattr(owner, name, modules)
+    common.stream_blocks(units, torch.device(device))
     return SDXLRunner(pipe, device, v_pred)
 
 
