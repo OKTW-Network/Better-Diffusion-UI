@@ -832,10 +832,9 @@ def test_every_listed_sampler_and_schedule_runs():
     for name in models.MOSS_IMAGE_SAMPLERS:
         sched = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         sched.set_timesteps(20)
-        # Heun repeats each inner sigma for its two stages; DEIS / SA-Solver stop just above the terminal 0
-        sigmas = torch.unique_consecutive(sched.sigmas.cpu())
-        assert torch.allclose(sigmas[:-1], ref.sigmas[:-1], atol=1e-5), name
-        assert torch.allclose(torch.unique_consecutive(sched.timesteps.float()), ref.timesteps, atol=1e-2), name
+        # each step starts every `order` model calls (Heun / RES nS add stages); DEIS / SA-Solver stop above 0
+        assert torch.allclose(sched.sigmas.cpu()[:-1 : sched.order], ref.sigmas[:-1], atol=1e-5), name
+        assert torch.allclose(sched.timesteps.float()[:: sched.order], ref.timesteps, atol=1e-2), name
         twin = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         twin.set_timesteps(20)
         t = sched.timesteps[0]
@@ -854,22 +853,31 @@ def test_every_listed_sampler_and_schedule_runs():
         # LCM and the ancestral samplers end on a posterior mean, so allow some shrinkage
         assert latents.std().item() == pytest.approx(s, abs=0.2), name
 
-    # the probability-flow ODE only rescales Gaussian latents, so RES's error must fall ~4x when the steps double.
-    # The final step to sigma 0 is skipped: it is the same x = D(x) for every sampler
-    def res_error(steps: int) -> float:
-        sched = anima._make_scheduler("RES Multistep", "Simple", 3.0)
-        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 0.05, steps))
+    # the probability-flow ODE only rescales Gaussian latents, so an order-p RES's error must fall ~2^p x when the
+    # steps double. The final step to sigma 0 is skipped: it is the same x = D(x) for every sampler
+    def res_error(name: str, steps: int, flow: bool) -> float:
+        if flow:
+            sched = anima._make_scheduler(name, "Simple", 3.0)
+            retrieve_timesteps(sched, sigmas=np.linspace(1.0, 0.05, steps))
+        else:
+            sched = sdxl._make_scheduler(name, "Karras")
+            sched.set_timesteps(steps)
+        alpha = (lambda sigma: 1 - sigma) if flow else (lambda sigma: 1.0)
+        std = lambda sigma: (alpha(sigma) ** 2 * s**2 + sigma**2) ** 0.5  # noqa: E731
         start = torch.randn(1, 1, 64, 64, generator=torch.Generator().manual_seed(0)).double()
         latents = start
-        std = lambda sigma: ((1 - sigma) ** 2 * s**2 + sigma**2) ** 0.5  # noqa: E731
-        for t in sched.timesteps[:-1]:
-            sigma = t.item() / 1000
-            x0 = (1 - sigma) * s**2 / std(sigma) ** 2 * latents
+        for k, t in enumerate(sched.timesteps[:-1]):
+            sigma = sched.sigmas[k].item()
+            x0 = alpha(sigma) * s**2 / std(sigma) ** 2 * latents
             latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
         exact = start * std(sched.sigmas[-2].item()) / std(sched.sigmas[0].item())
         return (latents - exact).abs().max().item()
 
-    assert res_error(40) / res_error(80) > 3
+    # 3M's first-order start dominates on the flow grid until ~80 steps
+    for name, order, flow_steps in (("RES Multistep", 2, 20), ("RES 3M", 3, 80), ("RES 2S", 2, 20), ("RES 3S", 3, 20)):
+        for flow, steps in ((True, flow_steps), (False, 20)):
+            ratio = res_error(name, steps, flow) / res_error(name, 2 * steps, flow)
+            assert ratio > 0.75 * 2**order, (name, flow, ratio)
 
     # same check for SDXL epsilon models; s > 1 so clip_sample's [-1, 1] clamp would show
     s = 2.0
@@ -889,13 +897,16 @@ def test_every_listed_sampler_and_schedule_runs():
             # loose: LCM / TCD re-noise a posterior mean and shrink, the SDE solvers overshoot on Beta's coarse tail
             assert 0.6 * s < latents.std().item() < 2 * s, (name, schedule)
 
-    flow = anima._make_scheduler("ER SDE", "Simple", 3.0)
-    retrieve_timesteps(flow, sigmas=np.linspace(1.0, 1 / 30, 30))
-    cases = [(flow, "flow", lambda sigma: 1 - sigma)]
-    for v_pred in (False, True):
-        sched = sdxl._make_scheduler("ER SDE", v_pred=v_pred)
-        sched.set_timesteps(30)
-        cases.append((sched, sched.config.prediction_type, lambda sigma: 1.0))
+    cases = []
+    # RES Multistep SDE is only second order: ~5% std drift at 30 steps, ~1% at 60
+    for name, steps in (("ER SDE", 30), ("RES Multistep SDE", 60)):
+        flow = anima._make_scheduler(name, "Simple", 3.0)
+        retrieve_timesteps(flow, sigmas=np.linspace(1.0, 1 / steps, steps))
+        cases.append((flow, "flow", lambda sigma: 1 - sigma))
+        for v_pred in (False, True):
+            sched = sdxl._make_scheduler(name, v_pred=v_pred)
+            sched.set_timesteps(steps)
+            cases.append((sched, sched.config.prediction_type, lambda sigma: 1.0))
     for sched, kind, alpha in cases:
         gen = torch.Generator().manual_seed(1)
         sigmas = sched.sigmas.tolist()

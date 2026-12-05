@@ -49,7 +49,7 @@ from transformers import (
 
 from .. import models
 from . import common, lora
-from .schedulers import ERSDEScheduler
+from .schedulers import ERSDEScheduler, RESScheduler, res_schedulers
 
 # Non-default values from stabilityai/stable-diffusion-xl-base-1.0 config.json files
 _UNET_CONFIG = {
@@ -328,6 +328,7 @@ _SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
     "DEIS": (DEISMultistepScheduler, {}),
     "SA-Solver": (SASolverScheduler, {}),
     "ER SDE": (ERSDEScheduler, {}),
+    **{name: (cls, {}) for name, cls in res_schedulers(RESScheduler).items()},
     "UniPC": (UniPCMultistepScheduler, {}),
     "DDIM": (DDIMScheduler, {}),
     "DDPM": (DDPMScheduler, {}),

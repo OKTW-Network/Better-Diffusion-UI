@@ -50,6 +50,11 @@ SDXL_SAMPLERS: dict[str, list[str]] = {
     # Beta overshoots it far more than Karras at few steps (4 steps: ~14x the target std vs ~3.7x)
     "SA-Solver": ["Automatic", "Karras", "Exponential", "SGM Uniform"],
     "ER SDE": _SIGMA_SCHEDULES,
+    "RES Multistep": _SIGMA_SCHEDULES,
+    "RES Multistep SDE": _SIGMA_SCHEDULES,
+    "RES 3M": _SIGMA_SCHEDULES,
+    "RES 2S": _SIGMA_SCHEDULES,
+    "RES 3S": _SIGMA_SCHEDULES,
     "UniPC": _SIGMA_SCHEDULES,
     "DDIM": _SPACING_SCHEDULES,
     "DDPM": _SPACING_SCHEDULES,
@@ -73,6 +78,10 @@ FLOW_SAMPLERS = [
     "SA-Solver",
     "ER SDE",
     "RES Multistep",
+    "RES Multistep SDE",
+    "RES 3M",
+    "RES 2S",
+    "RES 3S",
     "UniPC",
     "LCM",
 ]

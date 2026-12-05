@@ -6,6 +6,7 @@ import inspect
 import math
 from typing import Any
 
+import numpy as np
 import torch
 from diffusers import (
     DEISMultistepScheduler,
@@ -120,44 +121,159 @@ class ERSDEScheduler(ERSDEMixin, EulerDiscreteScheduler):
         return sample - sigma * model_output
 
 
-class FlowMatchRESMultistepScheduler(FlowMatchEulerDiscreteScheduler):
-    """Second-order multistep RES (arXiv 2308.02157, Algorithm 4).
+def _phis(h: float) -> tuple[float, float, float]:
+    """phi_1..3(-h) by the recursion phi_{k+1}(z) = (phi_k(z) - 1/k!) / z (arXiv 2308.02157, Eq. 21)."""
+    phi_1 = math.expm1(-h) / -h
+    phi_2 = (phi_1 - 1) / -h
+    return phi_1, phi_2, (phi_2 - 0.5) / -h
 
-    With lambda = -log(sigma), flow latents follow dx/dlambda = -x + D(x), the semilinear ODE RES integrates.
+
+class RESMixin:
+    """Refined Exponential Solver (arXiv 2308.02157) for any scheduler that keeps per-model-call `sigmas`.
+
+    With lambda = -log(sigma), VE (x = x0 + sigma * noise) and flow (x = (1 - sigma) * x0 + sigma * noise) latents
+    both follow dx/dlambda = -x + D(x), the semilinear ODE RES integrates, so the steps are shared.
+
+    One stage (`c` = (0,)) is the multistep scheme (Algorithm 4; `history` 3 solves psi_1 = psi_2 = psi_3 = 0 of
+    Eq. 47 for two past points), an SDE solver when `eta` > 0. More stages are the single-step Table 3 tableaux at
+    nodes `c`; each step then costs that many model calls, except a step to sigma 0, which is x = D(x).
     """
 
+    c: tuple[float, ...] = (0.0,)
+    history = 2
+    eta = 0.0
+    generator: torch.Generator | None = None
+
+    def res_denoised(self, model_output: torch.Tensor, sample: torch.Tensor, sigma: float) -> torch.Tensor: ...
+
+    def to_ve(self, sigma: float) -> float:
+        return sigma
+
+    def res_layout(self, sigmas: torch.Tensor) -> torch.Tensor:
+        """Step sigmas (terminal included) -> the sigma of every model call, plus the terminal one."""
+        if len(self.c) == 1:
+            return sigmas
+        steps = sigmas.tolist()
+        evals, self._plan = [], []
+        for s, s_next in zip(steps, steps[1:]):
+            for i, c in enumerate(self.c if s_next else (0.0,)):
+                evals.append(s * (s_next / s) ** c)
+                self._plan.append((s, s_next, i))
+        return torch.tensor(evals + steps[-1:], dtype=sigmas.dtype)
+
     def _init_step_index(self, timestep: Any) -> None:
-        super()._init_step_index(timestep)
-        self._prev_denoised: torch.Tensor | None = None
+        super()._init_step_index(timestep)  # type: ignore[misc]
+        self._history: list[tuple[float, torch.Tensor]] = []
+        self._stages: list[torch.Tensor] = []
+
+    def _tableau(self, h: float) -> tuple[list[list[float]], list[float]]:
+        """Table 3's RES rows: a_ij for stages 2.., then b_i."""
+        phi_1, phi_2, _ = _phis(h)
+        c2 = self.c[1]
+        phi_12, phi_22, _ = _phis(c2 * h)
+        if len(self.c) == 2:
+            b2 = phi_2 / c2
+            return [[c2 * phi_12]], [phi_1 - b2, b2]
+        c3 = self.c[2]
+        # Table 3 / Eq. 46 print c_3^3; psi_3 -> 0 as h -> 0 needs 2(gamma c2 + c3) = 3(gamma c2^2 + c3^2)
+        gamma = (2 * c3 - 3 * c3**2) / (3 * c2**2 - 2 * c2)
+        phi_13, phi_23, _ = _phis(c3 * h)
+        a32 = gamma * c2 * phi_22 + c3**2 / c2 * phi_23
+        b3 = phi_2 / (gamma * c2 + c3)
+        return [[c2 * phi_12], [c3 * phi_13 - a32, a32]], [phi_1 - (gamma + 1) * b3, gamma * b3, b3]
+
+    @staticmethod
+    def _multistep_weights(h: float, cs: list[float]) -> list[float]:
+        phi_1, phi_2, phi_3 = _phis(h)
+        if not cs:
+            return [phi_1]
+        if len(cs) == 1:
+            b2 = phi_2 / cs[0]
+            return [phi_1 - b2, b2]
+        c2, c3 = cs
+        b2 = (2 * phi_3 - c3 * phi_2) / (c2 * (c2 - c3))
+        b3 = (2 * phi_3 - c2 * phi_2) / (c3 * (c3 - c2))
+        return [phi_1 - b2 - b3, b2, b3]
 
     def step(
-        self, model_output: torch.Tensor, timestep: Any, sample: torch.Tensor, return_dict: bool = True, **_: Any
+        self,
+        model_output: torch.Tensor,
+        timestep: Any,
+        sample: torch.Tensor,
+        generator: torch.Generator | None = None,
+        return_dict: bool = True,
+        **_: Any,
     ) -> Any:
-        if self.step_index is None:
-            self._init_step_index(timestep)
-        n = self.step_index
-        sigma, sigma_next = self.sigmas[n].item(), self.sigmas[n + 1].item()
+        sched: Any = self
+        if sched.step_index is None:
+            sched._init_step_index(timestep)
+        k = sched.step_index
         x = sample.float()
-        denoised = x - sigma * model_output.float()
-        if sigma_next == 0:
-            # h is infinite: e^-h -> 0 and h * phi_1(-h) -> 1
-            x = denoised
-        else:
-            lam = -math.log(sigma)
-            h = -math.log(sigma_next) - lam
-            phi_1 = math.expm1(-h) / -h
-            if self._prev_denoised is None:
-                # no D(x_{n-1}) yet: first-order exponential integrator
-                x = math.exp(-h) * x + h * phi_1 * denoised
+        d = self.res_denoised(model_output.float(), x, sched.sigmas[k].item())
+        if len(self.c) > 1:
+            s, s_next, i = self._plan[k]
+            if i == 0:
+                self._x_n, self._stages = x, []
+            self._stages.append(d)
+            if s_next == 0:
+                x = d
             else:
-                c_2 = (-math.log(self.sigmas[n - 1].item()) - lam) / h
-                phi_2 = (phi_1 - 1) / -h
-                b_1, b_2 = phi_1 - phi_2 / c_2, phi_2 / c_2
-                x = math.exp(-h) * x + h * (b_1 * denoised + b_2 * self._prev_denoised)
-        self._prev_denoised = denoised
-        self._step_index += 1
+                h = math.log(s / s_next)
+                a, b = self._tableau(h)
+                weights, c = (b, 1.0) if i + 1 == len(self.c) else (a[i], self.c[i + 1])
+                x = math.exp(-c * h) * self._x_n + h * sum(w * dj for w, dj in zip(weights, self._stages))
+        else:
+            sigma, sigma_next = sched.sigmas[k].item(), sched.sigmas[k + 1].item()
+            if sigma_next == 0:
+                x = d
+            else:
+                # the SDE works in VE coordinates y = x / alpha, where its noise is additive; with mu = (1 + eta)
+                # lambda its drift is dy/dmu = -y + D (DPM-Solver++ SDE, arXiv 2211.01095), so RES steps (1 + eta) h
+                # and the past nodes c keep their ratios
+                u = self.to_ve if self.eta else (lambda s: s)
+                h = math.log(u(sigma) / u(sigma_next))
+                cs = [math.log(u(sigma) / u(s_prev)) / h for s_prev, _ in self._history]
+                h_drift = (1 + self.eta) * h
+                weights = self._multistep_weights(h_drift, cs)
+                ds = [d, *(dj for _, dj in self._history)]
+                y = math.exp(-h_drift) * x * u(sigma) / sigma + h_drift * sum(w * dj for w, dj in zip(weights, ds))
+                if self.eta:
+                    noise = randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
+                    y = y + u(sigma_next) * (-math.expm1(-2 * self.eta * h)) ** 0.5 * noise
+                x = sigma_next / u(sigma_next) * y
+            self._history = [(sigma, d), *self._history][: self.history - 1]
+        sched._step_index += 1
         x = x.to(model_output.dtype)
         return SchedulerOutput(prev_sample=x) if return_dict else (x,)
+
+
+class RESScheduler(RESMixin, EulerDiscreteScheduler):
+    """RES on Euler's sigmas; latents are kept as x0 + sigma * noise."""
+
+    res_denoised = ERSDEScheduler.er_denoised
+
+    def set_timesteps(
+        self, num_inference_steps: int | None = None, device: Any = None, timesteps: Any = None, sigmas: Any = None
+    ) -> None:
+        super().set_timesteps(num_inference_steps, device=device, timesteps=timesteps, sigmas=sigmas)
+        if len(self.c) > 1:
+            log_sigmas = np.log(np.array(((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5))
+            self.sigmas = self.res_layout(self.sigmas)
+            t = [self._sigma_to_t(s, log_sigmas) for s in self.sigmas[:-1].numpy()]
+            self.timesteps = torch.tensor(np.array(t), dtype=torch.float32, device=self.timesteps.device)
+
+
+def res_schedulers(base: type) -> dict[str, type]:
+    """Sampler name -> RES variant of `base`."""
+    variants: dict[str, dict[str, Any]] = {
+        "RES Multistep": {},
+        "RES Multistep SDE": {"eta": 1.0},
+        "RES 3M": {"history": 3},
+        "RES 2S": {"c": (0.0, 0.5), "order": 2},
+        # Kutta's nodes; c = (0, 1/3, 2/3) makes gamma 0, the degenerate tableau the paper contrasts with
+        "RES 3S": {"c": (0.0, 0.5, 1.0), "order": 3},
+    }
+    return {name: type(name.replace(" ", "") + base.__name__, (base,), attrs) for name, attrs in variants.items()}
 
 
 class GridSigmasMixin:
@@ -204,7 +320,19 @@ class _GridEulerAncestralScheduler(GridSigmasMixin, LTXEulerAncestralRFScheduler
         super().load_sigmas(sigmas.to(device), device)
 
 
+class FlowMatchRESScheduler(RESMixin, GridSigmasMixin, FlowMatchEulerDiscreteScheduler):
+    res_denoised = FlowMatchERSDEScheduler.er_denoised
+
+    def to_ve(self, sigma: float) -> float:
+        return sigma / (1 - sigma)
+
+    def load_sigmas(self, sigmas: torch.Tensor, device: Any) -> None:
+        super().load_sigmas(self.res_layout(sigmas), device)
+
+
 def _grid(cls: type) -> type:
+    if issubclass(cls, GridSigmasMixin):
+        return cls
     if cls is FlowMatchHeunDiscreteScheduler:
         return _GridHeunScheduler
     if cls is LTXEulerAncestralRFScheduler:
@@ -230,7 +358,7 @@ FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
         "DEIS": (DEISMultistepScheduler, {}),
         "SA-Solver": (SASolverScheduler, {}),
         "ER SDE": (FlowMatchERSDEScheduler, {}),
-        "RES Multistep": (FlowMatchRESMultistepScheduler, {}),
+        **{name: (cls, {}) for name, cls in res_schedulers(FlowMatchRESScheduler).items()},
         "UniPC": (UniPCMultistepScheduler, {}),
         "LCM": (FlowMatchLCMScheduler, {}),
     }.items()
