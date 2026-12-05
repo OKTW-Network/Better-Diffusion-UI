@@ -6,7 +6,7 @@ from diffusers import AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler, K
 from safetensors.torch import save_file
 
 from better_diffusion_ui import engine
-from better_diffusion_ui.pipelines import krea2, lora
+from better_diffusion_ui.pipelines import common, krea2, lora
 
 
 def _pipe(vae=None) -> Krea2Pipeline:
@@ -17,6 +17,20 @@ def _pipe(vae=None) -> Krea2Pipeline:
         axes_dims_rope=(4, 6, 6),
     )
     return Krea2Pipeline(FlowMatchEulerDiscreteScheduler(), vae, None, None, transformer)
+
+
+def test_unscaled_fp8_checkpoint_keeps_fp8_storage() -> None:
+    config = _pipe().transformer.config
+    sd = {k: v.to(torch.float8_e4m3fn) if v.dim() == 2 else v for k, v in _pipe().transformer.state_dict().items()}
+    expected = sd["transformer_blocks.0.attn.to_q.weight"].to(torch.bfloat16)
+
+    model = common.instantiate_and_load(
+        lambda: Krea2Transformer2DModel.from_config(config), krea2.adapt_transformer_state_dict(sd), torch.bfloat16, "t"
+    )
+
+    to_q = model.transformer_blocks[0].attn.to_q
+    assert to_q.qweight.element_size() == 1
+    torch.testing.assert_close(to_q.weight, expected, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("fused", [None, 0.5])
