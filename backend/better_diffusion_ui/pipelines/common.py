@@ -182,7 +182,10 @@ def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
         buf, off = slot
         view = buf[off : off + n].view(t.dtype).view(t.shape)
         view.copy_(t.data)
-        t.data = view
+        if t._base is None:
+            t.data = view
+        else:  # .data = keeps a view's _base, e.g. a QuantLinear scale's whole loaded file, alive
+            torch.utils.swap_tensors(t, view)
         slot[1] = (off + n + 511) & ~511
         remaining -= n + 511
 

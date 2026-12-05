@@ -1,4 +1,5 @@
 import copy
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -119,6 +120,18 @@ def test_pin_packed_keeps_values_in_less_pinned_memory_than_pinning_each() -> No
     assert all(t.is_pinned() and torch.equal(t, e) for t, e in zip(tensors, expected))
     storages = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}
     assert sum(storages.values()) == 2 << 20
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_pin_packed_frees_the_loaded_file_behind_a_view_buffer() -> None:
+    loaded = torch.arange(1000.0)  # stands in for a whole safetensors file, as fastsafetensors loads it
+    layer = torch.nn.Module()
+    layer.register_buffer("weight_scale", loaded[10:20])
+    file_alive = weakref.ref(loaded)
+    del loaded
+    pin_packed(layer.buffers())
+    assert layer.weight_scale.is_pinned() and torch.equal(layer.weight_scale, torch.arange(10.0, 20.0))
+    assert file_alive() is None
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
