@@ -270,6 +270,11 @@ def _encode_chunked_prompts(
 
             out = encoder(batch_ids.to(get_module_execution_device(encoder)), output_hidden_states=True)
             hidden = out.hidden_states[-clip_skip]
+            if hidden.isnan().any():  # some checkpoints ship NaN weights in layers SDXL normally never reads
+                raise ValueError(
+                    f"{'CLIP-G' if idx else 'CLIP-L'} output at clip skip {clip_skip} is NaN; "
+                    "this checkpoint's text encoder weights are broken there, try another clip skip"
+                )
             pos_embeds_list.append(hidden[:num_chunks].reshape(1, num_chunks * max_len, -1))
             if encode_neg:
                 neg_embeds_list.append(hidden[num_chunks:].reshape(1, num_chunks * max_len, -1))

@@ -692,6 +692,15 @@ def test_sdxl_clip_skip_selects_layer():
         assert torch.allclose(out["prompt_embeds"][..., :16], expected, atol=1e-6)
 
 
+def test_sdxl_clip_skip_rejects_nan_layer():
+    pipe = _make_tiny_sdxl_pipe()
+    with torch.no_grad():
+        pipe.text_encoder.encoder.layers[-1].mlp.fc1.weight.fill_(float("nan"))
+    assert not sdxl._encode_chunked_prompts(pipe, "1 2", "", do_cfg=False, clip_skip=2)["prompt_embeds"].isnan().any()
+    with pytest.raises(ValueError, match="CLIP-L output at clip skip 1 is NaN"):
+        sdxl._encode_chunked_prompts(pipe, "1 2", "", do_cfg=False, clip_skip=1)
+
+
 def test_sdxl_runner_uses_chunked_embeddings():
     pipe = _make_tiny_sdxl_pipe()
     long_text = " ".join(str((i % 50) + 1) for i in range(100))
