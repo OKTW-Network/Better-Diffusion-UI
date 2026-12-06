@@ -249,6 +249,9 @@ def _load(
 
     # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
     _pipe = _loaded_key = None
+    # Graphs hang off the shared forward code objects, so a discarded model's entries would count toward the new
+    # model's recompile_limit until a frame falls back to eager (INT8/FP8 matmul is then slower than dense)
+    torch.compiler.reset()
     free_memory()
 
     paths = model_downloads.ensure_components(

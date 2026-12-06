@@ -335,6 +335,23 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     fifth = engine._load(params)
     assert compiled == [(fourth, False), (fifth, True)]
 
+    class Denoiser(torch.nn.Module):
+        def forward(self, x):
+            return x + self.load
+
+    def compile_denoiser(pipe, _device, _qmm):
+        pipe.load = len(compiled)
+        compiled.append(pipe)
+        pipe.compile(backend="eager")
+
+    monkeypatch.setattr(pipelines, "load_pipeline", lambda *_args, **_kwargs: Denoiser())
+    monkeypatch.setattr(pipelines, "compile_denoiser", compile_denoiser)
+    # A long-running server swaps models: graphs of discarded ones must not use up the new model's recompile budget
+    with torch._dynamo.config.patch(recompile_limit=2, fail_on_recompile_limit_hit=True):
+        for qmm in (False, True, False):
+            settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=qmm))
+            engine._load(params)(torch.zeros(1))
+
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     calls: list[tuple[str, bool]] = []
