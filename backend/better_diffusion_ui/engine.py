@@ -1,8 +1,10 @@
 """diffusers inference: one model loaded at a time (single GPU)."""
 
 import contextlib
+import functools
 import gc
 import hashlib
+import importlib.util
 import logging
 import os
 import threading
@@ -205,9 +207,32 @@ def device_info() -> DeviceInfo:
 
 
 def _triton_available() -> bool:
-    from torch.utils._triton import has_triton  # cached; checks the package and per-device backend support
+    # not installed (--no-triton) stays silent; every other failure is logged by the test kernel
+    if importlib.util.find_spec("triton") is None or not torch.accelerator.is_available():
+        return False
+    return _triton_works(_device())
 
-    return has_triton()
+
+@functools.cache
+def _triton_works(device: str) -> bool:
+    # torch's has_triton() and flash-linear-attention swallow Triton's real error and silently fall back
+    try:
+        import triton
+        import triton.language as tl
+
+        @triton.jit
+        def add_one(x):
+            tl.store(x, tl.load(x) + 1)
+
+        with torch.accelerator.device_index(torch.device(device).index):
+            x = torch.zeros(1, device=device)
+            add_one[(1,)](x)
+            if x.item() == 1:
+                return True
+        log.warning("Triton test kernel returned a wrong result on %s", device)
+    except Exception:
+        log.warning("Triton test failed on %s; torch.compile and INT8/FP8 matmul are disabled", device, exc_info=True)
+    return False
 
 
 def free_memory() -> None:

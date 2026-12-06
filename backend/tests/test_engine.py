@@ -49,6 +49,13 @@ def test_pin_triton_backend_picks_torch_build(monkeypatch, xpu, hip, cuda, expec
     assert os.environ["TRITON_DEFAULT_BACKEND"] == expected
 
 
+def test_triton_import_failure_is_logged(monkeypatch, caplog):
+    monkeypatch.setitem(sys.modules, "triton", None)  # import raises ImportError, as with a broken libtriton
+
+    assert engine._triton_works.__wrapped__("cuda:0") is False
+    assert "Triton test failed on cuda:0" in caplog.text
+
+
 @pytest.mark.parametrize(("wanted", "expected"), [(None, 1), (2, 2), (5, 1)])
 def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected):
     def gpu(i, memory, integrated):
