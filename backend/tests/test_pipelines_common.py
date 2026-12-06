@@ -16,7 +16,7 @@ from better_diffusion_ui.pipelines.common import (
     pin_packed,
     stream_blocks,
 )
-from better_diffusion_ui.pipelines.quant import QuantWeight
+from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
 
 
 @pytest.mark.parametrize("fast", [True, False])
@@ -148,16 +148,15 @@ def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph(monkeypatch) -> None:
-    monkeypatch.setattr(torch._dynamo.config, "recompile_limit", 8)
-    monkeypatch.setattr(torch._dynamo.config, "fail_on_recompile_limit_hit", True)
+def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph() -> None:
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
     model = torch.nn.Sequential(
         *[torch.nn.Sequential(torch.nn.Linear(8 + i, 9 + i), torch.nn.GELU()) for i in range(10)]
     )
     x = torch.randn(2, 8, device=device)
-    with torch.inference_mode():
+    # Not monkeypatch: its undo deletes the option, which hides it from every later test
+    with torch._dynamo.config.patch(recompile_limit=8, fail_on_recompile_limit_hit=True), torch.inference_mode():
         expected = copy.deepcopy(model).to(device)(x)
         stream_blocks(list(model), device)
         compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), str(device), False)
@@ -165,6 +164,17 @@ def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph(monkeypatc
         counters.clear()
         torch.testing.assert_close(model(x), expected)
     assert not counters["graph_break"]
+
+
+def test_quant_matmul_only_on_compiled_streamed_blocks() -> None:
+    def layer() -> QuantLinear:
+        weight = {"weight": torch.ones(16, 16, dtype=torch.int8), "weight_scale": torch.ones(())}
+        return QuantLinear(QuantWeight("l", {"format": "int8_tensorwise"}, weight), torch.float32, None)
+
+    model = torch.nn.Sequential(torch.nn.Sequential(layer()), layer())
+    stream_blocks([model[0]], torch.device("cpu"), prefetch=False)
+    compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), "cpu", True)
+    assert model[0][0].quant_matmul and not model[1].quant_matmul  # model[1] runs eager under offload
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

@@ -332,9 +332,10 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
     """
     for name in ("unet", "transformer"):
         if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
-            if quant_matmul:
-                quant.enable_quant_matmul(mod, device)
             blocks = [block for block in mod.modules() if block in _STREAMED]
+            if quant_matmul:  # compiled layers only: eager, quantizing activations costs more than the matmul saves
+                for region in blocks or [mod]:
+                    quant.enable_quant_matmul(region, device)
             if blocks:  # static parameter shapes: one graph per block width, SDXL's resnets alone need 14
                 torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 64)
             for block in blocks:
