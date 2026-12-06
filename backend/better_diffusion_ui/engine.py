@@ -268,9 +268,6 @@ def _load(
         p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload, loras=loras
     )
     if compile_:
-        if offload == "group":
-            # every offloaded layer's hook breaks the graph, so each layer recompiles one shared hook function
-            torch._dynamo.config.recompile_limit = torch._dynamo.config.accumulated_recompile_limit = 100_000
         pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
     return _pipe

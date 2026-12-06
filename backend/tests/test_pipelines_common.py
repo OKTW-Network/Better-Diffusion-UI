@@ -5,10 +5,12 @@ from types import SimpleNamespace
 import pytest
 import torch
 from safetensors.torch import save_file
+from torch._dynamo.utils import counters
 
 from better_diffusion_ui import settings
 from better_diffusion_ui.pipelines.common import (
     apply_group_offload,
+    compile_denoiser,
     instantiate_and_load,
     load_safetensors,
     pin_packed,
@@ -143,6 +145,26 @@ def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -
         for _ in range(2):
             torch.testing.assert_close(model(x), expected)
     assert all(p.device.type == "cpu" for p in model.parameters())
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph(monkeypatch) -> None:
+    monkeypatch.setattr(torch._dynamo.config, "recompile_limit", 8)
+    monkeypatch.setattr(torch._dynamo.config, "fail_on_recompile_limit_hit", True)
+    device = torch.accelerator.current_accelerator()
+    torch.manual_seed(0)
+    model = torch.nn.Sequential(
+        *[torch.nn.Sequential(torch.nn.Linear(8 + i, 9 + i), torch.nn.GELU()) for i in range(10)]
+    )
+    x = torch.randn(2, 8, device=device)
+    with torch.inference_mode():
+        expected = copy.deepcopy(model).to(device)(x)
+        stream_blocks(list(model), device)
+        compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), str(device), False)
+        torch._dynamo.reset()
+        counters.clear()
+        torch.testing.assert_close(model(x), expected)
+    assert not counters["graph_break"]
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

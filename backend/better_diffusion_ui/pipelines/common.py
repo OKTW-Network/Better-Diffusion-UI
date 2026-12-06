@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from functools import partial
@@ -23,6 +24,7 @@ from .. import models, settings
 from . import quant
 
 log = logging.getLogger(__name__)
+_STREAMED: weakref.WeakSet[torch.nn.Module] = weakref.WeakSet()  # blocks offloaded by stream_blocks
 
 
 class PipelineRunner(Protocol):
@@ -262,6 +264,7 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     """
     if not blocks:
         return
+    _STREAMED.update(blocks)
     backend = torch.get_device_module(device)
     copy_stream = backend.Stream(device) if prefetch else None
     pin_packed(t for block in blocks for t in (*block.parameters(), *block.buffers()))
@@ -320,6 +323,9 @@ def set_vae_tiling(vae: Any, tile: int | None) -> None:
 def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> None:
     """torch.compile the UNet/transformer in place, so offload hooks and runner references stay valid.
 
+    Under offload, only the forward of each stream_blocks block is compiled: the offload hooks then run outside
+    the graphs instead of breaking the whole-model graph at every block and leaf layer. The rest of the model,
+    leaf-offloaded, runs eager.
     Compilation is lazy: the first generation (and each new resolution) pays the compile time.
     quant_matmul runs quantized layers as INT8 / FP8 matmuls on `device`.
     """
@@ -327,7 +333,13 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
         if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
             if quant_matmul:
                 quant.enable_quant_matmul(mod, device)
-            mod.compile()
+            blocks = [block for block in mod.modules() if block in _STREAMED]
+            if blocks:  # static parameter shapes: one graph per block width, SDXL's resnets alone need 14
+                torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 64)
+            for block in blocks:
+                block.forward = torch.compile(block.forward)
+            if not blocks:
+                mod.compile()
 
 
 def sync_device(device: str | torch.device | None) -> None:
