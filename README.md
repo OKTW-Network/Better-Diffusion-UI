@@ -26,12 +26,16 @@
 
 ## 快速開始
 
-1. 將免安裝版壓縮檔解壓縮至剩餘空間充足的資料夾（Linux / WSL2 見[下方說明](#linux--wsl2)）。
+1. 從最新 [CI](https://github.com/OKTW-Network/Better-Diffusion-UI/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 的 Artifacts 下載免安裝版（需登入 GitHub），解壓縮至剩餘空間充足的資料夾（Linux / WSL2 見[下方說明](#linux--wsl2)）。
 2. 執行啟動檔：
    - `start.bat`：僅供本機開啟（預設 <http://127.0.0.1:8765>）。
    - `start-lan.bat`：開放同一區網的手機或電腦連線，終端機會顯示 QR Code 方便手機掃描。
    - 若要更換 port，可在命令提示字元加上 `--port`，例如 `start.bat --port 9000`。
-3. 首次執行會自動偵測顯示卡並下載執行環境與 PyTorch（需網路連線，可能耗時數分鐘），完成後自動啟動伺服器；依終端機顯示的網址開啟瀏覽器即可使用。網址內含首次啟動時自動產生的存取 token（存放於 `data/token`，刪除後重新啟動即會換新），瀏覽器開啟一次後會記住登入狀態。若直接開啟網址、換了瀏覽器或 token 已換新，頁面會顯示 Sign in 畫面，貼上終端機網址中 `#token=` 後的字串或 `data/token` 的內容即可登入。
+3. 首次執行會自動下載執行環境與 PyTorch（可能耗時數分鐘），完成後開啟終端機顯示的網址即可使用。
+
+網址內含存取 token（存放於 `data/token`，刪除後重新啟動即換新），瀏覽器開啟一次後會記住登入狀態；若出現 Sign in 畫面，貼上 `data/token` 的內容即可登入。
+
+Python、套件、模型、圖片與設定都只存在這個資料夾內，不會安裝到系統，刪除資料夾即完全移除（`torch.compile` 的[編譯快取](#triton)除外）。
 
 ## 更新與手動指定顯示卡
 
