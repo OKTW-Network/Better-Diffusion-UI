@@ -12,12 +12,13 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 import torch
 from PIL import Image
-from torch._dynamo.callback import callback_handler
 from pydantic import BaseModel, Field, model_validator
+from torch._dynamo.callback import callback_handler
 
 from . import DATA, model_downloads, models, pipelines, preview, settings
 
 log = logging.getLogger(__name__)
+
 
 def _pin_triton_backend() -> None:
     # Triton refuses to pick when several backends report a GPU (e.g. Intel + NVIDIA under WSL2: "2 active drivers")
@@ -114,11 +115,7 @@ class GenerateParams(models.SamplingOptions):
 
     @model_validator(mode="after")
     def _validate_model_selection(self):
-        self.components = {
-            k: models.validate_component_relpath(v)
-            for k, v in self.components.items()
-            if v.strip()
-        }
+        self.components = {k: models.validate_component_relpath(v) for k, v in self.components.items() if v.strip()}
         for lora in self.loras:
             lora.file = models.validate_safetensors_relpath(lora.file)
         if len({lora.file for lora in self.loras}) != len(self.loras):
@@ -231,9 +228,7 @@ def _load(
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
     device = _device()
     s = settings.load()
-    loras = [
-        (models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras
-    ]
+    loras = [(models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras]
     offload = s.cpu_offload
     compile_ = s.torch_compile and _triton_available()
     quant_matmul = compile_ and s.quant_matmul
@@ -261,9 +256,7 @@ def _load(
     )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
-    config_dir = model_downloads.ensure_config(
-        arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress
-    )
+    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress)
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 

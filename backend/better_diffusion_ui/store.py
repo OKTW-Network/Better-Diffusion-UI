@@ -21,7 +21,7 @@ class ImageMeta(models.SamplingOptions):
     model: str
     architecture: models.ArchitectureId
     components: dict[str, str]
-    loras: list[models.LoraRef] = []
+    loras: list[models.LoraRef] = []  # noqa: RUF012
     prompt: str
     negative_prompt: str
     width: int

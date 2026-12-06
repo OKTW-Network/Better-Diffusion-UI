@@ -53,17 +53,17 @@ for arch in catalog["architectures"]:
         print(f"skip {arch['id']}: missing local component(s)")
         continue
 
-    params = dict(
-        architecture=arch["id"],
-        components=components,
-        prompt="太空衣貓咪",
-        negative_prompt="模糊",
-        width=256,
-        height=256,
-        steps=2,
-        cfg=arch["default_cfg"],
-        seed=1,
-    )
+    params = {
+        "architecture": arch["id"],
+        "components": components,
+        "prompt": "太空衣貓咪",
+        "negative_prompt": "模糊",
+        "width": 256,
+        "height": 256,
+        "steps": 2,
+        "cfg": arch["default_cfg"],
+        "seed": 1,
+    }
     if first_params is None:
         first_params = params
 

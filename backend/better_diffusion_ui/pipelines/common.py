@@ -24,6 +24,7 @@ from . import quant
 
 log = logging.getLogger(__name__)
 
+
 class PipelineRunner(Protocol):
     """Common interface implemented by all architecture pipeline runners."""
 
@@ -67,7 +68,7 @@ def load_safetensors(path: Path) -> dict[str, Any]:
         for shard in shards:
             with safe_open(shard, "pt", device="cpu") as f:
                 metadata.update(f.metadata() or {})
-                state_dict.update({k: f.get_tensor(k) for k in f.keys()})
+                state_dict.update({k: f.get_tensor(k) for k in f.keys()})  # noqa: SIM118
     return quant.group_quantized_layers(state_dict, metadata)
 
 
@@ -124,7 +125,7 @@ def instantiate_and_load(
         model = model_factory()
     sd = state_dict(model) if callable(state_dict) else state_dict
     keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
-    keep = lambda name: any(k in name.split(".") for k in keep_fp32)  # noqa: E731
+    keep = lambda name: any(k in name.split(".") for k in keep_fp32)
     swapped = quant.install_quantized_layers(model, sd, lambda name: torch.float32 if keep(name) else dtype)
     unexpected = model.load_state_dict(sd, strict=False, assign=True).unexpected_keys
     # older checkpoints store position_ids, now a non-persistent buffer in transformers
@@ -234,7 +235,11 @@ def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torc
             if name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
                 # per decoder layer, since Qwen3.5's linear attention reads conv1d.weight without calling conv1d
                 apply_group_offloading(
-                    mod, device, offload_type="block_level", num_blocks_per_group=1, use_stream=True,
+                    mod,
+                    device,
+                    offload_type="block_level",
+                    num_blocks_per_group=1,
+                    use_stream=True,
                     record_stream=True,
                 )
             else:
@@ -368,9 +373,7 @@ class StepTracker:
         self._calls += 1
         timesteps = getattr(scheduler, "timesteps", None)
         order = max(1, int(getattr(scheduler, "order", 1) or 1))
-        num_timesteps = (
-            len(timesteps) if timesteps is not None and len(timesteps) > 0 else self.expected_steps * order
-        )
+        num_timesteps = len(timesteps) if timesteps is not None and len(timesteps) > 0 else self.expected_steps * order
         is_last = self._calls >= num_timesteps
         if order == 1:
             total = num_timesteps
@@ -406,9 +409,7 @@ def track_scheduler_steps(
 ):
     """Wrap scheduler.step to report normalized step progress, previews, and cancellation."""
     orig_step = scheduler.step
-    tracker = StepTracker(
-        expected_steps, on_step, on_status=on_status, on_total_steps=on_total_steps
-    )
+    tracker = StepTracker(expected_steps, on_step, on_status=on_status, on_total_steps=on_total_steps)
 
     def step_wrapper(*args, **kwargs):
         if cancelled():

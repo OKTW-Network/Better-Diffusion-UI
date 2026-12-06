@@ -60,8 +60,7 @@ class _Lora:
 
 
 _LORA_CLASSES = {
-    cls: type(f"Lora{cls.__name__}", (_Lora, cls), {})
-    for cls in (torch.nn.Linear, torch.nn.Conv2d, quant.QuantLinear)
+    cls: type(f"Lora{cls.__name__}", (_Lora, cls), {}) for cls in (torch.nn.Linear, torch.nn.Conv2d, quant.QuantLinear)
 }
 
 
@@ -138,16 +137,16 @@ def _lora_layers(pipe: Any) -> list[LoraLayer]:
     ]
 
 
-def fold_alpha(
-    sd: dict[str, torch.Tensor], prefixes: tuple[str, ...]
-) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+def fold_alpha(sd: dict[str, torch.Tensor], prefixes: tuple[str, ...]) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
     """Group Kohya / ComfyUI LoRA tensors into {module: (down, up)} with alpha / rank folded into up."""
     pairs: dict[str, dict[str, torch.Tensor]] = {}
     for key, tensor in sd.items():
         key = common.strip_any_prefix(key, prefixes)
         for suffix, part in (
-            (".lora_down.weight", "A"), (".lora_A.weight", "A"),
-            (".lora_up.weight", "B"), (".lora_B.weight", "B"),
+            (".lora_down.weight", "A"),
+            (".lora_A.weight", "A"),
+            (".lora_up.weight", "B"),
+            (".lora_B.weight", "B"),
             (".alpha", "alpha"),
         ):
             if key.endswith(suffix):

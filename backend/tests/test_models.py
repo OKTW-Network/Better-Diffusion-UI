@@ -201,9 +201,7 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     assert not list(anima_dir.glob(".hf_dl_*"))
 
     # Existing target skips hf_hub_download completely
-    model_downloads.download_default_weight(
-        "anima", "diffusion_model", filename="anima-aesthetic-v1.1.safetensors"
-    )
+    model_downloads.download_default_weight("anima", "diffusion_model", filename="anima-aesthetic-v1.1.safetensors")
     assert len(seen_calls) == 1
 
     # Cancel mid-transfer leaves no target; the partial file belongs to huggingface_hub, which deletes it
@@ -454,16 +452,16 @@ def test_state_dict_adapters():
     assert "pos_embedder.seq" not in tx_sd
     assert anima.num_transformer_blocks(tx_sd) == 40
 
-    assert sdxl._adapt_clip_l_state_dict({
-        "conditioner.embedders.0.transformer.text_model.embeddings.position_ids": torch.zeros(1),
-        "conditioner.embedders.1.model.ln_final.weight": torch.zeros(1),
-        "model.diffusion_model.out.0.weight": torch.zeros(1),
-    }).keys() == {"embeddings.position_ids"}
+    assert sdxl._adapt_clip_l_state_dict(
+        {
+            "conditioner.embedders.0.transformer.text_model.embeddings.position_ids": torch.zeros(1),
+            "conditioner.embedders.1.model.ln_final.weight": torch.zeros(1),
+            "model.diffusion_model.out.0.weight": torch.zeros(1),
+        }
+    ).keys() == {"embeddings.position_ids"}
 
     with pytest.raises(ValueError, match="llm_adapter"):
-        anima.split_diffusion_state_dict(
-            {"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)}
-        )
+        anima.split_diffusion_state_dict({"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)})
 
     with pytest.raises(ValueError, match="Semantic Connector"):
         anima_3_8b.split_bundle(dict(raw_anima))
@@ -477,13 +475,15 @@ def test_state_dict_adapters():
     with init_empty_weights():
         qwen35_keys = set(anima_3_8b.build_qwen35_encoder().state_dict())
     fp8 = torch.zeros(2, 2, dtype=torch.float8_e4m3fn)
-    qwen35 = anima_3_8b.adapt_qwen35_state_dict({
-        **{k: fp8 if k.endswith("proj.weight") else torch.zeros(1) for k in qwen35_keys},
-        # the shipped file's v1 projection head; a full model also has layer 31's MLP
-        "norm.0.weight": fp8,
-        "layers.31.mlp.up_proj.weight": fp8,
-        "layers.31.post_attention_layernorm.weight": torch.zeros(1),
-    })
+    qwen35 = anima_3_8b.adapt_qwen35_state_dict(
+        {
+            **{k: fp8 if k.endswith("proj.weight") else torch.zeros(1) for k in qwen35_keys},
+            # the shipped file's v1 projection head; a full model also has layer 31's MLP
+            "norm.0.weight": fp8,
+            "layers.31.mlp.up_proj.weight": fp8,
+            "layers.31.post_attention_layernorm.weight": torch.zeros(1),
+        }
+    )
     assert qwen35.keys() == qwen35_keys
     assert isinstance(qwen35["layers.0.mlp.up_proj.weight"], quant.QuantWeight)
 
@@ -684,9 +684,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
     anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7, scheduler="Karras")
     anima_steps: list[int] = []
-    _, anima_sampler = anima_runner.generate(
-        anima_params, on_step=anima_steps.append, cancelled=lambda: False
-    )
+    _, anima_sampler = anima_runner.generate(anima_params, on_step=anima_steps.append, cancelled=lambda: False)
     assert anima_steps == [1, 2]
     assert anima_sampler == "ER SDE"
     assert anima_pipe.updated["guider"].guidance_scale == 4.5

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import install_torch  # noqa: E402
+import install_torch
 
 
 def test_detect_nvidia_single_and_multi(monkeypatch):
@@ -49,7 +49,7 @@ def test_detect_amd_via_clinfo_exe(monkeypatch):
 
 
 def test_detect_intel(monkeypatch):
-    monkeypatch.setattr(install_torch, "_enum_drm_adapters", lambda: [])
+    monkeypatch.setattr(install_torch, "_enum_drm_adapters", list)
     monkeypatch.setattr(
         install_torch,
         "_enum_dxgi_adapters",
@@ -173,7 +173,7 @@ def test_select_backend_auto_errors_when_no_supported_gpu(monkeypatch):
     monkeypatch.delenv("ROCM_BOOTSTRAP_FORCE_GFX_ARCH", raising=False)
     pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
     uhd = install_torch.IntelGpu("Intel(R) UHD Graphics 770", 0x4680)
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
+    monkeypatch.setattr(install_torch, "detect_amd", list)
 
     for nvidia, intel in (([pascal], []), ([], [uhd]), ([], [])):
         monkeypatch.setattr(install_torch, "detect_nvidia", lambda nvidia=nvidia: nvidia)
@@ -183,7 +183,7 @@ def test_select_backend_auto_errors_when_no_supported_gpu(monkeypatch):
 
 
 def test_select_backend_explicit_overrides(monkeypatch):
-    monkeypatch.setattr(install_torch, "detect_nvidia", lambda: [])
+    monkeypatch.setattr(install_torch, "detect_nvidia", list)
     assert install_torch.select_backend("nvidia") == ("nvidia", [])
 
     pascal = install_torch.NvidiaGpu("NVIDIA GeForce GTX 1080 Ti", (6, 1), "580.10")
@@ -195,7 +195,7 @@ def test_select_backend_explicit_overrides(monkeypatch):
     monkeypatch.setattr(install_torch, "detect_amd", lambda: ["gfx1100"])
     assert install_torch.select_backend("amd") == ("amd", ["gfx1100"])
 
-    monkeypatch.setattr(install_torch, "detect_amd", lambda: [])
+    monkeypatch.setattr(install_torch, "detect_amd", list)
     with pytest.raises(SystemExit):
         install_torch.select_backend("amd")
 
@@ -207,7 +207,7 @@ def test_select_backend_explicit_overrides(monkeypatch):
     monkeypatch.setattr(install_torch, "detect_intel", lambda: [uhd])
     assert install_torch.select_backend("intel") == ("intel", [uhd])
 
-    monkeypatch.setattr(install_torch, "detect_intel", lambda: [])
+    monkeypatch.setattr(install_torch, "detect_intel", list)
     assert install_torch.select_backend("intel") == ("intel", [])
 
 

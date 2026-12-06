@@ -9,7 +9,7 @@ import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
-import package  # noqa: E402
+import package
 
 
 def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
@@ -89,9 +89,7 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         "start-lan.bat",
         "README.txt",
     }
-    actual_rel = {
-        p.relative_to(stage_dir).as_posix() for p in stage_dir.rglob("*") if p.is_file()
-    }
+    actual_rel = {p.relative_to(stage_dir).as_posix() for p in stage_dir.rglob("*") if p.is_file()}
     assert actual_rel == expected_rel
 
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -110,9 +108,7 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         assert b"\n" not in raw.replace(b"\r\n", b""), f"{bat_name} has lone LF"
     assert (stage_dir / "README.txt").read_bytes() == b"windows-x64\r\nreadme\r\n"
 
-    linux_rel = {
-        rel.replace("uv.exe", "uv").replace(".bat", ".sh") for rel in expected_rel
-    }
+    linux_rel = {rel.replace("uv.exe", "uv").replace(".bat", ".sh") for rel in expected_rel}
     with tarfile.open(tar_path, "r:gz") as tf:
         members = {m.name.removeprefix(prefix): m for m in tf.getmembers() if m.isfile()}
         assert set(members) == linux_rel

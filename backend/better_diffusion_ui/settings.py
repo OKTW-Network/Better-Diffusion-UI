@@ -22,7 +22,9 @@ class SystemSettings(BaseModel):
         False, description="add LoRAs into the model weights at load: no per-step cost, but a strength change reloads"
     )
     tunable_op: bool = False
-    fast_safetensors: bool = Field(True, description="load weights with fastsafetensors' parallel reads instead of mmap")
+    fast_safetensors: bool = Field(
+        True, description="load weights with fastsafetensors' parallel reads instead of mmap"
+    )
     cpu_rng: bool = Field(True, description="draw seeded noise on the CPU so a seed gives the same image on any GPU")
 
 

@@ -30,6 +30,14 @@ pnpm build    # tsc -b && vite build (also emits precompressed .br/.gz assets se
 
 When `frontend/dist` exists, FastAPI serves it directly on the single backend port with Brotli/Gzip precompressed asset support.
 
+Before finishing a change, run lint and format and fix what they report (Python config: root `ruff.toml`, 120 columns, `vendor/` excluded):
+
+```sh
+uvx ruff check --fix backend scripts  # from the repo root
+uvx ruff format backend scripts
+cd frontend && pnpm lint && pnpm exec tsc -b
+```
+
 ## PyTorch & Triton Installation
 
 - `torch` and `torchvision` are excluded from `uv.lock` (blocked via `override-dependencies` in `backend/pyproject.toml`) and installed per GPU vendor by `backend/install_torch.py`:

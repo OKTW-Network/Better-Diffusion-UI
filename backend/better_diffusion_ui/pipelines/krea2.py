@@ -73,7 +73,7 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
     if any(k.startswith("transformer.") for k in sd):
         return sd
     resolve = lora.kohya_resolver(module_paths)
-    name = lambda base: "transformer." + _diffusers_module(resolve(base))  # noqa: E731
+    name = lambda base: "transformer." + _diffusers_module(resolve(base))
     out: dict[str, torch.Tensor] = {}
     for key, tensor in sd.items():
         if key.endswith(".diff_b"):
@@ -108,7 +108,7 @@ class Krea2Runner:
         self.pipe.scheduler = make_shifted_flow_scheduler(p.sampler, p.scheduler, shift, generator)
         unpacked = None
         if on_latents is not None:
-            unpacked = lambda x: on_latents(self.pipe._unpack_latents(x, p.height, p.width))  # noqa: E731
+            unpacked = lambda x: on_latents(self.pipe._unpack_latents(x, p.height, p.width))
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,

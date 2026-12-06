@@ -141,9 +141,7 @@ class SamplingOptions(BaseModel):
         None, description="auto detects v-prediction from the checkpoint"
     )
     cfg_rescale: float | None = Field(None, ge=0, le=1)
-    skip_layers: list[NonNegativeInt] | None = Field(
-        None, description="DiT blocks skipped in the negative CFG branch"
-    )
+    skip_layers: list[NonNegativeInt] | None = Field(None, description="DiT blocks skipped in the negative CFG branch")
     slg_layers: list[NonNegativeInt] | None = Field(None, description="Skip Layer Guidance blocks")
     slg_scale: float | None = Field(None, ge=0, le=10)
     skip_layer_start: float | None = Field(None, ge=0, le=1, description="Fraction of steps where skipping starts")
@@ -222,7 +220,9 @@ CONFIG_SOURCES: dict[str, tuple[ConfigSource, ...]] = {
     # Krea's repos are gated; Krea 2 uses the unmodified Qwen3-VL-4B tokenizer
     "krea2": (
         ConfigSource(
-            "Qwen/Qwen3-VL-4B-Instruct", {"text_encoder/tokenizer.json": "tokenizer.json"}, revision=QWEN3_VL_4B_REVISION
+            "Qwen/Qwen3-VL-4B-Instruct",
+            {"text_encoder/tokenizer.json": "tokenizer.json"},
+            revision=QWEN3_VL_4B_REVISION,
         ),
     ),
 }
@@ -642,9 +642,9 @@ def resolve_components(
         target = MODELS / slot.folder / clean
         if target.is_file() and not clean.lower().endswith(".safetensors"):
             raise ValueError(f"only .safetensors files are supported: {clean}")
-        if component_ready(target):
-            resolved[slot.key] = target
-        elif allow_missing_defaults and find_default_source(architecture, slot.key, clean) is not None:
+        if component_ready(target) or (
+            allow_missing_defaults and find_default_source(architecture, slot.key, clean) is not None
+        ):
             resolved[slot.key] = target
         else:
             raise FileNotFoundError(f"safetensors file not found in {slot.folder}: {clean}")

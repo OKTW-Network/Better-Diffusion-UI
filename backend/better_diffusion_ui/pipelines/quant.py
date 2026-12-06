@@ -21,7 +21,13 @@ _GROUPED_BITS = {"w3a8_int8": 3, "asym_w4a8_int8": 4, "w5a8_int8": 5, "w6a8_int8
 _BLOCK_SCALED = {"mxfp8": 32, "nvfp4": 16}
 _SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS, *_BLOCK_SCALED)
 _TENSOR_KEYS = (
-    "weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel", "weight_codebook", "weight_scale_2"
+    "weight",
+    "weight_scale",
+    "weight_zero_point",
+    "weight_s_rel",
+    "weight_s_channel",
+    "weight_codebook",
+    "weight_scale_2",
 )
 _SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale", "pre_quant_scale", "weight_correction")
 # Per-output-row tensors that a row split (fused qkv chunk) must slice; scalars and codebooks are shared
@@ -226,7 +232,7 @@ class QuantWeight:
 
     @classmethod
     def __torch_function__(cls, func, types, args=(), kwargs=None):
-        dense = lambda a: a.dequantize() if isinstance(a, QuantWeight) else a  # noqa: E731
+        dense = lambda a: a.dequantize() if isinstance(a, QuantWeight) else a
         return func(*tree_map(dense, args), **tree_map(dense, kwargs or {}))
 
 
@@ -266,8 +272,9 @@ class QuantLinear(torch.nn.Linear):
         w, scale, rotation = _decode(self.format, self.conf, self._tensors())
         rows = x.reshape(-1, self.in_features)
         if rotation:  # W = W' @ H per group and H is symmetric, so x @ W.T == (x @ H) @ W'.T
-            rows = (rows.view(-1, self.in_features // rotation, rotation)
-                    @ _hadamard(rotation, x.device, x.dtype)).view(-1, self.in_features)
+            rows = (
+                rows.view(-1, self.in_features // rotation, rotation) @ _hadamard(rotation, x.device, x.dtype)
+            ).view(-1, self.in_features)
         if self._fp8:
             x_scale = rows.abs().amax(1, keepdim=True).float().clamp_min(1e-12) / 448
             xq = (rows.float() / x_scale).to(torch.float8_e4m3fn)
@@ -341,8 +348,12 @@ def enable_quant_matmul(module: torch.nn.Module, device: str) -> None:
     """
     fp8_works: dict[torch.dtype, bool] = {}
     for layer in module.modules():
-        if (not isinstance(layer, QuantLinear) or layer.format in _BLOCK_SCALED
-                or layer.in_features % 16 or layer.out_features % 16):
+        if (
+            not isinstance(layer, QuantLinear)
+            or layer.format in _BLOCK_SCALED
+            or layer.in_features % 16
+            or layer.out_features % 16
+        ):
             continue
         if fp8 := layer._fp8:
             if fp8 not in fp8_works:
@@ -375,8 +386,10 @@ def install_quantized_layers(
             continue
         if isinstance(module, torch.nn.Linear):
             if qw.shape != (module.out_features, module.in_features):
-                raise ValueError(f"{name}: quantized weight is {tuple(qw.shape)}, model expects "
-                                 f"{(module.out_features, module.in_features)}")
+                raise ValueError(
+                    f"{name}: quantized weight is {tuple(qw.shape)}, model expects "
+                    f"{(module.out_features, module.in_features)}"
+                )
             parent, _, attr = name.rpartition(".")
             setattr(model.get_submodule(parent), attr, QuantLinear(qw, dtype_for(key), module.bias))
             swapped.add(name)

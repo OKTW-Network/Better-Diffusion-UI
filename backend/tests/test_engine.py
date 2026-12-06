@@ -346,7 +346,9 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
         monkeypatch.setattr(tunable, name, lambda v, name=name: calls.append((name, v)))
     monkeypatch.setattr(tunable, "set_filename", lambda *_a, **_k: None)
     monkeypatch.setattr(tunable, "get_validators", lambda: (("PT_VERSION", "2.15.0"),))
-    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **kw: calls.append(("mask", kw)) or contextlib.nullcontext())
+    monkeypatch.setattr(
+        tunable, "dynamic_dims_mask", lambda **kw: calls.append(("mask", kw)) or contextlib.nullcontext()
+    )
     monkeypatch.setattr(engine, "_tuned", set())
     monkeypatch.setattr(engine, "_loaded_key", ("sdxl",))
     monkeypatch.setattr(engine, "DATA", tmp_path)
@@ -386,7 +388,9 @@ def test_generate_runs_on_loaded_gpu_with_tunable_op(monkeypatch):
     monkeypatch.setattr(engine, "_device", lambda: "cuda:1")  # GPU setting changed while the model loaded
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True, cpu_rng=False))
-    monkeypatch.setattr(engine, "_tunable_op", lambda enabled, p, _cancelled: tunable.append(enabled) or contextlib.nullcontext())
+    monkeypatch.setattr(
+        engine, "_tunable_op", lambda enabled, p, _cancelled: tunable.append(enabled) or contextlib.nullcontext()
+    )
 
     engine._generate(engine.GenerateParams(prompt="cat"), lambda _: None, lambda: False, None, None, None, None)
 
@@ -419,9 +423,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     steps: list[int] = []
     totals: list[int] = []
     statuses: list[str] = []
-    tracker = common.StepTracker(
-        3, steps.append, on_status=statuses.append, on_total_steps=totals.append
-    )
+    tracker = common.StepTracker(3, steps.append, on_status=statuses.append, on_total_steps=totals.append)
     sched = EulerDiscreteScheduler()
     sched.set_timesteps(3)
     for _ in sched.timesteps:
@@ -448,9 +450,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
     ho_steps: list[int] = []
     ho_totals: list[int] = []
     ho_statuses: list[str] = []
-    ho_tracker = common.StepTracker(
-        3, ho_steps.append, on_status=ho_statuses.append, on_total_steps=ho_totals.append
-    )
+    ho_tracker = common.StepTracker(3, ho_steps.append, on_status=ho_statuses.append, on_total_steps=ho_totals.append)
     ho_sched = HeunDiscreteScheduler()
     ho_sched.set_timesteps(3)
     for _ in ho_sched.timesteps:
@@ -462,9 +462,10 @@ def test_step_tracker_first_order_dedup_and_higher_order():
 
 def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
+
     class DummyScheduler:
         order = 1
-        timesteps = [1000, 500, 100]
+        timesteps = (1000, 500, 100)
 
     class DummySDXLPipe:
         def __init__(self):
@@ -859,7 +860,7 @@ def test_every_listed_sampler_and_schedule_runs():
         sched = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         sched.set_timesteps(20)
         # each step starts every `order` model calls (Heun / RES nS add stages); DEIS / SA-Solver stop above 0
-        assert torch.allclose(sched.sigmas.cpu()[:-1 : sched.order], ref.sigmas[:-1], atol=1e-5), name
+        assert torch.allclose(sched.sigmas.cpu()[: -1 : sched.order], ref.sigmas[:-1], atol=1e-5), name
         assert torch.allclose(sched.timesteps.float()[:: sched.order], ref.timesteps, atol=1e-2), name
         twin = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
         twin.set_timesteps(20)
@@ -889,7 +890,7 @@ def test_every_listed_sampler_and_schedule_runs():
             sched = sdxl._make_scheduler(name, "Karras")
             sched.set_timesteps(steps)
         alpha = (lambda sigma: 1 - sigma) if flow else (lambda sigma: 1.0)
-        std = lambda sigma: (alpha(sigma) ** 2 * s**2 + sigma**2) ** 0.5  # noqa: E731
+        std = lambda sigma: (alpha(sigma) ** 2 * s**2 + sigma**2) ** 0.5
         start = torch.randn(1, 1, 64, 64, generator=torch.Generator().manual_seed(0)).double()
         latents = start
         for k, t in enumerate(sched.timesteps[:-1]):

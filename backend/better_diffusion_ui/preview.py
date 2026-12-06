@@ -43,7 +43,10 @@ class _Block(nn.Module):
         self.pool = None
         if use_midblock_gn:
             self.pool = nn.Sequential(
-                nn.Conv2d(n, n * 4, 1, bias=False), nn.GroupNorm(4, n * 4), nn.ReLU(), nn.Conv2d(n * 4, n, 1, bias=False)
+                nn.Conv2d(n, n * 4, 1, bias=False),
+                nn.GroupNorm(4, n * 4),
+                nn.ReLU(),
+                nn.Conv2d(n * 4, n, 1, bias=False),
             )
 
     def forward(self, x):

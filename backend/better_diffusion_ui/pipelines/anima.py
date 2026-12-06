@@ -208,7 +208,9 @@ def load(
         dtype,
         "Anima Text Conditioner",
     )
-    pipe, hooks = build_pipe(paths, config_dir, dtype, device, offload, loras, module_paths, transformer, text_conditioner)
+    pipe, hooks = build_pipe(
+        paths, config_dir, dtype, device, offload, loras, module_paths, transformer, text_conditioner
+    )
     return AnimaRunner(pipe, device, offload_hooks=hooks)
 
 

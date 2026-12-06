@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import itertools
 import math
 from typing import Any
 
@@ -22,7 +23,6 @@ from diffusers import (
 )
 from diffusers.schedulers.scheduling_utils import SchedulerOutput
 from diffusers.utils.torch_utils import randn_tensor
-
 
 _ER_INTEGRATION_POINTS = 200
 
@@ -155,7 +155,7 @@ class RESMixin:
             return sigmas
         steps = sigmas.tolist()
         evals, self._plan = [], []
-        for s, s_next in zip(steps, steps[1:]):
+        for s, s_next in itertools.pairwise(steps):
             for i, c in enumerate(self.c if s_next else (0.0,)):
                 evals.append(s * (s_next / s) ** c)
                 self._plan.append((s, s_next, i))

@@ -37,9 +37,18 @@ AMD_TORCH = "2.15.0+rocm10.2.0"
 AMD_TORCHVISION = "0.29.2+rocm10.2.0"
 # Architectures AMD's doc lists for Windows; an unknown extra is silently ignored,
 # which would install torch without GPU support
-SUPPORTED_AMD = (
-    "gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 gfx1152 gfx1153 gfx1200 gfx1201"
-).split()
+SUPPORTED_AMD = [
+    "gfx1100",
+    "gfx1101",
+    "gfx1102",
+    "gfx1103",
+    "gfx1150",
+    "gfx1151",
+    "gfx1152",
+    "gfx1153",
+    "gfx1200",
+    "gfx1201",
+]
 
 # PyTorch 2.15.0 default CUDA 13.2 wheels
 NVIDIA_INDEX = "https://download.pytorch.org/whl/cu132"
@@ -108,10 +117,7 @@ def _find_nvidia_smi() -> str | None:
         return smi
     candidates = (
         Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-        / "NVIDIA Corporation"
-        / "NVSMI"
-        / "nvidia-smi.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
         Path("/usr/lib/wsl/lib/nvidia-smi"),  # WSL2 maps the Windows driver here, often not on PATH
     )
     for path in candidates:
@@ -248,9 +254,9 @@ def _enum_dxgi_adapters() -> list[tuple[str, int, int, int]]:
         ctypes.POINTER(ctypes.c_void_p),
     )
     release_factory = ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p)(vtbl[2])
-    enum_adapters1 = ctypes.WINFUNCTYPE(
-        ctypes.c_long, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p)
-    )(vtbl[12])
+    enum_adapters1 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p))(
+        vtbl[12]
+    )
     try:
         index = 0
         while True:
@@ -262,9 +268,9 @@ def _enum_dxgi_adapters() -> list[tuple[str, int, int, int]]:
                 ctypes.POINTER(ctypes.c_void_p),
             )
             release_adapter = ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p)(avtbl[2])
-            get_desc1 = ctypes.WINFUNCTYPE(
-                ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_DXGI_ADAPTER_DESC1)
-            )(avtbl[10])
+            get_desc1 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_DXGI_ADAPTER_DESC1))(
+                avtbl[10]
+            )
             try:
                 desc = _DXGI_ADAPTER_DESC1()
                 if get_desc1(adapter, ctypes.byref(desc)) == 0:
@@ -385,9 +391,7 @@ def select_backend(choice: str) -> tuple[str, list]:
     )
 
 
-def build_install_commands(
-    root: Path, vendor: str, targets: list, triton: bool = True
-) -> list[list[str | Path]]:
+def build_install_commands(root: Path, vendor: str, targets: list, triton: bool = True) -> list[list[str | Path]]:
     # Install locked packages first so shared deps (filelock etc.) already satisfy torch
     # and pip won't replace them with vendor-mirrored versions
     sync_cmd: list[str | Path] = ["sync", "--inexact", "--project", root]

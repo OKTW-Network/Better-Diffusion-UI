@@ -75,7 +75,7 @@ class _ResamplerBlock(nn.Module):
 
     def forward(self, queries: torch.Tensor, qwen: torch.Tensor, time: torch.Tensor) -> torch.Tensor:
         mods = self.time_modulation(F.silu(time)).unsqueeze(1).chunk(6, dim=-1)
-        norm = lambda x, scale, shift: F.layer_norm(x, x.shape[-1:]) * (1 + scale) + shift  # noqa: E731
+        norm = lambda x, scale, shift: F.layer_norm(x, x.shape[-1:]) * (1 + scale) + shift
         queries = queries + self.cross_attention(norm(queries, mods[0], mods[1]), self.source_norm(qwen))
         x = norm(queries, mods[2], mods[3])
         queries = queries + self.self_attention(x, x)
@@ -173,7 +173,7 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         anchor_sources = anchor(semantic)
 
         x = adapter.in_proj(adapter.embed(prompt["target_ids"]).to(dtype))
-        rope = lambda length: adapter.rotary_emb(x, torch.arange(length, device=x.device).unsqueeze(0))  # noqa: E731
+        rope = lambda length: adapter.rotary_emb(x, torch.arange(length, device=x.device).unsqueeze(0))
         query_rope, source_rope = rope(x.shape[1]), rope(source.shape[1])
         semantic_rope, bank_rope = rope(semantic[0].shape[1]), rope(bank.shape[1])
         for i, block in enumerate(adapter.blocks):

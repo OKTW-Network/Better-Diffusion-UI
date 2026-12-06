@@ -49,7 +49,7 @@ def _make_progress_tqdm(
             if on_progress and self is active and self._done > 0:
                 on_progress(self._done, int(self.total if self.total is not None else self._total))
 
-        def update(self, n: int | float = 1):
+        def update(self, n: float = 1):
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             self._done = max(0, self._done + int(n or 0))
@@ -58,7 +58,7 @@ def _make_progress_tqdm(
                 on_progress(self._done, total)
             return super().update(n)
 
-        def reset(self, total: int | float | None = None):
+        def reset(self, total: float | None = None):
             self._done = 0
             if total is not None:
                 self._total = int(total)
@@ -175,15 +175,11 @@ def ensure_components(
                         on_progress(min(1.0, max(0.0, done / total)) if total > 0 else None)
                     if on_status:
                         size_text = (
-                            f"{_format_bytes(done)} / {_format_bytes(total)}"
-                            if total > 0
-                            else _format_bytes(done)
+                            f"{_format_bytes(done)} / {_format_bytes(total)}" if total > 0 else _format_bytes(done)
                         )
                         on_status(f"Downloading {_label}", size_text)
 
-            download_default_weight(
-                architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled
-            )
+            download_default_weight(architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled)
     finally:
         if on_progress:
             on_progress(None)

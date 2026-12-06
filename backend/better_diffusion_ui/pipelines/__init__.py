@@ -44,7 +44,7 @@ def load_pipeline(
 __all__ = [
     "PipelineRunner",
     "compile_denoiser",
-    "lora",
     "load_pipeline",
+    "lora",
     "set_vae_tiling",
 ]

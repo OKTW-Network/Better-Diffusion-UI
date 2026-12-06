@@ -32,9 +32,7 @@ def test_precompressed_static_files(tmp_path: Path):
     expected_js_mime = mimetypes.guess_type(str(js_file))[0] or "application/octet-stream"
 
     # Prefer br over gzip when both are accepted
-    resp_br = static.file_response(
-        js_file, js_file.stat(), _scope("/app.js", {"Accept-Encoding": "gzip, deflate, br"})
-    )
+    resp_br = static.file_response(js_file, js_file.stat(), _scope("/app.js", {"Accept-Encoding": "gzip, deflate, br"}))
     assert resp_br.status_code == 200
     assert Path(resp_br.path) == js_br
     assert resp_br.headers["content-encoding"] == "br"
@@ -43,9 +41,7 @@ def test_precompressed_static_files(tmp_path: Path):
     assert resp_br.media_type == expected_js_mime
 
     # Respect q=0 exclusion
-    resp_gz = static.file_response(
-        js_file, js_file.stat(), _scope("/app.js", {"Accept-Encoding": "br;q=0, gzip"})
-    )
+    resp_gz = static.file_response(js_file, js_file.stat(), _scope("/app.js", {"Accept-Encoding": "br;q=0, gzip"}))
     assert Path(resp_gz.path) == js_gz
     assert resp_gz.headers["content-encoding"] == "gzip"
     assert resp_gz.headers["vary"] == "Accept-Encoding"

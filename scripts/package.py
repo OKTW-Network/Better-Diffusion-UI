@@ -36,6 +36,7 @@ UV_ASSETS = {
     "linux-x64": ("uv-x86_64-unknown-linux-gnu.tar.gz", "uv-x86_64-unknown-linux-gnu/uv", "uv"),
 }
 
+
 def read_version(pyproject_path: Path) -> str:
     """Read [project].version from pyproject.toml."""
     with pyproject_path.open("rb") as f:
@@ -164,9 +165,7 @@ def package_release(
     return [_package_target(repo_root, output_dir, target, version, uv_version) for target in targets]
 
 
-def _package_target(
-    repo_root: Path, output_dir: Path, target: str, version: str, uv_version: str
-) -> tuple[Path, Path]:
+def _package_target(repo_root: Path, output_dir: Path, target: str, version: str, uv_version: str) -> tuple[Path, Path]:
     backend_dir = repo_root / "backend"
     frontend_dist = repo_root / "frontend" / "dist"
     release_dir = repo_root / "scripts" / "release"

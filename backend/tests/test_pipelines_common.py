@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-
 from safetensors.torch import save_file
 
 from better_diffusion_ui import settings
@@ -45,7 +44,7 @@ class _Block(torch.nn.Module):
 
 
 class _Model(torch.nn.Module):
-    _keep_in_fp32_modules = ["norm"]
+    _keep_in_fp32_modules = ("norm",)
 
     def __init__(self) -> None:
         super().__init__()
@@ -57,10 +56,7 @@ def test_instantiate_and_load_keeps_fp32_modules() -> None:
     not_bf16_representable = 1 + 2**-10
     model = instantiate_and_load(
         _Model,
-        lambda m: {
-            k: torch.full_like(v, not_bf16_representable, device="cpu")
-            for k, v in m.state_dict().items()
-        },
+        lambda m: {k: torch.full_like(v, not_bf16_representable, device="cpu") for k, v in m.state_dict().items()},
         torch.bfloat16,
         "test",
     )

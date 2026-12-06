@@ -188,7 +188,9 @@ def _load_unet(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> UNet2DCon
             return raw_sd
         sd = raw_sd
         if not any(k.startswith("model.diffusion_model.") for k in sd):
-            sd = {f"model.diffusion_model.{common.strip_any_prefix(k, ('diffusion_model.',))}": v for k, v in sd.items()}
+            sd = {
+                f"model.diffusion_model.{common.strip_any_prefix(k, ('diffusion_model.',))}": v for k, v in sd.items()
+            }
         return convert_ldm_unet_checkpoint(sd, model.config)
 
     return common.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
@@ -285,9 +287,7 @@ def _encode_chunked_prompts(
 
     target_device = pos_embeds_list[-1].device
     target_dtype = pos_embeds_list[-1].dtype
-    prompt_embeds = torch.cat(
-        [e.to(device=target_device, dtype=target_dtype) for e in pos_embeds_list], dim=-1
-    )
+    prompt_embeds = torch.cat([e.to(device=target_device, dtype=target_dtype) for e in pos_embeds_list], dim=-1)
     result: dict[str, torch.Tensor] = {
         "prompt_embeds": prompt_embeds,
         "pooled_prompt_embeds": pooled_pos,
@@ -430,9 +430,7 @@ class SDXLRunner:
 
         scheduler.step = waiting_step
 
-        tracker = common.StepTracker(
-            p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps
-        )
+        tracker = common.StepTracker(p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps)
 
         def callback(pipe, i, t, kwargs):
             common.sync_device(self.device)

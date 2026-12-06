@@ -11,9 +11,19 @@ from better_diffusion_ui.pipelines import common, krea2, lora
 
 def _pipe(vae=None) -> Krea2Pipeline:
     transformer = Krea2Transformer2DModel(
-        num_layers=1, attention_head_dim=16, num_attention_heads=2, num_key_value_heads=1, intermediate_size=32,
-        timestep_embed_dim=8, text_hidden_dim=16, num_text_layers=3, text_num_attention_heads=2,
-        text_num_key_value_heads=2, text_intermediate_size=32, num_layerwise_text_blocks=1, num_refiner_text_blocks=1,
+        num_layers=1,
+        attention_head_dim=16,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        intermediate_size=32,
+        timestep_embed_dim=8,
+        text_hidden_dim=16,
+        num_text_layers=3,
+        text_num_attention_heads=2,
+        text_num_key_value_heads=2,
+        text_intermediate_size=32,
+        num_layerwise_text_blocks=1,
+        num_refiner_text_blocks=1,
         axes_dims_rope=(4, 6, 6),
     )
     return Krea2Pipeline(FlowMatchEulerDiscreteScheduler(), vae, None, None, transformer)
@@ -72,13 +82,18 @@ def test_lora_bias_on_a_layer_without_lora_weights_is_rejected(tmp_path) -> None
         tmp_path / "bias.safetensors",
     )
     with pytest.raises(ValueError, match="final_layer.linear"):
-        lora.load(_pipe(), [(tmp_path / "bias.safetensors", None)], "cpu", lambda sd: krea2.adapt_lora_state_dict(sd, []))
+        lora.load(
+            _pipe(), [(tmp_path / "bias.safetensors", None)], "cpu", lambda sd: krea2.adapt_lora_state_dict(sd, [])
+        )
 
 
-@pytest.mark.parametrize(("arch", "cfg", "sampler", "shift"), [
-    ("krea2", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256))),
-    ("krea2_turbo", 1.0, "Euler", math.exp(1.15)),
-])
+@pytest.mark.parametrize(
+    ("arch", "cfg", "sampler", "shift"),
+    [
+        ("krea2", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256))),
+        ("krea2_turbo", 1.0, "Euler", math.exp(1.15)),
+    ],
+)
 def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
     branches: list[torch.Tensor] = []
@@ -86,7 +101,8 @@ def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     pipe.transformer.forward = lambda **kw: branches.append(kw["encoder_hidden_states"]) or forward(**kw)
     # the negative prompt's states are ones, so a nonzero branch is the CFG one
     pipe.get_text_hidden_states = lambda prompt, max_len, device: (
-        torch.full((1, 5, 3, 16), float(prompt not in ("cat", ["cat"]))), torch.ones(1, 5, dtype=torch.bool)
+        torch.full((1, 5, 3, 16), float(prompt not in ("cat", ["cat"]))),
+        torch.ones(1, 5, dtype=torch.bool),
     )
     params = engine.GenerateParams(
         architecture=arch, prompt="cat", width=512, height=256, steps=3, cfg=cfg, sampler=sampler, seed=1

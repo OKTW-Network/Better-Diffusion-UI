@@ -82,7 +82,9 @@ class _Model(torch.nn.Module):
 
 def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path) -> None:
     torch.manual_seed(0)
-    dense = {f"{n}.{p}": torch.randn(N, K) if p == "weight" else torch.randn(N) for n in _LAYERS for p in ("weight", "bias")}
+    dense = {
+        f"{n}.{p}": torch.randn(N, K) if p == "weight" else torch.randn(N) for n in _LAYERS for p in ("weight", "bias")
+    }
 
     fp8_scale = dense["fp8.weight"].abs().amax() / 448
     wr = _rotate(dense["int8.weight"])
@@ -96,7 +98,12 @@ def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path) -> None:
         "int8.weight_scale": int8_scale,
         "int8.comfy_quant": _marker({"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": ROT}),
     }
-    for name, bits, fmt in (("w3", 3, "w3a8_int8"), ("w4", 4, "asym_w4a8_int8"), ("w5", 5, "w5a8_int8"), ("w6", 6, "w6a8_int8")):
+    for name, bits, fmt in (
+        ("w3", 3, "w3a8_int8"),
+        ("w4", 4, "asym_w4a8_int8"),
+        ("w5", 5, "w5a8_int8"),
+        ("w6", 6, "w6a8_int8"),
+    ):
         sd |= {f"{name}.{k}": v for k, v in _grouped(dense[f"{name}.weight"], bits, fmt).items()}
     sd |= {f"w4a4.{k}": v for k, v in _w4a4(dense["w4a4.weight"]).items()}
     save_file(sd, tmp_path / "q.safetensors")
@@ -167,7 +174,9 @@ def _tiled(scales: torch.Tensor) -> torch.Tensor:
     out = torch.zeros(padded_rows * padded_cols)
     for r in range(n):
         for c in range(cols):
-            out[(r // 128) * 128 * padded_cols + (c // 4) * 512 + (r % 32) * 16 + (r % 128) // 32 * 4 + c % 4] = scales[r, c]
+            out[(r // 128) * 128 * padded_cols + (c // 4) * 512 + (r % 32) * 16 + (r % 128) // 32 * 4 + c % 4] = scales[
+                r, c
+            ]
     return out.view(padded_rows, padded_cols)
 
 
@@ -189,7 +198,9 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
         **{f"{n}.bias": torch.zeros(N) for n in (*_LAYERS, "mx", "nv")},
         **{f"{n}.weight": torch.randn(N, K) for n in _LAYERS},
     }
-    metadata = {"_quantization_metadata": json.dumps({"layers": {"mx": {"format": "mxfp8"}, "nv": {"format": "nvfp4"}}})}
+    metadata = {
+        "_quantization_metadata": json.dumps({"layers": {"mx": {"format": "mxfp8"}, "nv": {"format": "nvfp4"}}})
+    }
     save_file(sd, tmp_path / "b.safetensors", metadata=metadata)
 
     class Model(_Model):
@@ -218,7 +229,9 @@ def test_scaled_weights_without_a_known_marker_are_rejected(tmp_path) -> None:
 
 def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
     torch.manual_seed(0)
-    save_file({f"qkv.{k}": v for k, v in _grouped(torch.randn(N, K), 4, "asym_w4a8_int8").items()}, tmp_path / "q.safetensors")
+    save_file(
+        {f"qkv.{k}": v for k, v in _grouped(torch.randn(N, K), 4, "asym_w4a8_int8").items()}, tmp_path / "q.safetensors"
+    )
     qw = load_safetensors(tmp_path / "q.safetensors")["qkv.weight"]
 
     parts = qw.chunk(2, dim=0)

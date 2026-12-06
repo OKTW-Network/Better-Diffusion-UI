@@ -23,7 +23,9 @@ from .schedulers import make_flow_scheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
 # Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
-_TEXT_ENCODER_CONFIG = {"rope_parameters": {"rope_theta": 10000000, "partial_rotary_factor": 0.25, "rope_type": "default"}}
+_TEXT_ENCODER_CONFIG = {
+    "rope_parameters": {"rope_theta": 10000000, "partial_rotary_factor": 0.25, "rope_type": "default"}
+}
 _VAE_DECODER_BLOCK_OUT_CHANNELS = (96, 192, 384, 384)
 
 
@@ -48,9 +50,7 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
 
 def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> dict[str, torch.Tensor]:
     """Normalize a FLUX.2 VAE safetensors dict for AutoencoderKLFlux2, preserving bn stats."""
-    stripped = {
-        common.strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()
-    }
+    stripped = {common.strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
     if "encoder.down_blocks.0.resnets.0.conv1.weight" in stripped:
         return stripped
 

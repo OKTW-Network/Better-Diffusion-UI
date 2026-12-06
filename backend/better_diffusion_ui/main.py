@@ -78,9 +78,7 @@ def rotate_log(path: Path) -> None:
 def skip_health_check(record: logging.LogRecord) -> bool:
     """Drop successful /api/health polls from the access log; failures still show."""
     args = record.args
-    return not (
-        isinstance(args, tuple) and len(args) == 5 and args[2].split("?")[0] == "/api/health" and args[4] < 400
-    )
+    return not (isinstance(args, tuple) and len(args) == 5 and args[2].split("?")[0] == "/api/health" and args[4] < 400)
 
 
 def build_log_config() -> dict:
@@ -193,7 +191,7 @@ def run(argv: list[str] | None = None) -> None:
             "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"
         )
     log.info("Loading PyTorch...")
-    import torch
+    import torch  # noqa: F401
 
     if sys.platform == "win32" and use_tinycc_without_msvc():
         log.warning(
