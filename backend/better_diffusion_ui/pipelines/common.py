@@ -251,7 +251,7 @@ def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torc
 
 
 def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefetch: bool = True) -> None:
-    """Offload each block whole to pinned RAM, copying block i + 1 in on a side stream while block i runs.
+    """Offload each block whole to RAM, copying block i + 1 in on a side stream while block i runs.
 
     `blocks` is in execution order. Weights stay on the GPU for the block's whole call, so a model that runs
     every guidance branch through a block in one call loads them once per step instead of once per branch
@@ -260,22 +260,23 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     CPU queue copies of most of the model ahead. The CPU waits for each copy instead of the compute stream waiting
     on the copy stream, which on ROCm ran the copies serially with compute. One copy stream, since the caching
     allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream right
-    before it runs, holding one block.
+    before it runs, holding one block, from unpinned RAM: pinning would lock the whole model in RAM.
     """
     if not blocks:
         return
     _STREAMED.update(blocks)
     backend = torch.get_device_module(device)
     copy_stream = backend.Stream(device) if prefetch else None
-    pin_packed(t for block in blocks for t in (*block.parameters(), *block.buffers()))
-    pinned = [{t: t.data for t in (*block.parameters(), *block.buffers())} for block in blocks]
+    if prefetch:
+        pin_packed(t for block in blocks for t in (*block.parameters(), *block.buffers()))
+    offloaded = [{t: t.data for t in (*block.parameters(), *block.buffers())} for block in blocks]
     loaded: set[int] = set()
     finished: list[torch.Event] = []
 
     def onload(index: int) -> None:
         compute = backend.current_stream()
         with backend.stream(copy_stream if prefetch else compute):
-            for tensor, cpu in pinned[index].items():
+            for tensor, cpu in offloaded[index].items():
                 tensor.data = cpu.to(device, non_blocking=True)
                 tensor.data.record_stream(compute)
         loaded.add(index)
@@ -291,7 +292,7 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
 
     @torch.compiler.disable
     def after(index: int, _module: torch.nn.Module, _args: Any, _output: Any) -> None:
-        for tensor, cpu in pinned[index].items():
+        for tensor, cpu in offloaded[index].items():
             tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
         loaded.discard(index)
         if not prefetch:

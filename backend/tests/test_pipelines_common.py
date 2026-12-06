@@ -144,7 +144,7 @@ def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -
         stream_blocks(list(model), device, prefetch)
         for _ in range(2):
             torch.testing.assert_close(model(x), expected)
-    assert all(p.device.type == "cpu" for p in model.parameters())
+    assert all(p.device.type == "cpu" and p.is_pinned() == prefetch for p in model.parameters())
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

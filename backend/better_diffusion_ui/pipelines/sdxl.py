@@ -492,10 +492,10 @@ def _build_pipeline(
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device)
-    # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so group offload streams each resnet
-    # and transformer block (at most ~100 MB) and leaves the rest to leaf_level
+    # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so each resnet and transformer block
+    # (at most ~100 MB) is streamed and the rest is left to per-layer offload
     streamed: list[torch.nn.Module] = []
-    blocks = [*unet.down_blocks, unet.mid_block, *unet.up_blocks] if offload == "group" else []
+    blocks = [*unet.down_blocks, unet.mid_block, *unet.up_blocks] if offload in ("group", "sequential") else []
     for block in blocks:
         attentions = getattr(block, "attentions", None) or ()
         for i, resnet in enumerate(block.resnets):

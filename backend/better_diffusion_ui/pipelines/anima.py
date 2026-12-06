@@ -118,8 +118,11 @@ def _apply_offload(
         common.apply_group_offload(SimpleNamespace(components=extra), exec_device)
         return []
 
-    for mod in modules:
-        cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
+    blocks = pipe.transformer.transformer_blocks
+    with common._detached(modules, blocks):
+        for mod in modules:
+            cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
+    common.stream_blocks(blocks, exec_device, prefetch=False)
     return []
 
 

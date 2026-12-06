@@ -119,10 +119,12 @@ def test_anima_offload_and_runner_cleanup():
 
     def make_pipe():
         pipe = anima.AnimaAutoBlocks().init_pipeline()
+        transformer = CompositeModule(torch.nn.Linear(2, 2))
+        transformer.transformer_blocks = torch.nn.ModuleList([torch.nn.Linear(2, 2)])
         pipe.update_components(
             text_encoder=CompositeModule(torch.nn.Linear(2, 2)),
             text_conditioner=CompositeModule(torch.nn.Linear(2, 2)),
-            transformer=CompositeModule(torch.nn.Linear(2, 2)),
+            transformer=transformer,
             vae=CompositeModule(torch.nn.Linear(2, 2)),
         )
         return pipe
@@ -136,6 +138,7 @@ def test_anima_offload_and_runner_cleanup():
     seq_hooks = anima._apply_offload(seq_pipe, "cuda", "sequential")
     assert seq_hooks == []
     assert seq_pipe._execution_device == torch.device("cuda:0")
+    assert not hasattr(seq_pipe.transformer.transformer_blocks[0], "_hf_hook")  # streamed by stream_blocks instead
 
     off_pipe = make_pipe()
     off_hooks = anima._apply_offload(off_pipe, "cpu", "off")
