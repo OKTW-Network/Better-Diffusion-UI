@@ -43,6 +43,8 @@ import { NumberField } from '@/components/ui/number-field'
 import {
   Select,
   SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -643,17 +645,21 @@ export function SettingsSidebar({
 
           {activeArch?.slots.map((slot) => {
             const folderFiles = catalog?.files[slot.folder] ?? []
-            const defaultFiles = slot.default_files ?? []
-            const options = [
-              ...folderFiles,
-              ...defaultFiles.filter((f) => !folderFiles.includes(f)),
-            ]
+            const downloadable = (slot.default_files ?? []).filter((f) => !folderFiles.includes(f))
             const selected = params.components?.[slot.key] ?? ''
-            const isMissingCustom = Boolean(selected) && !options.includes(selected)
-            const slotItems = [
+            const isMissingCustom =
+              Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
+            const headItems = [
               { value: '', label: slot.required ? 'Select .safetensors…' : 'Built-in / None' },
               ...(isMissingCustom ? [{ value: selected, label: `${selected} (missing)` }] : []),
-              ...options.map((file) => ({ value: file, label: file })),
+            ]
+            const groups = [
+              { label: 'Local', files: folderFiles },
+              { label: 'Auto-download', files: downloadable },
+            ].filter((g) => g.files.length)
+            const slotItems = [
+              ...headItems,
+              ...groups.flatMap((g) => g.files.map((file) => ({ value: file, label: file }))),
             ]
 
             return (
@@ -674,10 +680,20 @@ export function SettingsSidebar({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="font-mono">
-                    {slotItems.map((item) => (
+                    {headItems.map((item) => (
                       <SelectItem key={item.value} value={item.value} title={item.label}>
                         {item.label}
                       </SelectItem>
+                    ))}
+                    {groups.map((g) => (
+                      <SelectGroup key={g.label}>
+                        <SelectGroupLabel>{g.label}</SelectGroupLabel>
+                        {g.files.map((file) => (
+                          <SelectItem key={file} value={file} title={file}>
+                            {file}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     ))}
                   </SelectContent>
                 </Select>
