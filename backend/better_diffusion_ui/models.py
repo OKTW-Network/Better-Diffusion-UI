@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -597,10 +598,19 @@ def validate_safetensors_relpath(relpath: str) -> str:
     return clean
 
 
+def _model_path(folder: str, name: str) -> Path:
+    """Join a validated name onto a model folder, rejecting anything that would land outside it."""
+    base = os.path.normpath(MODELS / folder)
+    target = os.path.normpath(os.path.join(base, name))
+    if not target.startswith(base + os.sep):
+        raise ValueError(f"invalid component path: {name}")
+    return Path(target)
+
+
 def resolve_lora(architecture: ArchitectureId, relpath: str) -> Path:
     folder = ARCHITECTURES[architecture].lora_folder
     clean = validate_safetensors_relpath(relpath)
-    target = MODELS / folder / clean
+    target = _model_path(folder, clean)
     if not target.is_file():
         raise FileNotFoundError(f"LoRA not found in {folder}: {clean}")
     return target
@@ -639,7 +649,7 @@ def resolve_components(
                 raise ValueError(f"missing required component '{slot.key}' ({slot.label}) for {architecture}")
             continue
         clean = validate_component_relpath(raw)
-        target = MODELS / slot.folder / clean
+        target = _model_path(slot.folder, clean)
         if target.is_file() and not clean.lower().endswith(".safetensors"):
             raise ValueError(f"only .safetensors files are supported: {clean}")
         if component_ready(target) or (
