@@ -33,7 +33,7 @@
 1. 從最新 [CI Artifacts](https://github.com/OKTW-Network/Better-Diffusion-UI/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 下載對應系統的免安裝版（需登入 GitHub），解壓縮到剩餘空間充足的資料夾。
 2. 啟動程式：
    - **Windows**：連點兩下 `start.bat`（僅供本機開啟，預設 `http://127.0.0.1:8765`）；想讓同一區網的手機或平板連線，改執行 `start-lan.bat` 並用手機掃描終端機上的 QR Code。
-   - **Linux / WSL2**：先安裝 C 編譯器（供編譯加速使用），解壓縮後執行啟動檔：
+   - **Linux / WSL2**：先安裝 C 編譯器（供編譯加速使用），並參考下方「**Linux / WSL2 使用注意事項**」完成前置設定後，解壓縮並執行啟動檔：
 
      ```sh
      sudo apt install build-essential   # Debian / Ubuntu
@@ -163,10 +163,49 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 </details>
 
 <details>
-<summary><strong>WSL2 使用注意事項</strong></summary>
+<summary><strong>Linux / WSL2 使用注意事項</strong></summary>
+
+#### 顯示卡前置設定（Linux / WSL2）
+
+- **NVIDIA**：一般 Linux 與 WSL2 皆請安裝 CUDA Toolkit（以下以 Ubuntu 26.04 為例，其他發行版或版本請見 [CUDA Toolkit 下載頁](https://developer.nvidia.com/cuda-downloads?target_os=Linux&target_arch=x86_64&Distribution=Ubuntu&target_version=26.04&target_type=deb_network) 與 [CUDA Linux 安裝指南](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/)）：
+
+  ```sh
+  wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb
+  sudo dpkg -i cuda-keyring_1.1-1_all.deb
+  sudo apt-get update
+  sudo apt-get -y install cuda-toolkit-13
+  ```
+
+  - 一般 Linux：請一併確認已安裝 NVIDIA 顯示卡驅動程式（≥ 580，建議 595 以上）。
+  - WSL2：僅需在 Windows 安裝驅動程式，**不要**在 WSL2 內安裝 Linux 顯示卡驅動或含驅動的 `cuda` 套件。
+
+- **Intel**：
+  - 一般 Linux：請依 [Intel 官方文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html) 安裝對應的 Linux 驅動與運算套件。
+  - WSL2：在 Windows 安裝最新版顯示卡驅動後，於 WSL2 內依序執行（詳見 [Intel 官方文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html)）：
+
+    1. 安裝 Intel GPU 運算套件：
+
+       ```sh
+       sudo apt install -y libze1 libze-intel-gpu1 intel-opencl-icd clinfo libze-dev intel-ocloc
+       ```
+
+    2. 上述安裝會一併裝入 legacy 套件，請將其移除：
+
+       ```sh
+       sudo apt remove --purge -y intel-opencl-icd-legacy libze-intel-gpu-legacy1-1 intel-ocloc-legacy
+       ```
+
+    3. 因 WSL2 無法自動偵測 Intel 顯示卡，安裝環境時請手動指定：
+
+       ```sh
+       ./setup.sh --gpu intel
+       ```
+
+- **AMD**：Linux 請安裝支援的驅動程式；WSL2 於 Windows 安裝支援的驅動程式即可，啟動時會自動透過 Windows 驅動偵測架構（若偵測異常可參考上方「有多張顯示卡，或偵測到錯誤的顯示卡」手動指定架構）。
+
+#### WSL2 其他注意事項
 
 - **放在 Linux 檔案系統**：請解壓縮在 `~/` 等 Linux 路徑下，不要放在 `/mnt/c`，否則讀取模型會非常慢。
-- **顯示卡設定**：NVIDIA 僅需在 Windows 安裝驅動，不要在 WSL 內另外安裝 Linux 驅動；Intel 在 WSL2 無法自動偵測，請執行 `./setup.sh --gpu intel`。
 - **手機區網連線**：需於 Windows 的 `.wslconfig` 啟用鏡像網路模式（`networkingMode=mirrored`）或設定 port 轉送，再執行 `./start-lan.sh`。
 - **與 Windows 版共用資料**：可在首次啟動前執行 `ln -s "/mnt/c/Better Diffusion UI/data" data` 共用模型與圖片，但兩邊請勿同時執行。
 

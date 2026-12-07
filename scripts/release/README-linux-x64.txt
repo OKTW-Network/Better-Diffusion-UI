@@ -31,11 +31,32 @@ Better Diffusion UI - Linux x86_64 / WSL2 免安裝版
 ------------
 - NVIDIA：Turing（GTX 16 / RTX 20 系列）以上，Compute Capability >= 7.5，
   驅動程式 >= 580（建議 R595 以上），安裝 CUDA 13.2 版 PyTorch。
-  WSL2 只需在 Windows 安裝驅動，不要在 WSL 內另外安裝 Linux 驅動。
+  前置套件請見下方「Linux / WSL2 顯示卡前置設定」。
 - AMD：RDNA3（gfx1100-1103）、RDNA3.5 APU（gfx1150-1153）、RDNA4（gfx1200、gfx1201），
   安裝 ROCm 10.2.0 版 PyTorch。WSL2 會透過 Windows 驅動附帶的 clinfo.exe 偵測架構。
 - Intel：Arc A / B 系列獨立顯卡與 Core Ultra 內顯，安裝 XPU 版 PyTorch。
-  WSL2 無法自動偵測，請執行 ./setup.sh --gpu intel。
+  前置套件請見下方「Linux / WSL2 顯示卡前置設定」（WSL2 無法自動偵測，請執行 ./setup.sh --gpu intel）。
+
+Linux / WSL2 顯示卡前置設定
+---------------------------
+- NVIDIA（一般 Linux 與 WSL2 皆適用；以下以 Ubuntu 26.04 為例，其他版本請見
+  https://developer.nvidia.com/cuda-downloads）：
+    wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb
+    sudo dpkg -i cuda-keyring_1.1-1_all.deb
+    sudo apt-get update
+    sudo apt-get -y install cuda-toolkit-13
+  * 一般 Linux 請確認已安裝 NVIDIA 顯示卡驅動程式。
+  * WSL2 僅需在 Windows 安裝驅動，不要在 WSL2 內安裝 Linux 驅動或含驅動的 cuda 套件。
+
+- Intel（參考 https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html）：
+  * 一般 Linux：請依上方官方文件安裝對應的 Linux 驅動與運算套件。
+  * WSL2：在 Windows 安裝最新版顯示卡驅動後，於 WSL2 內依序執行：
+    1. 安裝 Intel GPU 運算套件：
+         sudo apt install -y libze1 libze-intel-gpu1 intel-opencl-icd clinfo libze-dev intel-ocloc
+    2. 上述安裝會一併裝入 legacy 套件，請將其移除：
+         sudo apt remove --purge -y intel-opencl-icd-legacy libze-intel-gpu-legacy1-1 intel-ocloc-legacy
+    3. 因 WSL2 無法自動偵測 Intel 顯示卡，手動指定 Intel 環境：
+         ./setup.sh --gpu intel
 
 手動指定顯示卡 / 重新安裝環境
 ----------------------------
