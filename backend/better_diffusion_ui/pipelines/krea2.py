@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from diffusers import AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler, Krea2Pipeline, Krea2Transformer2DModel
+from diffusers import FlowMatchEulerDiscreteScheduler, Krea2Pipeline, Krea2Transformer2DModel
 from diffusers.loaders.single_file_utils import convert_krea2_transformer_checkpoint_to_diffusers
 from diffusers.pipelines.krea2.pipeline_krea2 import calculate_shift
 from PIL import Image
@@ -155,12 +155,7 @@ def load(
         "Krea 2 Qwen3-VL Text Encoder",
     )
 
-    vae = common.instantiate_and_load(
-        AutoencoderKLQwenImage,
-        common.adapt_qwen_image_vae_state_dict(common.load_safetensors(paths["vae"])),
-        dtype,
-        "Krea 2 VAE",
-    )
+    vae = common.load_qwen_image_vae(paths["vae"], dtype, "Krea 2 VAE")
 
     pipe = Krea2Pipeline(
         scheduler=FlowMatchEulerDiscreteScheduler(),

@@ -97,7 +97,7 @@ _CLIP_G_CONFIG = {
 def _load_vae(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> AutoencoderKL:
     is_diffusers = "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd
     return common.instantiate_and_load(
-        lambda: AutoencoderKL(**_VAE_CONFIG),
+        lambda: AutoencoderKL(**_VAE_CONFIG, **common.vae_image_channels(raw_sd)),
         lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
         dtype,
         "SDXL VAE",

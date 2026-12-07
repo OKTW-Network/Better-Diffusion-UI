@@ -158,9 +158,12 @@ def load(
         "MOSS-Image Text Encoder",
     )
 
+    vae_sd = common.load_safetensors(paths["vae"])
     vae = common.instantiate_and_load(
-        lambda: AutoencoderKLFlux2(decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS),
-        lambda m: adapt_flux2_vae_state_dict(common.load_safetensors(paths["vae"]), m.config),
+        lambda: AutoencoderKLFlux2(
+            decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **common.vae_image_channels(vae_sd)
+        ),
+        lambda m: adapt_flux2_vae_state_dict(vae_sd, m.config),
         # upstream uses fp32, doubling decode VRAM; bf16 decodes fine, fp16 may overflow so keep fp32 there
         dtype if dtype == torch.bfloat16 else torch.float32,
         "MOSS-Image FLUX.2 VAE",

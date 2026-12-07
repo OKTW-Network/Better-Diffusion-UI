@@ -9,7 +9,7 @@ from typing import Any
 
 import torch
 from accelerate import cpu_offload, cpu_offload_with_hook
-from diffusers import AutoencoderKLQwenImage, CosmosTransformer3DModel
+from diffusers import CosmosTransformer3DModel
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
 from diffusers.models import AnimaTextConditioner
@@ -237,12 +237,7 @@ def build_pipe(
         "Anima Qwen3 Text Encoder",
     )
 
-    vae = common.instantiate_and_load(
-        AutoencoderKLQwenImage,
-        common.adapt_qwen_image_vae_state_dict(common.load_safetensors(paths["vae"])),
-        dtype,
-        "Anima VAE",
-    )
+    vae = common.load_qwen_image_vae(paths["vae"], dtype, "Anima VAE")
 
     tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder")
     t5_tokenizer = T5TokenizerFast.from_pretrained(

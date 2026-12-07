@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 import torch
 from accelerate import init_empty_weights
+from diffusers import AutoencoderKLQwenImage
 from diffusers.hooks import apply_group_offloading
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
 from fastsafetensors import SafeTensorsFileLoader
@@ -120,12 +121,28 @@ def adapt_llm_text_encoder_state_dict(
     return adapted
 
 
+def vae_image_channels(sd: dict[str, torch.Tensor]) -> dict[str, int]:
+    """Image channels of an AutoencoderKL-style VAE (LDM or diffusers keys, any prefix): 3 for RGB, 4 for RGBA."""
+
+    def dim(suffix: str, axis: int) -> int:
+        return next((v.shape[axis] for k, v in sd.items() if k.endswith(suffix)), 3)
+
+    return {"in_channels": dim("encoder.conv_in.weight", 1), "out_channels": dim("decoder.conv_out.weight", 0)}
+
+
 def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Normalize a Qwen-Image VAE safetensors dict for AutoencoderKLQwenImage."""
     stripped = {strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
     if "encoder.down_blocks.0.conv1.weight" in stripped:
         return stripped
     return convert_wan_vae_to_diffusers(stripped)
+
+
+def load_qwen_image_vae(path: Path, dtype: torch.dtype, label: str) -> AutoencoderKLQwenImage:
+    """Load a Qwen-Image VAE; RGBA variants (4 image channels) decode into RGBA images."""
+    sd = adapt_qwen_image_vae_state_dict(load_safetensors(path))
+    channels = vae_image_channels(sd)["out_channels"]
+    return instantiate_and_load(lambda: AutoencoderKLQwenImage(input_channels=channels), sd, dtype, label)
 
 
 def load_qwen_tokenizer(path: Path) -> Qwen2Tokenizer:

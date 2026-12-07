@@ -16,6 +16,7 @@ from better_diffusion_ui.pipelines.common import (
     pin_packed,
     reset_streamed_blocks,
     stream_blocks,
+    vae_image_channels,
 )
 from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
 
@@ -69,6 +70,22 @@ def test_instantiate_and_load_keeps_fp32_modules() -> None:
     assert (model.blocks[0].norm.weight == not_bf16_representable).all()
     assert dtypes["blocks.0.proj.weight"] == torch.bfloat16
     assert dtypes["norm_out.weight"] == torch.bfloat16
+
+
+def test_vae_image_channels_finds_rgba_in_any_key_format_and_defaults_to_rgb() -> None:
+    full_checkpoint = {
+        "model.diffusion_model.input_blocks.0.0.weight": torch.empty(320, 4, 3, 3),
+        "first_stage_model.encoder.conv_in.weight": torch.empty(128, 4, 3, 3),
+        "first_stage_model.decoder.conv_in.weight": torch.empty(512, 4, 3, 3),
+        "first_stage_model.decoder.conv_out.weight": torch.empty(4, 128, 3, 3),
+    }
+    assert vae_image_channels(full_checkpoint) == {"in_channels": 4, "out_channels": 4}
+    decoder_only_alpha = {
+        "encoder.conv_in.weight": torch.empty(96, 3, 3, 3),
+        "decoder.conv_out.weight": torch.empty(4, 96, 3, 3),
+    }
+    assert vae_image_channels(decoder_only_alpha) == {"in_channels": 3, "out_channels": 4}
+    assert vae_image_channels({}) == {"in_channels": 3, "out_channels": 3}
 
 
 def test_instantiate_and_load_warns_on_unused_weights(caplog) -> None:
