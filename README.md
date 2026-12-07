@@ -4,7 +4,9 @@
 
 在本機執行 AI 圖片生成模型，電腦與手機都能順手操作的網頁介面。
 
-![Better Diffusion UI 介面截圖](docs/app-screenshot.webp)
+| 電腦版 | 手機版 |
+| :---: | :---: |
+| <img src="docs/app-screenshot.webp" alt="Better Diffusion UI 電腦版介面截圖" width="604" /> | <img src="docs/app-screenshot-mobile.webp" alt="Better Diffusion UI 手機版介面截圖" width="157" /> |
 
 ## 特色
 
