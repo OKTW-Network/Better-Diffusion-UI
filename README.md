@@ -94,7 +94,7 @@
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 
-- **Krea 2**：因授權限制，主模型不提供自動下載。請從 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2) 下載 Raw 或 Turbo 權重放入 `transformer/`（其餘元件會自動下載），並於介面選擇對應的 Raw 或 Turbo 架構（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
+- **Krea 2**：因授權限制，主模型不提供自動下載。請自行從官方 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo)）或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2) 下載權重放入 `transformer/`（其餘元件會自動下載），並於介面選擇對應的 Raw 或 Turbo 架構（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
 - **LoRA**：支援常見 kohya、ComfyUI、diffusers 格式，放入架構的 `lora/` 資料夾即可在生成頁面調整強度。決定強度後若要大量生成，可在 **System** 分頁開啟 **Fuse LoRA** 減少每步的額外耗時。
 - **量化模型（省記憶體）**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等 `.safetensors` 權重，放入對應元件資料夾即可自動辨識（**不支援 GGUF**）。建議搭配 **System** 分頁的 `torch.compile`（與 **INT8 / FP8 Matmul**）獲得接近甚至超越原版的速度。
 
