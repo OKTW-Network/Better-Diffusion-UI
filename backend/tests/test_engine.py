@@ -1258,6 +1258,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=current_idx[0]))
     monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
+    monkeypatch.setattr(engine, "_tunable_op", lambda *_a, **_k: contextlib.nullcontext())
     monkeypatch.setattr(engine, "free_memory", lambda: None)
     monkeypatch.setattr(engine, "_pipe", None)
     monkeypatch.setattr(engine, "_loaded_key", None)
