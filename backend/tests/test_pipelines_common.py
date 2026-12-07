@@ -1,5 +1,8 @@
 import copy
+import inspect
+import time
 import weakref
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
@@ -9,11 +12,14 @@ from torch._dynamo.utils import counters
 
 from better_diffusion_ui import settings
 from better_diffusion_ui.pipelines.common import (
+    StepPacer,
     apply_group_offload,
+    async_randn_tensor,
     compile_denoiser,
     instantiate_and_load,
     load_safetensors,
     pin_packed,
+    prepare_async_scheduler,
     reset_streamed_blocks,
     stream_blocks,
     vae_image_channels,
@@ -294,3 +300,195 @@ def test_reset_streamed_blocks_restores_cpu_weights_after_error(monkeypatch) -> 
 
     block.fail = False
     assert block(torch.zeros(1, 4)).shape == (1, 4)
+
+
+def test_step_pacer_reports_steps_when_gpu_finishes_and_cancels_while_waiting(monkeypatch) -> None:
+    created: list[object] = []
+    auto_ready = False
+
+    class _FakeEvent:
+        def __init__(self, device) -> None:
+            self.ready = auto_ready
+            created.append(self)
+
+        def record(self) -> None:
+            pass
+
+        def query(self) -> bool:
+            return self.ready
+
+    def settles(cond: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + 5
+        while not cond() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        return cond()
+
+    monkeypatch.setattr(torch, "Event", _FakeEvent)
+    sched = SimpleNamespace(timesteps=[1000, 500, 100], order=1)
+    reported: list[int] = []
+    statuses: list[str] = []
+    pacer = StepPacer(3, reported.append, lambda: False, device="cuda:0", on_status=statuses.append)
+
+    assert pacer.step_end(sched) is True
+    assert reported == []
+    created[0].ready = True
+    # offload hooks can block the CPU for the whole next step, so the report must not wait for the next step_end
+    assert settles(lambda: reported == [1])
+
+    assert pacer.step_end(sched) is True
+    created[1].ready = True
+    auto_ready = True
+    assert pacer.step_end(sched) is True
+    assert reported == [1, 2, 3]
+    assert statuses == ["Decoding image"]
+    assert pacer.flush() is True
+
+    reported.clear()
+    auto_ready = False
+    failed = StepPacer(3, reported.append, lambda: False, device="cuda:0")
+    assert failed.step_end(sched) is True
+    failed.close()
+    assert reported == []
+
+    cancel_flag = False
+
+    def flip_cancel(_s: float) -> None:
+        nonlocal cancel_flag
+        cancel_flag = True
+
+    monkeypatch.setattr("better_diffusion_ui.pipelines.common.time.sleep", flip_cancel)
+    pacer2 = StepPacer(3, reported.append, lambda: cancel_flag, device="cuda:0")
+    assert pacer2.step_end(sched) is True
+    assert pacer2.step_end(sched) is False
+    assert reported == []
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_async_randn_tensor_matches_diffusers_bit_for_bit(monkeypatch) -> None:
+    import diffusers.schedulers.scheduling_dpmsolver_multistep as dpm_mod
+    import diffusers.schedulers.scheduling_euler_ancestral_discrete as eul_a_mod
+    from diffusers import DPMSolverMultistepScheduler, EulerAncestralDiscreteScheduler
+    from diffusers.utils.torch_utils import randn_tensor
+
+    device = torch.accelerator.current_accelerator()
+    for make_gen in (
+        lambda s: torch.Generator("cpu").manual_seed(s),
+        lambda s: [torch.Generator("cpu").manual_seed(s), torch.Generator("cpu").manual_seed(s + 1)],
+    ):
+        expected = randn_tensor((2, 4, 8, 8), generator=make_gen(42), device=device, dtype=torch.float32)
+        actual = async_randn_tensor((2, 4, 8, 8), generator=make_gen(42), device=device, dtype=torch.float32)
+        assert actual.device == expected.device
+        assert torch.equal(actual, expected)
+
+    init = torch.randn(
+        1, 4, 32, 32, device=device, dtype=torch.float16, generator=torch.Generator(device).manual_seed(9)
+    )
+    outs = [
+        torch.randn(1, 4, 32, 32, device=device, dtype=torch.float16, generator=torch.Generator(device).manual_seed(i))
+        for i in range(8)
+    ]
+    cases = (
+        (eul_a_mod, lambda: EulerAncestralDiscreteScheduler()),
+        (dpm_mod, lambda: DPMSolverMultistepScheduler(algorithm_type="sde-dpmsolver++", solver_type="heun")),
+    )
+    for mod, make_sched in cases:
+        monkeypatch.setattr(mod, "randn_tensor", randn_tensor)
+        ref, opt = make_sched(), make_sched()
+        ref.set_timesteps(8, device=device)
+        opt.set_timesteps(8, device=device)
+        ref_lat, opt_lat = init.clone(), init.clone()
+        g_ref, g_opt = torch.Generator("cpu").manual_seed(42), torch.Generator("cpu").manual_seed(42)
+        for i, t in enumerate(ref.timesteps):
+            ref_lat = ref.step(outs[i], t, ref_lat, generator=g_ref)[0]
+        prepare_async_scheduler(opt, device)
+        for i, t in enumerate(opt.timesteps):
+            opt_lat = opt.step(outs[i], t, opt_lat, generator=g_opt)[0]
+        torch.accelerator.synchronize()
+        assert torch.equal(opt_lat, ref_lat)
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> None:
+    from diffusers import UniPCMultistepScheduler
+
+    from better_diffusion_ui import models
+    from better_diffusion_ui.pipelines import schedulers, sdxl
+
+    device = torch.accelerator.current_accelerator()
+    steps = 6
+    init_fp16 = torch.randn(
+        1, 4, 8, 8, device=device, dtype=torch.float16, generator=torch.Generator(device).manual_seed(7)
+    )
+    init_bf16 = init_fp16.to(torch.bfloat16)
+    outs_fp16 = [
+        torch.randn(1, 4, 8, 8, device=device, dtype=torch.float16, generator=torch.Generator(device).manual_seed(i))
+        for i in range(24)
+    ]
+    outs_bf16 = [o.to(torch.bfloat16) for o in outs_fp16]
+
+    def run_pair(
+        ref: object,
+        opt: object,
+        init: torch.Tensor,
+        outs: list[torch.Tensor],
+        *,
+        scale: bool,
+        step_gen: bool,
+        label: object,
+    ) -> None:
+        prepare_async_scheduler(opt, device)
+        ref.set_timesteps(steps, device=device)  # type: ignore[attr-defined]
+        opt.set_timesteps(steps, device=device)  # type: ignore[attr-defined]
+        assert opt.timesteps.device.type == device.type  # type: ignore[attr-defined]
+        ref_lat, opt_lat = init.clone(), init.clone()
+        kw_ref = {"generator": torch.Generator("cpu").manual_seed(11)} if step_gen else {}
+        kw_opt = {"generator": torch.Generator("cpu").manual_seed(11)} if step_gen else {}
+        for i, t in enumerate(ref.timesteps):  # type: ignore[attr-defined]
+            x = ref.scale_model_input(ref_lat, t) if scale else ref_lat  # type: ignore[attr-defined]
+            ref_lat = ref.step(outs[i], t, x, **kw_ref)[0]  # type: ignore[attr-defined]
+        for i, t in enumerate(opt.timesteps):  # type: ignore[attr-defined]
+            x = opt.scale_model_input(opt_lat, t) if scale else opt_lat  # type: ignore[attr-defined]
+            opt_lat = opt.step(outs[i], t, x, **kw_opt)[0]  # type: ignore[attr-defined]
+            assert opt.timesteps.device.type == device.type  # type: ignore[attr-defined]
+        torch.accelerator.synchronize()
+        assert torch.equal(opt_lat, ref_lat), label
+
+    for name, schedules in models.SDXL_SAMPLERS.items():
+        for schedule in schedules:
+            ref = sdxl._make_scheduler(name, schedule, seed=11)
+            opt = sdxl._make_scheduler(name, schedule, seed=11)
+            has_gen = "generator" in inspect.signature(ref.step).parameters
+            run_pair(
+                ref,
+                opt,
+                init_fp16 * ref.init_noise_sigma,
+                outs_fp16,
+                scale=True,
+                step_gen=has_gen,
+                label=("SDXL", name, schedule),
+            )
+
+    for name, schedules in models.SHIFTED_FLOW_SAMPLERS.items():
+        for schedule in schedules:
+            ref = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0, torch.Generator("cpu").manual_seed(11))
+            opt = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0, torch.Generator("cpu").manual_seed(11))
+            run_pair(
+                ref,
+                opt,
+                init_bf16,
+                outs_bf16,
+                scale=False,
+                step_gen=False,
+                label=("Flow", name, schedule),
+            )
+
+    for order in (2, 3):
+        run_pair(
+            UniPCMultistepScheduler(solver_order=order),
+            schedulers.AsyncUniPCMultistepScheduler(solver_order=order),
+            init_fp16,
+            outs_fp16,
+            scale=False,
+            step_gen=False,
+            label=("AsyncUniPCMultistepScheduler", order),
+        )

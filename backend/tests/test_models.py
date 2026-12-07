@@ -430,7 +430,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
 def test_anima_3_8b_pairs_semantic_states_with_the_positive_prompt():
     from diffusers.modular_pipelines import PipelineState
 
-    fake = SimpleNamespace(prompts=[], dtype=torch.float32)
+    fake = SimpleNamespace(prompts=[], _prompt_slots=[], dtype=torch.float32)
     fake.add_prompt = lambda **native: anima_3_8b.AnimaV2Transformer.add_prompt(fake, **native)
     fake.semantic = ["positive"]
     components = SimpleNamespace(

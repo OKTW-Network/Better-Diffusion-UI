@@ -227,7 +227,8 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         return self.load_state_dict(state_dict, strict=True)
 
     def forward(self, hidden_states, timestep, encoder_hidden_states,
-                encoder_attention_mask=None, return_dict=True, skip_layers=None, sample_skip_layers=None):
+                encoder_attention_mask=None, return_dict=True, skip_layers=None, sample_skip_layers=None,
+                text_lengths=None):
         """sample_skip_layers optionally gives each sample its own skip_layers.
 
         Each block runs every sample before the next block starts, so whole-block offload loads its
@@ -242,7 +243,9 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         mask = encoder_attention_mask
         if mask is None:
             mask = torch.ones(encoder_hidden_states.shape[:2], dtype=torch.bool, device=hidden_states.device)
-        if mask.shape != encoder_hidden_states.shape[:2] or not torch.all((mask == 0) | (mask == 1)):
+        if mask.shape != encoder_hidden_states.shape[:2] or (
+            mask.dtype != torch.bool and not torch.all((mask == 0) | (mask == 1))
+        ):
             raise ValueError('encoder_attention_mask must be a binary [B, S] mask.')
         if sample_skip_layers is None:
             skips = [skip_layers] * batch
@@ -262,7 +265,11 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
         head = self.video_head_modulation(time.to(self.video_head_modulation.weight.dtype)).view(batch, 2, -1)
         videos, contexts, ropes = [], [], []
         for index in range(batch):
-            context = encoder_hidden_states[index:index + 1, mask[index].bool()]
+            context = (
+                encoder_hidden_states[index:index + 1, :text_lengths[index]]
+                if text_lengths is not None
+                else encoder_hidden_states[index:index + 1, mask[index].bool()]
+            )
             if context.shape[1] == 0:
                 raise ValueError('Each sample needs at least one valid text token.')
             video = hidden_states[index:index + 1].flatten(2).transpose(1, 2)
@@ -363,14 +370,14 @@ class MOSSImagePipeline(DiffusionPipeline):
             mask[index, :row.shape[0]] = True
         return embeds, mask
 
-    def _predict(self, latents, timestep, branches):
+    def _predict(self, latents, timestep, branches, text_lengths=None):
         """One DiT forward for all guidance branches, so offloaded weights stream in once per step."""
         length = max(embeds.shape[1] for embeds, _, _ in branches)
         embeds = torch.cat([F.pad(e, (0, 0, 0, length - e.shape[1])) for e, _, _ in branches])
         mask = torch.cat([F.pad(m, (0, length - m.shape[1])) for _, m, _ in branches])
         skips = [skip for e, _, skip in branches for _ in range(e.shape[0])]
         return self.transformer(latents.repeat(len(branches), 1, 1, 1), timestep, embeds, mask,
-                                sample_skip_layers=skips).sample
+                                sample_skip_layers=skips, text_lengths=text_lengths).sample
 
     @torch.no_grad()
     def __call__(self, prompt=None, *, height=1024, width=1024, num_inference_steps=50,
@@ -443,17 +450,34 @@ class MOSSImagePipeline(DiffusionPipeline):
             latents = latents.to(device=device, dtype=torch.float32)
         self.scheduler.set_timesteps(num_inference_steps, device=device)
         num_steps = len(self.scheduler.timesteps)
+
+        def _prefix_lengths(mask):
+            bmask = mask.bool()
+            lengths = bmask.sum(dim=1)
+            prefix = torch.arange(bmask.shape[1], device=bmask.device).unsqueeze(0) < lengths.unsqueeze(1)
+            return lengths.tolist() if torch.equal(bmask, prefix) else None
+
+        pos_lengths = _prefix_lengths(positive_mask)
+        neg_lengths = _prefix_lengths(negative_mask) if do_cfg else None
         for step_index, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             skip_active = slg_start <= step_index / num_steps < slg_stop
             branches = [(positive, positive_mask, ())]
+            branch_lengths = [pos_lengths]
             if do_cfg:
                 branches.append((negative, negative_mask, uncond_skip_layers if skip_active else ()))
+                branch_lengths.append(neg_lengths)
             use_slg = slg_layers and slg_scale > 0 and skip_active
             if use_slg:
                 branches.append((positive, positive_mask, slg_layers))
+                branch_lengths.append(pos_lengths)
+            text_lengths = (
+                [n for lengths in branch_lengths for n in lengths]
+                if all(lengths is not None for lengths in branch_lengths)
+                else None
+            )
             # CFG must combine fp32 predictions, even when the DiT runs in bf16.
             # Converting only the combined velocity would preserve rounding errors.
-            predictions = self._predict(latents, timestep, branches).float().chunk(len(branches))
+            predictions = self._predict(latents, timestep, branches, text_lengths=text_lengths).float().chunk(len(branches))
             prediction = conditional = predictions[0]
             if do_cfg:
                 uncond = predictions[1]

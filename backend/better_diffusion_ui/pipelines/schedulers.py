@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import itertools
 import math
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -22,7 +23,8 @@ from diffusers import (
     UniPCMultistepScheduler,
 )
 from diffusers.schedulers.scheduling_utils import SchedulerOutput
-from diffusers.utils.torch_utils import randn_tensor
+
+from .common import async_randn_tensor, to_device_unqueued
 
 _ER_INTEGRATION_POINTS = 200
 
@@ -89,7 +91,7 @@ class ERSDEMixin:
                     dd_x0 = 2 * (d_x0 - self._old_d_x0) / dl2
                     x = x + alpha_next * ((lambdas[i + 1] - lambdas[i]) ** 2 / 2 + s_d_int * fn_next).item() * dd_x0
                 self._old_d_x0 = d_x0
-            noise = randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
+            noise = async_randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
             x = x + alpha_next * (lambdas[i + 1] ** 2 - lambdas[i] ** 2 * r_fn**2).clamp(min=0).sqrt().item() * noise
         self._old_x0 = x0
         sched._step_index += 1
@@ -238,7 +240,9 @@ class RESMixin:
                 ds = [d, *(dj for _, dj in self._history)]
                 y = math.exp(-h_drift) * x * u(sigma) / sigma + h_drift * sum(w * dj for w, dj in zip(weights, ds))
                 if self.eta:
-                    noise = randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
+                    noise = async_randn_tensor(
+                        x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype
+                    )
                     y = y + u(sigma_next) * (-math.expm1(-2 * self.eta * h)) ** 0.5 * noise
                 x = sigma_next / u(sigma_next) * y
             self._history = [(sigma, d), *self._history][: self.history - 1]
@@ -297,6 +301,39 @@ class DPMPP3MSDEScheduler(DPMSolverMultistepScheduler):
         return x_t + alpha_t * ((m0 - m1) / r0 - (m1 - m2) / r1) / (r0 + r1)
 
 
+class AsyncUniPCMultistepScheduler(UniPCMultistepScheduler):
+    """UniPC without per-step host syncs: stages sigmas to GPU and calls `solve_ex` inside BH updates."""
+
+    _sigmas_cache: tuple[torch.Tensor, torch.Tensor] | None = None
+
+    def _run_bh(self, fn: Callable[..., torch.Tensor], device: torch.device, *args: Any, **kwargs: Any) -> torch.Tensor:
+        if device.type not in ("cuda", "xpu"):
+            return fn(*args, **kwargs)
+        cpu_s = self.sigmas
+        if (cache := self._sigmas_cache) is not None and cache[0] is cpu_s and cache[1].device == device:
+            gpu_s = cache[1]
+        else:
+            gpu_s = to_device_unqueued(cpu_s, device)
+            self._sigmas_cache = (cpu_s, gpu_s)
+        orig_solve = torch.linalg.solve
+        # Keep convert_model_output on CPU sigmas (preserves fp16 precision) and solve without host sync
+        self.sigmas = gpu_s
+        torch.linalg.solve = lambda a, b: torch.linalg.solve_ex(a, b)[0]
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            torch.linalg.solve = orig_solve
+            self.sigmas = cpu_s
+
+    def multistep_uni_p_bh_update(self, model_output: torch.Tensor, *args: Any, **kwargs: Any) -> torch.Tensor:
+        return self._run_bh(super().multistep_uni_p_bh_update, model_output.device, model_output, *args, **kwargs)
+
+    def multistep_uni_c_bh_update(self, this_model_output: torch.Tensor, *args: Any, **kwargs: Any) -> torch.Tensor:
+        return self._run_bh(
+            super().multistep_uni_c_bh_update, this_model_output.device, this_model_output, *args, **kwargs
+        )
+
+
 class GridSigmasMixin:
     """Runs a flow-matching scheduler on the sigmas (terminal 0 included) produced by a separate `grid` scheduler."""
 
@@ -336,9 +373,9 @@ class _GridHeunScheduler(GridSigmasMixin, FlowMatchHeunDiscreteScheduler):
 
 
 class _GridEulerAncestralScheduler(GridSigmasMixin, LTXEulerAncestralRFScheduler):
-    # step() indexes sigmas against the on-device sample
-    def load_sigmas(self, sigmas: torch.Tensor, device: Any) -> None:
-        super().load_sigmas(sigmas.to(device), device)
+    # Keep sigmas on CPU so step() does not sync checking terminal sigma; 0-D CPU scalars broadcast without a copy.
+    def _sigma_broadcast(self, sigma: torch.Tensor, sample: torch.Tensor) -> torch.Tensor:
+        return sigma.squeeze()
 
 
 class FlowMatchRESScheduler(RESMixin, GridSigmasMixin, FlowMatchEulerDiscreteScheduler):
@@ -380,7 +417,7 @@ FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
         "SA-Solver": (SASolverScheduler, {}),
         "ER SDE": (FlowMatchERSDEScheduler, {}),
         **{name: (cls, {}) for name, cls in res_schedulers(FlowMatchRESScheduler).items()},
-        "UniPC": (UniPCMultistepScheduler, {}),
+        "UniPC": (AsyncUniPCMultistepScheduler, {}),
         "LCM": (FlowMatchLCMScheduler, {}),
     }.items()
 }

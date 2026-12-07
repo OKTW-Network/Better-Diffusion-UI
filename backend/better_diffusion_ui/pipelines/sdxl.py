@@ -32,7 +32,6 @@ from diffusers import (
     StableDiffusionXLPipeline,
     TCDScheduler,
     UNet2DConditionModel,
-    UniPCMultistepScheduler,
 )
 from diffusers.loaders.single_file_utils import (
     convert_ldm_unet_checkpoint,
@@ -51,7 +50,13 @@ from transformers import (
 
 from .. import models
 from . import common, lora
-from .schedulers import DPMPP3MSDEScheduler, ERSDEScheduler, RESScheduler, res_schedulers
+from .schedulers import (
+    AsyncUniPCMultistepScheduler,
+    DPMPP3MSDEScheduler,
+    ERSDEScheduler,
+    RESScheduler,
+    res_schedulers,
+)
 
 # Non-default values from stabilityai/stable-diffusion-xl-base-1.0 config.json files
 _UNET_CONFIG = {
@@ -336,7 +341,7 @@ _SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
     "SA-Solver": (SASolverScheduler, {}),
     "ER SDE": (ERSDEScheduler, {}),
     **{name: (cls, {}) for name, cls in res_schedulers(RESScheduler).items()},
-    "UniPC": (UniPCMultistepScheduler, {}),
+    "UniPC": (AsyncUniPCMultistepScheduler, {}),
     "DDIM": (DDIMScheduler, {}),
     "DDPM": (DDPMScheduler, {}),
     "PLMS": (PNDMScheduler, {"skip_prk_steps": True}),
@@ -560,25 +565,25 @@ class SDXLRunner:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
         self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
-        step = scheduler.step
+        common.prepare_async_scheduler(scheduler, self.device)
 
-        @functools.wraps(step)  # diffusers reads step's signature to decide whether to pass the seeded generator
-        def waiting_step(*args, **kwargs):
-            common.wait_device(self.device)  # see track_scheduler_steps
-            return step(*args, **kwargs)
-
-        scheduler.step = waiting_step
-
-        tracker = common.StepTracker(p.steps, on_step, on_status=on_status, on_total_steps=on_total_steps)
+        pacer = common.StepPacer(
+            p.steps,
+            on_step,
+            cancelled,
+            device=self.device,
+            on_status=on_status,
+            on_total_steps=on_total_steps,
+        )
 
         def callback(pipe, i, t, kwargs):
-            common.sync_device(self.device)
             if cancelled():
                 pipe._interrupt = True  # diffusers' built-in interrupt flag
                 return kwargs
-            tracker.step_end(pipe.scheduler)
             if on_latents is not None and (latents := kwargs.get("latents")) is not None:
                 on_latents(latents)
+            if not pacer.step_end(pipe.scheduler):
+                pipe._interrupt = True
             return kwargs
 
         try:
@@ -607,7 +612,9 @@ class SDXLRunner:
                 cross_attention_kwargs={"kv_cache": kv_cache} if kv_cache is not None else None,
                 **prompt_kwargs,
             ).images[0]
+            pacer.flush()
         except BaseException:
+            pacer.close()
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise

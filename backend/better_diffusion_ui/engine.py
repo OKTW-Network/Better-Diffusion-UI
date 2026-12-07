@@ -351,25 +351,34 @@ def _generate(
         on_status("Preparing")
 
     previews = ThreadPoolExecutor(1, "preview") if decode is not None and on_preview is not None else None
-    pending: Future | None = None
+    pending: list[Future] = []
 
-    def publish(image: torch.Tensor, copied: torch.Event) -> None:
+    def publish(image: torch.Tensor, decoded: torch.Event) -> None:
         try:
-            while not copied.query():  # synchronize() spin-waits a whole CPU core (torch.Event ignores blocking=True)
+            while not decoded.query():  # synchronize() spin-waits a whole CPU core (torch.Event ignores blocking=True)
                 time.sleep(0.005)
+            if image.device.type != "cpu":
+                # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
+                # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
+                stream = torch.Stream(image.device)
+                stream.wait_event(decoded)
+                with stream:
+                    image = image.cpu()
             on_preview(preview.to_data_url(image))  # type: ignore[misc]
         except Exception:  # a broken preview must never fail the generation itself
             log.exception("preview failed")
 
     def on_latents(latents: torch.Tensor | None) -> None:
-        nonlocal pending
-        if previews is None or latents is None or (pending is not None and not pending.done()):
-            return  # previous preview still encoding: skip this step's instead of stalling the denoiser
+        pending[:] = [f for f in pending if not f.done()]
+        # The CPU runs a step ahead, so the last step's preview is usually still waiting for its decode on the GPU;
+        # skip only when two are in flight instead of queueing decodes faster than they publish
+        if previews is None or latents is None or len(pending) > 1:
+            return
         try:
-            image = decode(latents).to("cpu", non_blocking=True)  # type: ignore[misc]
-            copied = torch.Event(latents.device)
-            copied.record()
-            pending = previews.submit(publish, image, copied)
+            image = decode(latents)  # type: ignore[misc]
+            decoded = torch.Event(latents.device)
+            decoded.record()
+            pending.append(previews.submit(publish, image, decoded))
         except Exception:  # a broken preview must never fail the generation itself
             log.exception("preview failed")
 

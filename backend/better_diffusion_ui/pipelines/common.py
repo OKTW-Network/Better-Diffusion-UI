@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
 import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,6 +19,7 @@ from accelerate import init_empty_weights
 from diffusers import AutoencoderKLQwenImage
 from diffusers.hooks import apply_group_offloading
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
+from diffusers.utils.torch_utils import randn_tensor as _orig_randn_tensor
 from fastsafetensors import SafeTensorsFileLoader
 from PIL import Image
 from safetensors import safe_open
@@ -393,25 +396,124 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
                 mod.compile()
 
 
-def sync_device(device: str | torch.device | None) -> None:
-    """Block until queued GPU kernels on the target device have completed."""
-    if not device:
-        return
-    dev_type = torch.device(device).type
-    if dev_type == "cuda" and torch.cuda.is_available():
-        torch.cuda.synchronize()
-    elif dev_type == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
-        torch.xpu.synchronize()
+_COPY_STREAMS: dict[torch.device, torch.Stream] = {}
 
 
-def wait_device(device: str | torch.device | None) -> None:
-    """Sleep until queued GPU kernels have completed; synchronize() would spin a CPU core meanwhile."""
-    if not device or torch.device(device).type not in ("cuda", "xpu"):
+def to_device_unqueued(cpu: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """Copy a CPU tensor to `device` on an idle side stream: returns once copied, not after the queued compute.
+
+    Not a non_blocking copy from pinned memory: on Windows ROCm, events recorded while such a copy is in flight
+    occasionally lose the copy, and every step records one (StepPacer, previews, the pinned allocator's frees).
+    """
+    if (stream := _COPY_STREAMS.get(device)) is None:
+        stream = _COPY_STREAMS[device] = torch.Stream(device)
+    compute = torch.accelerator.current_stream(device)
+    with stream:
+        out = torch.empty_like(cpu, device=device)
+        out.copy_(cpu)
+    out.record_stream(compute)
+    return out
+
+
+def async_randn_tensor(
+    shape: tuple[int, ...] | list[int],
+    generator: list[torch.Generator] | torch.Generator | None = None,
+    device: str | torch.device | None = None,
+    dtype: torch.dtype | None = None,
+    layout: torch.layout | None = None,
+) -> torch.Tensor:
+    """Create random tensors asynchronously on device when using a CPU generator."""
+    if isinstance(generator, list) and len(generator) == 1:
+        generator = generator[0]
+    dev = torch.device(device) if device is not None else torch.device("cpu")
+    is_cpu_gen = (isinstance(generator, torch.Generator) and generator.device.type == "cpu") or (
+        isinstance(generator, list) and bool(generator) and generator[0].device.type == "cpu"
+    )
+    if (
+        is_cpu_gen
+        and dev.type in ("cuda", "xpu")
+        and torch.accelerator.is_available()
+        and layout in (None, torch.strided)
+    ):
+        if isinstance(generator, list):
+            per = (1, *shape[1:])
+            cpu = torch.cat(
+                [torch.randn(per, generator=g, device="cpu", dtype=dtype, layout=layout) for g in generator], 0
+            )
+        else:
+            cpu = torch.randn(shape, generator=generator, device="cpu", dtype=dtype, layout=layout)
+        return to_device_unqueued(cpu, dev)
+    return _orig_randn_tensor(shape, generator=generator, device=device, dtype=dtype, layout=layout)
+
+
+def enable_async_randn(scheduler: Any) -> None:
+    """Patch diffusers scheduler modules so CPU-generator noise transfers non-blocking."""
+    for cls in type(scheduler).__mro__:
+        mod = sys.modules.get(cls.__module__)
+        if getattr(mod, "randn_tensor", None) is _orig_randn_tensor:
+            mod.randn_tensor = async_randn_tensor
+
+
+def prepare_async_scheduler(scheduler: Any, device: str | torch.device | None) -> None:
+    """Keep `scheduler.step()` free of per-step GPU->CPU syncs while keeping `timesteps` on GPU for the denoiser."""
+    enable_async_randn(scheduler)
+    dev = torch.device(device) if device is not None else None
+    if dev is None or dev.type not in ("cuda", "xpu") or getattr(scheduler, "_async_prepared", False):
         return
-    done = torch.Event(torch.device(device))
-    done.record()
-    while not done.query():
+    scheduler._async_prepared = True
+
+    cpu_ts: torch.Tensor | None = None
+    call_idx = 0
+
+    def snapshot() -> None:
+        nonlocal cpu_ts, call_idx
+        ts = getattr(scheduler, "timesteps", None)
+        cpu_ts = ts.cpu() if isinstance(ts, torch.Tensor) and ts.device.type != "cpu" else None
+        call_idx = 0
+
+    snapshot()
+
+    orig_set = scheduler.set_timesteps
+
+    @wraps(orig_set)
+    def set_timesteps_wrap(*args: Any, **kwargs: Any) -> Any:
+        res = orig_set(*args, **kwargs)
+        snapshot()
+        return res
+
+    scheduler.set_timesteps = set_timesteps_wrap
+
+    orig_step = scheduler.step
+
+    @wraps(orig_step)
+    def async_step(*args: Any, **kwargs: Any) -> Any:
+        nonlocal call_idx
+        idx = call_idx
+        call_idx = idx + 1
+        if cpu_ts is None or idx >= len(cpu_ts):
+            return orig_step(*args, **kwargs)
+        cpu_t = cpu_ts[idx]
+        if len(args) >= 2 and isinstance(args[1], torch.Tensor) and args[1].device.type != "cpu":
+            args = (args[0], cpu_t, *args[2:])
+        elif isinstance(kwargs.get("timestep"), torch.Tensor) and kwargs["timestep"].device.type != "cpu":
+            kwargs = {**kwargs, "timestep": cpu_t}
+        gpu_ts = scheduler.timesteps
+        scheduler.timesteps = cpu_ts
+        try:
+            return orig_step(*args, **kwargs)
+        finally:
+            scheduler.timesteps = gpu_ts
+
+    scheduler.step = async_step
+
+
+def wait_event(event: torch.Event, cancelled: Callable[[], bool] | None = None) -> bool:
+    """Sleep until `event` completes without spinning a CPU core; False if cancelled early."""
+    while not event.query():
+        if cancelled is not None and cancelled():
+            return False
         time.sleep(0.001)
+    return True
 
 
 class StepTracker:
@@ -432,11 +534,17 @@ class StepTracker:
         self._completed = 0
         self._reported_total: int | None = None
 
+    def total_calls(self, scheduler: Any) -> int:
+        timesteps = getattr(scheduler, "timesteps", None)
+        if timesteps is not None and len(timesteps) > 0:
+            return len(timesteps)
+        order = max(1, int(getattr(scheduler, "order", 1) or 1))
+        return self.expected_steps * order
+
     def step_end(self, scheduler: Any) -> None:
         self._calls += 1
-        timesteps = getattr(scheduler, "timesteps", None)
         order = max(1, int(getattr(scheduler, "order", 1) or 1))
-        num_timesteps = len(timesteps) if timesteps is not None and len(timesteps) > 0 else self.expected_steps * order
+        num_timesteps = self.total_calls(scheduler)
         is_last = self._calls >= num_timesteps
         if order == 1:
             total = num_timesteps
@@ -458,6 +566,75 @@ class StepTracker:
                 self.on_status("Decoding image")
 
 
+_step_watcher = ThreadPoolExecutor(1, thread_name_prefix="step-watcher")
+
+
+class StepPacer:
+    """Keep the CPU at most one denoising step ahead of the GPU so the GPU stays fed.
+
+    A watcher thread reports each step once the GPU finishes it: offload hooks block the CPU through the whole next
+    step, so reporting from the CPU side would lag a step behind.
+    """
+
+    def __init__(
+        self,
+        expected_steps: int,
+        on_step: Callable[[int], None],
+        cancelled: Callable[[], bool],
+        *,
+        device: str | torch.device | None = None,
+        on_status: models.OnStatus | None = None,
+        on_total_steps: Callable[[int], None] | None = None,
+    ) -> None:
+        self.tracker = StepTracker(expected_steps, on_step, on_status=on_status, on_total_steps=on_total_steps)
+        self.cancelled = cancelled
+        dev = torch.device(device) if device is not None else None
+        self._device = dev if dev is not None and dev.type in ("cuda", "xpu") else None
+        self._queued = 0
+        self._pending: Future[bool] | None = None
+        self._closed = False
+
+    def _stopped(self) -> bool:
+        return self._closed or self.cancelled()
+
+    def _report(self, event: torch.Event, scheduler: Any) -> bool:
+        if not wait_event(event, self._stopped) or self._stopped():
+            return False
+        self.tracker.step_end(scheduler)
+        return True
+
+    def _finish_pending(self) -> bool:
+        if self._pending is None:
+            return True
+        pending, self._pending = self._pending, None
+        return pending.result()
+
+    def step_end(self, scheduler: Any) -> bool:
+        if self.cancelled():
+            return False
+        self._queued += 1
+        if self._device is None:
+            self.tracker.step_end(scheduler)
+            return True
+        done = torch.Event(self._device)
+        done.record()
+        if not self._finish_pending():
+            return False
+        self._pending = _step_watcher.submit(self._report, done, scheduler)
+        if self._queued >= self.tracker.total_calls(scheduler):
+            return self._finish_pending()
+        return True
+
+    def flush(self) -> bool:
+        return self._finish_pending()
+
+    def close(self) -> None:
+        """Drop an unreported step so no progress lands after the denoising loop has failed."""
+        self._closed = True
+        if self._pending is not None:
+            wait([self._pending])
+
+
 @contextmanager
 def track_scheduler_steps(
     scheduler: Any,
@@ -471,26 +648,32 @@ def track_scheduler_steps(
     on_latents: Callable[[torch.Tensor], None] | None = None,
 ):
     """Wrap scheduler.step to report normalized step progress, previews, and cancellation."""
+    prepare_async_scheduler(scheduler, device)
     orig_step = scheduler.step
-    tracker = StepTracker(expected_steps, on_step, on_status=on_status, on_total_steps=on_total_steps)
+    pacer = StepPacer(
+        expected_steps,
+        on_step,
+        cancelled,
+        device=device,
+        on_status=on_status,
+        on_total_steps=on_total_steps,
+    )
 
     def step_wrapper(*args, **kwargs):
         if cancelled():
             raise InterruptedError("cancelled")
-        wait_device(device)  # else the step's first GPU->CPU or pageable copy spin-waits for the whole model call
         result = orig_step(*args, **kwargs)
-        sync_device(device)
-        if cancelled():
-            raise InterruptedError("cancelled")
-        tracker.step_end(scheduler)
-        if on_latents is not None:
+        if on_latents is not None and not cancelled():
             on_latents(result[0])  # tuple or SchedulerOutput; both index to prev_sample
-        if cancelled():
+        if not pacer.step_end(scheduler) or cancelled():
             raise InterruptedError("cancelled")
         return result
 
     scheduler.step = step_wrapper
     try:
         yield
+        if not pacer.flush():
+            raise InterruptedError("cancelled")
     finally:
+        pacer.close()
         scheduler.step = orig_step

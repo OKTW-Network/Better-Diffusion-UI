@@ -24,3 +24,58 @@ def test_guidance_branches_in_one_forward_match_separate_forwards() -> None:
         )
 
     torch.testing.assert_close(batched, separate)
+
+
+def test_prefix_mask_fast_path_matches_boolean_mask_fallback() -> None:
+    torch.manual_seed(0)
+    model = MOSSImageTransformer(
+        dim=16, ffn_dim=32, num_heads=2, num_layers=2, text_dim=8, freq_dim=4, latent_channels=4
+    )
+    pipe = MOSSImagePipeline(model.eval(), MOSSImageScheduler())
+    latents = torch.randn(1, 4, 2, 2)
+    pos = torch.randn(1, 5, 8)
+    neg = torch.randn(1, 4, 8)
+    prefix_mask = torch.tensor([[True, True, True, False, False]])
+    neg_mask = torch.tensor([[True, True, False, False]])
+    non_prefix_pos = torch.cat([pos[:, :2], torch.zeros(1, 1, 8), pos[:, 2:3], pos[:, 3:4]], dim=1)
+    non_prefix_mask = torch.tensor([[True, True, False, True, False]])
+
+    seen: list[list[int] | None] = []
+    orig_forward = model.forward
+
+    def spy_forward(*args, **kwargs):
+        seen.append(kwargs.get("text_lengths"))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = spy_forward
+    fast_out = pipe(
+        latents=latents.clone(),
+        prompt_embeds=pos,
+        prompt_attention_mask=prefix_mask,
+        negative_prompt_embeds=neg,
+        negative_prompt_attention_mask=neg_mask,
+        height=32,
+        width=32,
+        num_inference_steps=2,
+        guidance_scale=3.0,
+        uncond_skip_layers=[1],
+        output_type="latent",
+        return_dict=False,
+    )[0]
+    fallback_out = pipe(
+        latents=latents.clone(),
+        prompt_embeds=non_prefix_pos,
+        prompt_attention_mask=non_prefix_mask,
+        negative_prompt_embeds=neg,
+        negative_prompt_attention_mask=neg_mask,
+        height=32,
+        width=32,
+        num_inference_steps=2,
+        guidance_scale=3.0,
+        uncond_skip_layers=[1],
+        output_type="latent",
+        return_dict=False,
+    )[0]
+
+    assert seen == [[3, 2], [3, 2], None, None]
+    torch.testing.assert_close(fast_out, fallback_out)

@@ -149,6 +149,7 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         self.llm_adapter = AnimaTextConditioner()
         self.anima_v2_connector = SemanticConnector()
         self.prompts: list[dict[str, Any]] = []
+        self._prompt_slots: list[tuple[torch.Tensor, list[int]]] = []
         # The positive prompt's Qwen3.5 states, set by the runner; _BindSemanticStep attaches them to `prompts`
         self.semantic: list[torch.Tensor] = []
 
@@ -157,7 +158,9 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         index = len(self.prompts)
         self.prompts.append(native)
         source = native["source"]
-        return torch.full((source.shape[0], 1, 1), index, dtype=source.dtype, device=source.device)
+        slot = torch.full((source.shape[0], 1, 1), index, dtype=source.dtype, device=source.device)
+        self._prompt_slots.append((slot, [index] * source.shape[0]))
+        return slot
 
     def condition(self, prompt: dict[str, Any], timesteps: torch.Tensor) -> torch.Tensor:
         adapter, conn = self.llm_adapter, self.anima_v2_connector
@@ -206,7 +209,9 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
     @torch.compiler.disable
     def context(self, timestep: torch.Tensor, prompt_index: torch.Tensor) -> torch.Tensor:
         timesteps = timestep.reshape(timestep.shape[0], -1)[:, 0]
-        rows = prompt_index[:, 0, 0].long().tolist()
+        rows = next((r for slot, r in self._prompt_slots if prompt_index is slot), None)
+        if rows is None:
+            rows = prompt_index[:, 0, 0].long().tolist()
         context = torch.cat([self.condition(self.prompts[i], timesteps[r : r + 1]) for r, i in enumerate(rows)])
         return context.to(prompt_index.dtype)
 
@@ -248,7 +253,12 @@ class _BindSemanticStep(AnimaTextConditioningStep):
     def __call__(self, components: Any, state: PipelineState) -> tuple[Any, PipelineState]:
         components, state = super().__call__(components, state)
         transformer = components.transformer
-        transformer.prompts[int(state.get("prompt_embeds")[0, 0, 0])]["semantic"] = transformer.semantic
+        for key in ("prompt_embeds", "negative_prompt_embeds"):
+            if (slot := state.get(key)) is not None and not any(slot is s for s, _ in transformer._prompt_slots):
+                transformer._prompt_slots.append((slot, slot[:, 0, 0].long().tolist()))
+        pos_slot = state.get("prompt_embeds")
+        pos_rows = next(r for slot, r in transformer._prompt_slots if slot is pos_slot)
+        transformer.prompts[pos_rows[0]]["semantic"] = transformer.semantic
         return components, state
 
 
@@ -324,7 +334,7 @@ class Anima38Runner(anima.AnimaRunner):
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
     ) -> tuple[Image.Image, str]:
         transformer = self.pipe.transformer
-        transformer.prompts = []
+        transformer.prompts, transformer._prompt_slots = [], []
         try:
             try:
                 with torch.inference_mode():
@@ -335,7 +345,7 @@ class Anima38Runner(anima.AnimaRunner):
                 raise
             return super().generate(p, on_step, cancelled, **kwargs)
         finally:
-            transformer.prompts, transformer.semantic = [], []
+            transformer.prompts, transformer.semantic, transformer._prompt_slots = [], [], []
 
 
 def load(
