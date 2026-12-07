@@ -269,8 +269,8 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "MODELS", tmp_path)
     monkeypatch.setattr(engine, "_pipe", None)
     monkeypatch.setattr(engine, "_loaded_key", None)
-    monkeypatch.setattr(engine, "_device", lambda: "cuda")
-    monkeypatch.setattr(engine, "_dtype", lambda: torch.float16)
+    monkeypatch.setattr(engine, "_device", lambda _s=None: "cuda")
+    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float16)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(engine, "_xpu_available", lambda: False)
 
@@ -330,9 +330,9 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     settings.save(settings.SystemSettings(cpu_offload="model", quant_matmul=True))
     assert engine._load(params) is third  # quant matmul alone is ignored without torch.compile
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
-    monkeypatch.setattr(engine, "_triton_available", lambda: False)
+    monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
     assert engine._load(params) is third and compiled == []  # no Triton: compile settings are ignored
-    monkeypatch.setattr(engine, "_triton_available", lambda: True)
+    monkeypatch.setattr(engine, "_triton_available", lambda _s=None: True)
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
     fourth = engine._load(params)
     assert fourth is not third
@@ -407,7 +407,7 @@ def test_generate_runs_on_loaded_gpu_with_tunable_op(monkeypatch):
 
     runner = SimpleNamespace(pipe=None, device="cuda:0", generate=run)
     monkeypatch.setattr(engine, "_load", lambda p, **_kw: runner)
-    monkeypatch.setattr(engine, "_device", lambda: "cuda:1")  # GPU setting changed while the model loaded
+    monkeypatch.setattr(engine, "_device", lambda _s=None: "cuda:1")  # GPU setting changed while the model loaded
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True, cpu_rng=False))
     monkeypatch.setattr(
@@ -1233,3 +1233,97 @@ def test_triton_falls_back_to_tinycc_only_without_msvc(monkeypatch, tmp_path):
     msvc[0] = None
     assert main.use_tinycc_without_msvc() == str(tcc)
     assert os.environ["CC"] == str(tcc)
+
+
+@pytest.mark.parametrize(("shift", "steps"), [(5.0, 150), (10.0, 100)])
+def test_flow_ersde_beta_high_shift_and_steps_stays_finite(shift: float, steps: int):
+    sched = schedulers.make_shifted_flow_scheduler("ER SDE", "Beta", shift, torch.Generator().manual_seed(0))
+    sched.set_timesteps(steps)
+    latents = torch.randn(1, 4, 8, 8, generator=torch.Generator().manual_seed(0))
+    for t in sched.timesteps:
+        latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
+    assert torch.isfinite(latents).all()
+
+
+def test_generate_snapshots_settings_before_download(monkeypatch):
+    found = [
+        engine.GpuInfo(index=0, name="gpu0", memory=8 << 30, integrated=False, bf16=False),
+        engine.GpuInfo(index=1, name="gpu1", memory=16 << 30, integrated=False, bf16=True),
+    ]
+    current_idx = [0]
+    seen: dict[str, object] = {}
+
+    monkeypatch.setattr(engine, "gpus", lambda: found)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=current_idx[0]))
+    monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
+    monkeypatch.setattr(engine, "free_memory", lambda: None)
+    monkeypatch.setattr(engine, "_pipe", None)
+    monkeypatch.setattr(engine, "_loaded_key", None)
+    monkeypatch.setattr(models, "resolve_components", lambda *_a, **_k: {})
+    monkeypatch.setattr(model_downloads, "ensure_config", lambda *_a, **_k: None)
+
+    def fake_ensure_components(*_a, **_k):
+        current_idx[0] = 1  # user changes GPU during model download
+        return {}
+
+    class FakeRunner:
+        def __init__(self, device: str):
+            self.pipe = SimpleNamespace()
+            self.device = device
+
+        def generate(self, p, on_step, cancelled, **_kw):
+            return Image.new("RGB", (8, 8)), "Euler"
+
+    def fake_load_pipeline(_arch, _paths, _cfg, dtype, device, **_kw):
+        seen["load_dtype"] = dtype
+        seen["load_device"] = device
+        return FakeRunner(device)
+
+    monkeypatch.setattr(model_downloads, "ensure_components", fake_ensure_components)
+    monkeypatch.setattr(pipelines, "load_pipeline", fake_load_pipeline)
+    monkeypatch.setattr(
+        engine.preview,
+        "decoder",
+        lambda _arch, dev, dt, _status=None: seen.update({"preview_device": dev, "preview_dtype": dt}) or None,
+    )
+
+    p = engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1)
+    engine.generate(p, lambda _: None, lambda: False, on_preview=lambda _: None)
+
+    assert seen == {
+        "load_dtype": torch.float16,
+        "load_device": "cuda:0",
+        "preview_device": "cuda:0",
+        "preview_dtype": torch.float16,
+    }
+
+
+def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
+    class FakeRunner:
+        pipe = SimpleNamespace()
+        device = "cpu"
+
+        def generate(self, p, on_step, cancelled, on_latents=None, **_kw):
+            on_latents(torch.zeros(1, 4, 8, 8))
+            return Image.new("RGB", (8, 8)), "Euler"
+
+    monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
+    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float32)
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
+    monkeypatch.setattr(
+        engine.preview, "decoder", lambda *_a, **_k: lambda _latents: (_ for _ in ()).throw(RuntimeError("oom"))
+    )
+
+    img, sampler = engine._generate(
+        engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
+        lambda _: None,
+        lambda: False,
+        None,
+        None,
+        lambda _url: None,
+        None,
+    )
+    assert img.size == (8, 8) and sampler == "Euler"
+    assert "preview failed" in caplog.text

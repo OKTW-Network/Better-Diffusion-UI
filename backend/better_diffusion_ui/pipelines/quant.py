@@ -269,8 +269,15 @@ class QuantLinear(torch.nn.Linear):
         # _int_mm needs more than 16 rows; tiny inputs such as timestep embeddings stay on the dense path
         if not self.quant_matmul or x.numel() // self.in_features <= 16:
             return F.linear(x, self.weight, self.bias)
-        w, scale, rotation = _decode(self.format, self.conf, self._tensors())
         rows = x.reshape(-1, self.in_features)
+        if self._fp8:
+            w = None
+            scale = getattr(self, "weight_scale", None)
+            rotation = (
+                int(_option(self.conf, "convrot_groupsize", 256)) if _option(self.conf, "convrot", False) else None
+            )
+        else:
+            w, scale, rotation = _decode(self.format, self.conf, self._tensors())
         if rotation:  # W = W' @ H per group and H is symmetric, so x @ W.T == (x @ H) @ W'.T
             rows = (
                 rows.view(-1, self.in_features // rotation, rotation) @ _hadamard(rotation, x.device, x.dtype)
@@ -294,6 +301,14 @@ class QuantLinear(torch.nn.Linear):
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, format={self.format}"
+
+
+def wrap_unscaled_fp8(key: str, tensor: Any) -> Any:
+    """Wrap an unscaled 2D FP8 weight in QuantWeight so it stays 1 byte per element in memory."""
+    if isinstance(tensor, torch.Tensor) and tensor.dtype in _FP8.values() and tensor.dim() == 2:
+        fmt = str(tensor.dtype).removeprefix("torch.")
+        return QuantWeight(key.removesuffix(".weight"), {"format": fmt}, {"weight": tensor})
+    return tensor
 
 
 def group_quantized_layers(state_dict: dict[str, torch.Tensor], metadata: dict[str, str]) -> dict[str, Any]:

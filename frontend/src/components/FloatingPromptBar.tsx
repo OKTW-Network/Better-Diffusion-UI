@@ -34,6 +34,7 @@ export function FloatingPromptBar({
   error,
   onDismissError,
   onGenerate,
+  submitting,
   cancelling,
   onCancel,
   highlightField,
@@ -50,7 +51,7 @@ export function FloatingPromptBar({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      if (!busy) onGenerate()
+      if (!busy && !submitting) onGenerate()
     }
   }
 
@@ -62,6 +63,9 @@ export function FloatingPromptBar({
   } else if (busy) {
     actionLabel = 'Cancel'
     actionIcon = <Square className="size-3.5 fill-current" />
+  } else if (submitting) {
+    actionLabel = 'Starting'
+    actionIcon = <Loader2 className="size-3.5 animate-spin" />
   }
 
   const renderActionButton = (inline: boolean) => (
@@ -69,7 +73,7 @@ export function FloatingPromptBar({
       type="button"
       variant={busy ? 'destructive' : 'default'}
       onClick={busy ? onCancel : onGenerate}
-      disabled={cancelling}
+      disabled={cancelling || submitting}
       aria-label={actionLabel}
       className={cn(
         'shrink-0 gap-1.5',

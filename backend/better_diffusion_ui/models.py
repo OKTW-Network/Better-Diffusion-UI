@@ -547,7 +547,9 @@ def shard_paths(path: Path) -> list[Path]:
     if not m:
         return [path]
     prefix, count = m.group(1), int(m.group(3))
-    return [path.with_name(f"{prefix}-{k:05d}-of-{count:05d}.safetensors") for k in range(1, count + 1)]
+    if count < 1:
+        return [path]
+    return [path.with_name(f"{prefix}-{k:05d}-of-{count:05d}{path.suffix}") for k in range(1, count + 1)]
 
 
 def component_ready(path: Path) -> bool:

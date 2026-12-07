@@ -133,8 +133,6 @@ def _create_zip(stage_dir: Path, zip_path: Path) -> None:
     tmp_zip = zip_path.with_suffix(".zip.tmp")
     if tmp_zip.exists():
         tmp_zip.unlink()
-    if zip_path.exists():
-        zip_path.unlink()
 
     base_parent = stage_dir.parent
     with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:

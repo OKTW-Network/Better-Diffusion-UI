@@ -286,9 +286,7 @@ def adapt_qwen35_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
         # norm.* here is the old v1 adapter's projection head (or a full model's final norm), unused by v2
         if key.startswith(("norm.", "lm_head.", *dropped)):
             continue
-        if isinstance(tensor, torch.Tensor) and tensor.dtype == torch.float8_e4m3fn and tensor.dim() == 2:
-            tensor = quant.QuantWeight(key.removesuffix(".weight"), {"format": "float8_e4m3fn"}, {"weight": tensor})
-        adapted[key] = tensor
+        adapted[key] = quant.wrap_unscaled_fp8(key, tensor)
     return adapted
 
 
@@ -326,10 +324,15 @@ class Anima38Runner(anima.AnimaRunner):
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
     ) -> tuple[Image.Image, str]:
         transformer = self.pipe.transformer
-        with torch.inference_mode():
-            transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, p.prompt, self.device)
         transformer.prompts = []
         try:
+            try:
+                with torch.inference_mode():
+                    transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, p.prompt, self.device)
+            except BaseException:
+                for hook in self._offload_hooks:
+                    hook.offload()
+                raise
             return super().generate(p, on_step, cancelled, **kwargs)
         finally:
             transformer.prompts, transformer.semantic = [], []

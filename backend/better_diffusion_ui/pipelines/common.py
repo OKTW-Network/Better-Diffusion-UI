@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 import weakref
@@ -25,6 +26,7 @@ from . import quant
 
 log = logging.getLogger(__name__)
 _STREAMED: weakref.WeakSet[torch.nn.Module] = weakref.WeakSet()  # blocks offloaded by stream_blocks
+_STREAM_RESETTERS: weakref.WeakKeyDictionary[torch.nn.Module, Callable[[], None]] = weakref.WeakKeyDictionary()
 
 
 class PipelineRunner(Protocol):
@@ -45,6 +47,21 @@ class PipelineRunner(Protocol):
     ) -> tuple[Image.Image, str]: ...
 
 
+def _merge_metadata(dst: dict[str, str], src: dict[str, str] | None) -> None:
+    if not src:
+        return
+    for key, val in src.items():
+        if key == "_quantization_metadata" and key in dst:
+            a, b = json.loads(dst[key]), json.loads(val)
+            dst[key] = json.dumps({**a, **b, "layers": {**a.get("layers", {}), **b.get("layers", {})}})
+        elif key == "unsloth_metadata" and key in dst:
+            a, b = json.loads(dst[key]), json.loads(val)
+            fqns = list(dict.fromkeys([*a.get("activation_rotation_fqns", ()), *b.get("activation_rotation_fqns", ())]))
+            dst[key] = json.dumps({**a, **b, "activation_rotation_fqns": fqns})
+        else:
+            dst[key] = val
+
+
 def load_safetensors(path: Path) -> dict[str, Any]:
     """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
@@ -63,13 +80,13 @@ def load_safetensors(path: Path) -> dict[str, Any]:
             finally:
                 buffer.close()
             for meta, _ in loader.meta.values():
-                metadata.update(meta.metadata or {})
+                _merge_metadata(metadata, meta.metadata)
         finally:
             loader.close()
     else:
         for shard in shards:
             with safe_open(shard, "pt", device="cpu") as f:
-                metadata.update(f.metadata() or {})
+                _merge_metadata(metadata, f.metadata())
                 state_dict.update({k: f.get_tensor(k) for k in f.keys()})  # noqa: SIM118
     return quant.group_quantized_layers(state_dict, metadata)
 
@@ -306,6 +323,21 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     for index, block in enumerate(blocks):
         block.register_forward_pre_hook(partial(before, index))
         block.register_forward_hook(partial(after, index))
+
+    def reset() -> None:
+        for index in list(loaded):
+            for tensor, cpu in offloaded[index].items():
+                tensor.data = cpu
+        loaded.clear()
+        finished.clear()
+
+    _STREAM_RESETTERS[blocks[0]] = reset
+
+
+def reset_streamed_blocks() -> None:
+    """Restore any streamed blocks left on GPU after an interrupted or failed forward back to CPU."""
+    for reset in list(_STREAM_RESETTERS.values()):
+        reset()
 
 
 def set_vae_tiling(vae: Any, tile: int | None) -> None:

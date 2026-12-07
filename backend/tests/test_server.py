@@ -1,3 +1,5 @@
+import os
+import stat
 from types import SimpleNamespace
 
 import pytest
@@ -52,3 +54,19 @@ def test_cancel_aborts_xet_download_only_for_running_job(monkeypatch):
     assert queued.cancel and aborts == []
     client.delete("/api/jobs/r")
     assert running.cancel and running.status == "running" and len(aborts) == 1
+
+
+def test_auth_token_creates_and_reloads_file(tmp_path, monkeypatch):
+    monkeypatch.undo()  # undo the autouse fixed_token fixture to test the real auth.token()
+    token_path = tmp_path / "token"
+    monkeypatch.setattr(auth, "TOKEN_PATH", token_path)
+    auth.token.cache_clear()
+    try:
+        t1 = auth.token()
+        assert len(t1) >= 16 and token_path.read_text(encoding="utf-8").strip() == t1
+        if os.name != "nt":
+            assert stat.S_IMODE(token_path.stat().st_mode) == 0o600
+        auth.token.cache_clear()
+        assert auth.token() == t1
+    finally:
+        auth.token.cache_clear()

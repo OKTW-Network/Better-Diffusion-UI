@@ -55,10 +55,11 @@ class GpuInfo(BaseModel):
     bf16: bool = Field(description="native bf16; without it models run in fp16")
 
 
-def gpus() -> list[GpuInfo]:
+@functools.cache
+def _gpus() -> tuple[GpuInfo, ...]:
     accel = torch.cuda if torch.cuda.is_available() else torch.xpu if _xpu_available() else None
     if accel is None:
-        return []
+        return ()
     out = []
     for i in range(accel.device_count()):
         p = accel.get_device_properties(i)
@@ -66,21 +67,25 @@ def gpus() -> list[GpuInfo]:
             bf16 = accel.is_bf16_supported(including_emulation=False)
         integrated = bool(getattr(p, "is_integrated", False))
         out.append(GpuInfo(index=i, name=p.name, memory=p.total_memory, integrated=integrated, bf16=bf16))
-    return out
+    return tuple(out)
 
 
-def _device_index() -> int | None:
+def gpus() -> list[GpuInfo]:
+    return list(_gpus())
+
+
+def _device_index(s: settings.SystemSettings | None = None) -> int | None:
     """The configured GPU, or the discrete GPU with the most memory (APU / iGPU may enumerate first)."""
     found = gpus()
     if not found:
         return None
-    wanted = settings.load().device_index
+    wanted = (settings.load() if s is None else s).device_index
     if wanted is not None and wanted < len(found):
         return wanted
     return max(found, key=lambda g: (not g.integrated, g.memory)).index
 
 
-def _device() -> str:
+def _device(s: settings.SystemSettings | None = None) -> str:
     # NVIDIA CUDA and AMD ROCm builds share "cuda"; Intel builds use "xpu"
     if torch.cuda.is_available():
         kind = "cuda"
@@ -88,15 +93,15 @@ def _device() -> str:
         kind = "xpu"
     else:
         kind = "cuda"
-    index = _device_index()
-    return kind if index is None else f"{kind}:{index}"
+    idx = _device_index(s)
+    return kind if idx is None else f"{kind}:{idx}"
 
 
-def _dtype() -> torch.dtype:
+def _dtype(s: settings.SystemSettings | None = None) -> torch.dtype:
     # bf16 avoids SDXL VAE fp16 overflow and matches Flux; fall back to fp16 on GPUs without native bf16
     # (e.g. NVIDIA Turing / RTX 20 / GTX 16, where diffusers auto-upcasts SDXL's VAE via force_upcast)
-    index = _device_index()
-    return torch.float16 if index is not None and not gpus()[index].bf16 else torch.bfloat16
+    idx = _device_index(s)
+    return torch.float16 if idx is not None and not gpus()[idx].bf16 else torch.bfloat16
 
 
 class GenerateParams(models.SamplingOptions):
@@ -192,8 +197,9 @@ _loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, 
 
 
 def device_info() -> DeviceInfo:
+    s = settings.load()
     found = gpus()
-    index = _device_index()
+    index = _device_index(s)
     return DeviceInfo(
         torch=torch.__version__,
         cuda=torch.version.cuda,
@@ -202,15 +208,15 @@ def device_info() -> DeviceInfo:
         gpu=found[index].name if index is not None else None,
         device_index=index,
         gpus=found,
-        triton=_triton_available(),
+        triton=_triton_available(s),
     )
 
 
-def _triton_available() -> bool:
+def _triton_available(s: settings.SystemSettings | None = None) -> bool:
     # not installed (--no-triton) stays silent; every other failure is logged by the test kernel
     if importlib.util.find_spec("triton") is None or not torch.accelerator.is_available():
         return False
-    return _triton_works(_device())
+    return _triton_works(_device(s))
 
 
 @functools.cache
@@ -247,15 +253,18 @@ def _load(
     on_status: models.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
+    *,
+    s: settings.SystemSettings | None = None,
 ):
     global _pipe, _loaded_key
     arch = models.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
-    device = _device()
-    s = settings.load()
+    s = settings.load() if s is None else s
+    device = _device(s)
+    dtype = _dtype(s)
     loras = [(models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras]
     offload = s.cpu_offload
-    compile_ = s.torch_compile and _triton_available()
+    compile_ = s.torch_compile and _triton_available(s)
     quant_matmul = compile_ and s.quant_matmul
     cache_key = (
         p.architecture,
@@ -292,9 +301,7 @@ def _load(
         suffix = f" (CPU offload: {offload})" if offload != "off" else ""
         suffix += " (torch.compile, INT8/FP8 matmul)" if quant_matmul else " (torch.compile)" if compile_ else ""
         on_status(f"Loading {arch.label}{suffix}")
-    pipe = pipelines.load_pipeline(
-        p.architecture, paths, config_dir, _dtype(), device, cpu_offload=offload, loras=loras
-    )
+    pipe = pipelines.load_pipeline(p.architecture, paths, config_dir, dtype, device, cpu_offload=offload, loras=loras)
     if compile_:
         pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
@@ -311,9 +318,10 @@ def generate(
     on_progress: Callable[[float | None], None] | None = None,
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
+    s = settings.load()
     # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device
-    with torch.accelerator.device_index(_device_index()):
-        return _generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress)
+    with torch.accelerator.device_index(_device_index(s)):
+        return _generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress, s=s)
 
 
 def _generate(
@@ -324,17 +332,19 @@ def _generate(
     on_total_steps: Callable[[int], None] | None,
     on_preview: Callable[[str], None] | None,
     on_progress: Callable[[float | None], None] | None,
+    *,
+    s: settings.SystemSettings | None = None,
 ) -> tuple[Image.Image, str]:
-    pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress)
+    s = settings.load() if s is None else s
+    pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress, s=s)
     if cancelled():
         raise InterruptedError("cancelled")
     device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
     if p.loras:
         pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
-    s = settings.load()
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
-    decode = preview.decoder(p.architecture, device, _dtype(), on_status) if on_preview else None
+    decode = preview.decoder(p.architecture, device, _dtype(s), on_status) if on_preview else None
     if on_status:
         on_status("Preparing")
 
@@ -353,10 +363,13 @@ def _generate(
         nonlocal pending
         if previews is None or latents is None or (pending is not None and not pending.done()):
             return  # previous preview still encoding: skip this step's instead of stalling the denoiser
-        image = decode(latents).to("cpu", non_blocking=True)  # type: ignore[misc]
-        copied = torch.Event(latents.device)
-        copied.record()
-        pending = previews.submit(publish, image, copied)
+        try:
+            image = decode(latents).to("cpu", non_blocking=True)  # type: ignore[misc]
+            copied = torch.Event(latents.device)
+            copied.record()
+            pending = previews.submit(publish, image, copied)
+        except Exception:  # a broken preview must never fail the generation itself
+            log.exception("preview failed")
 
     try:
         with (
@@ -376,6 +389,7 @@ def _generate(
     finally:
         if previews is not None:
             previews.shutdown()  # jobs clears job.preview after we return; don't let a late preview land after that
+        pipelines.common.reset_streamed_blocks()
 
 
 @contextlib.contextmanager

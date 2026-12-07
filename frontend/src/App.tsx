@@ -236,6 +236,7 @@ export default function App() {
   const [initialSession] = useState(loadSessionState)
   const [params, setParams] = useState<GenerateParams>(initialSession.params)
   const [job, setJob] = useState<Job | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
@@ -251,6 +252,7 @@ export default function App() {
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
   const [mobileToast, setMobileToast] = useState<string | null>(null)
 
+  const submittingRef = useRef(false)
   const feedbackTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
@@ -558,6 +560,7 @@ export default function App() {
   }
 
   async function generate() {
+    if (busy || submittingRef.current) return
     if (!params.prompt.trim()) {
       if (promptMode === 'collapsed') setPromptMode('default')
       setSubmitError('Please enter a prompt first')
@@ -588,10 +591,15 @@ export default function App() {
       seed: params.seed == null ? null : String(params.seed),
     }
     setParams(sanitized)
+    submittingRef.current = true
+    setSubmitting(true)
     try {
       setJob(await createJob(sanitized))
     } catch (e) {
       setSubmitError(String(e))
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
   }
 
@@ -774,6 +782,7 @@ export default function App() {
             if (job?.status === 'error') setJob(null)
           },
           onGenerate: generate,
+          submitting,
           cancelling,
           onCancel: () => {
             if (!job || cancelling) return

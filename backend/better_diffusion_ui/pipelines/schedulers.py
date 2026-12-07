@@ -76,17 +76,17 @@ class ERSDEMixin:
             r_alphas = (alphas[i + 1] / alphas[i]).item()
             alpha_next = alphas[i + 1].item()
             x = r_alphas * r_fn * x + alpha_next * (1 - r_fn) * x0
-            if self._old_x0 is not None:
+            if self._old_x0 is not None and (dl1 := (lambdas[i] - lambdas[i - 1]).item()) != 0:
                 width = lambdas[i] - lambdas[i + 1]
                 points = torch.arange(_ER_INTEGRATION_POINTS, dtype=torch.float64) / _ER_INTEGRATION_POINTS
                 lambda_indices = lambdas[i + 1] + points * width
                 weights = width / _ER_INTEGRATION_POINTS / _er_noise_scaler(lambda_indices)
                 s_int = weights.sum()
-                d_x0 = (x0 - self._old_x0) / (lambdas[i] - lambdas[i - 1]).item()
+                d_x0 = (x0 - self._old_x0) / dl1
                 x = x + alpha_next * (lambdas[i + 1] - lambdas[i] + s_int * fn_next).item() * d_x0
-                if self._old_d_x0 is not None:
+                if self._old_d_x0 is not None and (dl2 := (lambdas[i] - lambdas[i - 2]).item()) != 0:
                     s_d_int = ((lambda_indices - lambdas[i]) * weights).sum()
-                    dd_x0 = 2 * (d_x0 - self._old_d_x0) / (lambdas[i] - lambdas[i - 2]).item()
+                    dd_x0 = 2 * (d_x0 - self._old_d_x0) / dl2
                     x = x + alpha_next * ((lambdas[i + 1] - lambdas[i]) ** 2 / 2 + s_d_int * fn_next).item() * dd_x0
                 self._old_d_x0 = d_x0
             noise = randn_tensor(x.shape, generator=generator or self.generator, device=x.device, dtype=x.dtype)
@@ -102,7 +102,7 @@ class FlowMatchERSDEScheduler(ERSDEMixin, FlowMatchEulerDiscreteScheduler):
 
     def er_alphas_lambdas(self, sigmas: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # lambda = sigma / (1 - sigma) is infinite at sigma=1
-        sigmas = sigmas.clamp(max=1 - 1e-4)
+        sigmas = sigmas.clamp(max=1 - 1e-6)
         return 1 - sigmas, sigmas / (1 - sigmas)
 
     def er_denoised(self, model_output: torch.Tensor, sample: torch.Tensor, sigma: float) -> torch.Tensor:

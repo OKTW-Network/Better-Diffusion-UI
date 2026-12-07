@@ -45,6 +45,17 @@ def test_catalog_lists_only_visible_safetensors(model_root):
     assert cat.files["anima/transformer"] == []
     assert cat.files["anima/text_encoder"] == []
 
+    # Uppercase .SAFETENSORS shards preserve their suffix, and 00000 shard counts never report ready
+    upper = ckpt / "upper"
+    upper.mkdir()
+    for k in (1, 2):
+        (upper / f"model-{k:05d}-of-00002.SAFETENSORS").write_bytes(b"ok")
+    assert models.component_ready(upper)
+    assert "upper" in models.catalog().files["sdxl/checkpoint"]
+    bad_count = ckpt / "model-00001-of-00000.safetensors"
+    assert models.shard_paths(bad_count) == [bad_count]
+    assert not models.component_ready(bad_count)
+
 
 def test_rejects_unsafe_paths_and_invalid_params():
     for bad_path in (

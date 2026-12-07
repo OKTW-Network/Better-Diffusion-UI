@@ -14,6 +14,7 @@ from better_diffusion_ui.pipelines.common import (
     instantiate_and_load,
     load_safetensors,
     pin_packed,
+    reset_streamed_blocks,
     stream_blocks,
 )
 from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
@@ -191,3 +192,88 @@ def test_group_offload_leaves_streamed_blocks_to_stream_blocks_in_order() -> Non
         assert list(inner) == blocks
         assert not any(hasattr(b, "_diffusers_hook") for b in blocks)
         torch.testing.assert_close(model(x), expected)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_load_safetensors_merges_sharded_quant_metadata(tmp_path, monkeypatch, fast) -> None:
+    import json
+
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.save(settings.SystemSettings(fast_safetensors=fast))
+    save_file(
+        {
+            "a._weight_qdata": torch.randint(-127, 128, (4, 16), dtype=torch.int8),
+            "a._weight_scale": torch.ones(4, 1),
+        },
+        tmp_path / "m-00001-of-00002.safetensors",
+        metadata={
+            "a.weight": json.dumps({"_type": "Int8Tensor"}),
+            "unsloth_metadata": json.dumps(
+                {
+                    "activation_rotation": "convrot_hadamard_v1",
+                    "activation_rotation_group": 16,
+                    "activation_rotation_fqns": ["a"],
+                }
+            ),
+            "_quantization_metadata": json.dumps({"layers": {"p": {"format": "float8_e4m3fn"}}}),
+        },
+    )
+    save_file(
+        {
+            "p.weight": torch.randn(4, 4).to(torch.float8_e4m3fn),
+            "p.weight_scale": torch.ones(()),
+            "q.weight": torch.randn(4, 4).to(torch.float8_e4m3fn),
+            "q.weight_scale": torch.ones(()),
+            "b._weight_qdata": torch.randint(-127, 128, (4, 16), dtype=torch.int8),
+            "b._weight_scale": torch.ones(4, 1),
+        },
+        tmp_path / "m-00002-of-00002.safetensors",
+        metadata={
+            "b.weight": json.dumps({"_type": "Int8Tensor"}),
+            "unsloth_metadata": json.dumps(
+                {
+                    "activation_rotation": "convrot_hadamard_v1",
+                    "activation_rotation_group": 16,
+                    "activation_rotation_fqns": ["b"],
+                }
+            ),
+            "_quantization_metadata": json.dumps({"layers": {"q": {"format": "float8_e4m3fn"}}}),
+        },
+    )
+
+    loaded = load_safetensors(tmp_path / "m-00001-of-00002.safetensors")
+    for key in ("a.weight", "b.weight", "p.weight", "q.weight"):
+        assert isinstance(loaded[key], QuantWeight), key
+    assert loaded["a.weight"].conf.get("convrot") is True
+    assert loaded["b.weight"].conf.get("convrot") is True
+
+
+def test_reset_streamed_blocks_restores_cpu_weights_after_error(monkeypatch) -> None:
+    class _BoomBlock(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.linear = torch.nn.Linear(4, 4)
+            self.fail = True
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            if self.fail:
+                self.linear.weight.data = torch.ones_like(self.linear.weight)
+                raise RuntimeError("oom")
+            return self.linear(x)
+
+    monkeypatch.setattr(torch.Tensor, "record_stream", lambda self, _stream: None)
+    block = _BoomBlock()
+    orig_ptr = block.linear.weight.untyped_storage().data_ptr()
+    orig_values = block.linear.weight.detach().clone()
+    stream_blocks([block], torch.device("cpu"), prefetch=False)
+
+    with pytest.raises(RuntimeError, match="oom"):
+        block(torch.zeros(1, 4))
+    assert block.linear.weight.untyped_storage().data_ptr() != orig_ptr
+
+    reset_streamed_blocks()
+    assert block.linear.weight.untyped_storage().data_ptr() == orig_ptr
+    assert torch.equal(block.linear.weight, orig_values)
+
+    block.fail = False
+    assert block(torch.zeros(1, 4)).shape == (1, 4)

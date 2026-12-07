@@ -238,3 +238,18 @@ def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
 
     assert [p.shape for p in parts] == [torch.Size((N // 2, K))] * 2
     torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), qw.dequantize())
+
+
+def test_fp8_quant_matmul_skips_decode(monkeypatch) -> None:
+    qw = quant.QuantWeight(
+        "fp8",
+        {"format": "float8_e4m3fn"},
+        {"weight": torch.randn(16, 16).to(torch.float8_e4m3fn), "weight_scale": torch.ones(16, 1)},
+    )
+    layer = QuantLinear(qw, torch.float32, None)
+    monkeypatch.setattr(quant, "_fp8_mm", lambda a, b: a.float() @ b.float().t())
+    enable_quant_matmul(layer, "cpu")
+    assert layer.quant_matmul
+    monkeypatch.setattr(quant, "_decode", lambda *a, **k: pytest.fail("_decode called on FP8 quant_matmul"))
+    y = layer(torch.randn(32, 16))
+    assert y.shape == (32, 16)

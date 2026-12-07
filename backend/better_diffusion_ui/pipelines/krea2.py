@@ -42,20 +42,13 @@ def shift_for(arch: str, width: int, height: int) -> float:
     return math.exp(calculate_shift(seq_len, _BASE_SEQ_LEN, _MAX_SEQ_LEN, _BASE_SHIFT, _MAX_SHIFT))
 
 
-def _keep_fp8(key: str, tensor: Any) -> Any:
-    if isinstance(tensor, torch.Tensor) and tensor.dtype in quant._FP8.values() and tensor.dim() == 2:
-        fmt = str(tensor.dtype).removeprefix("torch.")
-        return quant.QuantWeight(key.removesuffix(".weight"), {"format": fmt}, {"weight": tensor})
-    return tensor
-
-
 def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
     """Original / ComfyUI Krea 2 checkpoint keys to Krea2Transformer2DModel; diffusers-format dicts pass through.
 
     Unscaled fp8 linears stay fp8 and dequantize per forward instead of doubling in size as bf16.
     """
     sd = {
-        common.strip_any_prefix(k, _CHECKPOINT_PREFIXES): _keep_fp8(k, v) if k.endswith(".weight") else v
+        common.strip_any_prefix(k, _CHECKPOINT_PREFIXES): quant.wrap_unscaled_fp8(k, v) if k.endswith(".weight") else v
         for k, v in raw_sd.items()
     }
     if "img_in.weight" in sd:

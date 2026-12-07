@@ -1,0 +1,102 @@
+from types import SimpleNamespace
+
+import pytest
+import torch
+from accelerate import init_empty_weights
+from diffusers.models import AnimaTextConditioner
+
+from better_diffusion_ui import engine
+from better_diffusion_ui.pipelines import anima_3_8b
+
+
+def test_anima_v2_context_runs_positive_and_negative_conditioning() -> None:
+    torch.manual_seed(0)
+    with init_empty_weights():
+        transformer = anima_3_8b.AnimaV2Transformer(
+            num_layers=1,
+            num_attention_heads=2,
+            attention_head_dim=16,
+            in_channels=4,
+            out_channels=4,
+            patch_size=(1, 2, 2),
+            rope_scale=(1.0, 4.0, 4.0),
+            extra_pos_embed_type=None,
+        )
+    transformer.prompts = []
+    transformer.semantic = []
+    transformer.llm_adapter = AnimaTextConditioner(num_layers=1, target_vocab_size=32, min_sequence_length=4)
+    conn = anima_3_8b.SemanticConnector(blocks=1)
+    conn.semantic_resampler = anima_3_8b._SemanticResampler(queries=2, blocks=1, dim=32, heads=2, mlp_dim=64)
+    transformer.anima_v2_connector = conn
+    for param in transformer.anima_v2_connector.parameters():
+        torch.nn.init.normal_(param, std=0.02)
+
+    pos_idx = transformer.add_prompt(
+        source=torch.randn(1, 3, 1024),
+        target_ids=torch.tensor([[1, 2]]),
+        target_mask=torch.ones(1, 2, dtype=torch.bool),
+        source_mask=torch.ones(1, 3, dtype=torch.bool),
+    )
+    transformer.prompts[int(pos_idx[0, 0, 0])]["semantic"] = [torch.randn(1, 3, 2560) for _ in range(4)]
+    neg_idx = transformer.add_prompt(
+        source=torch.randn(1, 3, 1024),
+        target_ids=torch.tensor([[1, 2]]),
+        target_mask=torch.ones(1, 2, dtype=torch.bool),
+        source_mask=torch.ones(1, 3, dtype=torch.bool),
+    )
+
+    with torch.inference_mode():
+        out_t1 = transformer.context(torch.tensor([0.2, 0.2]), torch.cat([pos_idx, neg_idx]))
+        out_t2 = transformer.context(torch.tensor([0.8, 0.8]), torch.cat([pos_idx, neg_idx]))
+
+    assert out_t1.shape == (2, 4, 1024)
+    assert torch.isfinite(out_t1).all()
+    assert not torch.equal(out_t1[0], out_t2[0])  # timestep-dependent semantic resampler
+    assert torch.equal(out_t1[1], out_t2[1])  # negative keeps native timestep-free conditioning
+
+
+def test_exact_timestep_step_preserves_fp32_precision(monkeypatch) -> None:
+    monkeypatch.setattr(
+        anima_3_8b.AnimaLoopBeforeDenoiser,
+        "__call__",
+        lambda self, comp, block_state, i, t: (comp, block_state),
+    )
+    step = anima_3_8b._ExactTimestepStep()
+    t = torch.tensor(333.0, dtype=torch.bfloat16)
+    components = SimpleNamespace(scheduler=SimpleNamespace(config=SimpleNamespace(num_train_timesteps=1000)))
+    block_state = SimpleNamespace(latents=torch.zeros(2, 16, 1, 4, 4, dtype=torch.bfloat16), timestep=None)
+
+    _, out = step(components, block_state, 0, t)
+
+    assert out.timestep.dtype == torch.float32
+    torch.testing.assert_close(out.timestep, torch.full((2,), t.float() / 1000.0))
+
+
+def test_anima_38_runner_offloads_hooks_if_semantic_encoding_fails(monkeypatch) -> None:
+    offloads = 0
+
+    class FakeHook:
+        def offload(self) -> None:
+            nonlocal offloads
+            offloads += 1
+
+    transformer = SimpleNamespace(prompts=["stale"], semantic=["stale"])
+    pipe = SimpleNamespace(transformer=transformer)
+    runner = anima_3_8b.Anima38Runner(pipe, "cpu", [FakeHook()], text_encoder_2=None, tokenizer=None)
+    monkeypatch.setattr(anima_3_8b, "encode_semantic", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("oom")))
+    params = engine.GenerateParams(
+        architecture="anima_3_8b",
+        components={
+            "diffusion_model": "a.safetensors",
+            "text_encoder": "b.safetensors",
+            "text_encoder_2": "c.safetensors",
+            "vae": "d.safetensors",
+        },
+        prompt="cat",
+    )
+
+    with pytest.raises(RuntimeError, match="oom"):
+        runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)
+
+    assert offloads == 1
+    assert transformer.prompts == [] and transformer.semantic == []

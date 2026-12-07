@@ -17,6 +17,7 @@ export interface FloatingPromptBarProps {
   error: string | null
   onDismissError: () => void
   onGenerate: () => void
+  submitting: boolean
   cancelling: boolean
   onCancel: () => void
   highlightField: string | null
