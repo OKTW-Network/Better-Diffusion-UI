@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import scipy.stats
 import torch
+import torch.nn.functional as F
 from diffusers import (
     AutoencoderKL,
     DDIMScheduler,
@@ -38,6 +39,7 @@ from diffusers.loaders.single_file_utils import (
     convert_ldm_vae_checkpoint,
     convert_open_clip_checkpoint,
 )
+from diffusers.models.attention_processor import Attention
 from diffusers.utils.torch_utils import get_module_execution_device
 from PIL import Image
 from transformers import (
@@ -400,13 +402,150 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     return cls(**kwargs)
 
 
+_UNET_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
+
+
+def _denoiser_dtype(raw_sd: dict[str, Any], dtype: torch.dtype) -> torch.dtype:
+    """Pick fp16 vs bf16 for SDXL UNet and CLIP encoders from UNet weights (VAE stays in dtype)."""
+    if dtype != torch.bfloat16:
+        return dtype
+    has_prefix = any(k.startswith(_UNET_PREFIXES) for k in raw_sd)
+    bf16 = 0
+    fp16 = 0
+    for key, val in raw_sd.items():
+        if has_prefix and not key.startswith(_UNET_PREFIXES):
+            continue
+        if not isinstance(val, torch.Tensor):
+            continue
+        if val.dtype == torch.bfloat16:
+            bf16 += val.numel()
+        elif val.dtype == torch.float16:
+            fp16 += val.numel()
+    return torch.bfloat16 if bf16 > fp16 else torch.float16
+
+
+def _wrap_vae_decode_cast(vae: AutoencoderKL) -> None:
+    """Cast latents to the VAE's dtype (e.g. fp16 UNet -> bf16 VAE) while keeping @apply_forward_hook intact."""
+    orig_decode = vae._decode
+    target_dtype = vae.dtype
+
+    @functools.wraps(orig_decode)
+    def cast_decode(z: torch.Tensor, *args: Any, **kwargs: Any):
+        return orig_decode(z.to(target_dtype), *args, **kwargs)
+
+    vae._decode = cast_decode  # type: ignore[method-assign]
+
+
+class _SDXLAttnProcessor:
+    """SDXL attention processor using fused self-attention QKV and optional precomputed cross-attention K/V."""
+
+    def __init__(self, kv_index: int | None = None) -> None:
+        self.kv_index = kv_index
+
+    def __call__(
+        self,
+        attn: Attention,
+        hidden_states: torch.Tensor,
+        encoder_hidden_states: torch.Tensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        temb: torch.Tensor | None = None,
+        kv_cache: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> torch.Tensor:
+        assert attention_mask is None
+        batch_size = hidden_states.shape[0]
+        heads = attn.heads
+
+        if encoder_hidden_states is None and (to_qkv := getattr(attn, "to_qkv", None)) is not None:
+            qkv = to_qkv(hidden_states)
+            head_dim = qkv.shape[-1] // (3 * heads)
+            query, key, value = qkv.view(batch_size, -1, 3, heads, head_dim).permute(2, 0, 3, 1, 4).unbind(0)
+        else:
+            query = attn.to_q(hidden_states)
+            head_dim = query.shape[-1] // heads
+            query = query.view(batch_size, -1, heads, head_dim).transpose(1, 2)
+            if kv_cache is not None and self.kv_index is not None:
+                key, value = kv_cache[self.kv_index]
+            else:
+                src = hidden_states if encoder_hidden_states is None else encoder_hidden_states
+                key = attn.to_k(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
+                value = attn.to_v(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
+
+        hidden_states = F.scaled_dot_product_attention(query, key, value, dropout_p=0.0, is_causal=False)
+        hidden_states = hidden_states.transpose(1, 2).reshape(batch_size, -1, heads * head_dim)
+        return attn.to_out[0](hidden_states)
+
+
+def _optimize_unet(unet: UNet2DConditionModel) -> tuple[Attention, ...]:
+    """Fuse eligible SDXL self-attn QKV layers and install the cross-attn KV processor."""
+    cross_attns: list[Attention] = []
+    for mod in unet.modules():
+        if not isinstance(mod, Attention):
+            continue
+        if not mod.is_cross_attention:
+            q, k, v = mod.to_q, mod.to_k, mod.to_v
+            # Only fuse plain nn.Linear (keep unfused LoraLinear / QuantLinear intact)
+            if (
+                type(q) is torch.nn.Linear
+                and type(k) is torch.nn.Linear
+                and type(v) is torch.nn.Linear
+                and (q.bias is None) == (k.bias is None) == (v.bias is None)
+            ):
+                has_bias = q.bias is not None
+                in_features = q.in_features
+                out_features = q.out_features + k.out_features + v.out_features
+                to_qkv = torch.nn.Linear(
+                    in_features, out_features, bias=has_bias, device=q.weight.device, dtype=q.weight.dtype
+                )
+                with torch.no_grad():
+                    to_qkv.weight.copy_(torch.cat([q.weight, k.weight, v.weight], dim=0))
+                    if has_bias:
+                        to_qkv.bias.copy_(torch.cat([q.bias, k.bias, v.bias], dim=0))
+                mod.to_qkv = to_qkv
+                del mod.to_q, mod.to_k, mod.to_v
+            mod.set_processor(_SDXLAttnProcessor())
+        else:
+            kv_index = len(cross_attns)
+            cross_attns.append(mod)
+            mod.set_processor(_SDXLAttnProcessor(kv_index))
+    return tuple(cross_attns)
+
+
+def _precompute_cross_attn_kv(
+    cross_attns: tuple[Attention, ...], kv_input: torch.Tensor
+) -> list[tuple[torch.Tensor, torch.Tensor]]:
+    """Precompute cross-attention K/V projections once per generation across all denoising steps."""
+    batch_size = kv_input.shape[0]
+    cache: list[tuple[torch.Tensor, torch.Tensor]] = []
+    with torch.no_grad():
+        for attn in cross_attns:
+            heads = attn.heads
+            k = attn.to_k(kv_input)
+            head_dim = k.shape[-1] // heads
+            v = attn.to_v(kv_input)
+            cache.append(
+                (
+                    k.view(batch_size, -1, heads, head_dim).transpose(1, 2),
+                    v.view(batch_size, -1, heads, head_dim).transpose(1, 2),
+                )
+            )
+    return cache
+
+
 class SDXLRunner:
     """Adapter around StableDiffusionXLPipeline adding step tracking, cancellation, and cleanup."""
 
-    def __init__(self, pipe: Any, device: str, v_pred: bool = False) -> None:
+    def __init__(
+        self,
+        pipe: Any,
+        device: str,
+        v_pred: bool = False,
+        *,
+        cross_attns: tuple[Attention, ...] = (),
+    ) -> None:
         self.pipe = pipe
         self.device = device
         self.v_pred = v_pred  # detected from the checkpoint, used when prediction is "auto"
+        self._cross_attns = cross_attns
 
     def generate(
         self,
@@ -448,6 +587,15 @@ class SDXLRunner:
             prompt_kwargs = _encode_chunked_prompts(
                 self.pipe, p.prompt, p.negative_prompt, do_cfg=do_cfg, clip_skip=p.clip_skip
             )
+            kv_cache = None
+            if self._cross_attns:
+                kv_input = (
+                    torch.cat([prompt_kwargs["negative_prompt_embeds"], prompt_kwargs["prompt_embeds"]], dim=0)
+                    if do_cfg
+                    else prompt_kwargs["prompt_embeds"]
+                )
+                kv_input = kv_input.to(device=self.device, dtype=self.pipe.unet.dtype)
+                kv_cache = _precompute_cross_attn_kv(self._cross_attns, kv_input)
             image = self.pipe(
                 width=p.width,
                 height=p.height,
@@ -456,6 +604,7 @@ class SDXLRunner:
                 guidance_rescale=p.cfg_rescale,
                 generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
                 callback_on_step_end=callback,
+                cross_attention_kwargs={"kv_cache": kv_cache} if kv_cache is not None else None,
                 **prompt_kwargs,
             ).images[0]
         except BaseException:
@@ -477,6 +626,8 @@ def _build_pipeline(
     loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     tokenizer_dir = str(config_dir / "text_encoder")
+    if vae.dtype != unet.dtype:
+        _wrap_vae_decode_cast(vae)
     pipe = StableDiffusionXLPipeline(
         vae=vae,
         text_encoder=text_encoder,
@@ -492,6 +643,7 @@ def _build_pipeline(
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
         pipe.to(device)
     lora.load(pipe, loras, device)
+    cross_attns = _optimize_unet(unet)
     # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so each resnet and transformer block
     # (at most ~100 MB) is streamed and the rest is left to per-layer offload
     streamed: list[torch.nn.Module] = []
@@ -503,7 +655,7 @@ def _build_pipeline(
             if i < len(attentions):
                 streamed.extend(attentions[i].transformer_blocks)
     common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
-    return SDXLRunner(pipe, device, v_pred)
+    return SDXLRunner(pipe, device, v_pred, cross_attns=cross_attns if offload == "off" else ())
 
 
 def load(
@@ -516,10 +668,11 @@ def load(
 ) -> SDXLRunner:
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
     ckpt = common.load_safetensors(paths["checkpoint"])
+    model_dtype = _denoiser_dtype(ckpt, dtype)
     return _build_pipeline(
-        _load_unet(ckpt, dtype),
-        _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), dtype),
-        _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), dtype),
+        _load_unet(ckpt, model_dtype),
+        _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
+        _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
         _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, dtype),
         config_dir,
         device,
@@ -539,13 +692,14 @@ def load_split(
 ) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
     unet_sd = common.load_safetensors(paths["diffusion_model"])
+    model_dtype = _denoiser_dtype(unet_sd, dtype)
     v_pred = "v_pred" in unet_sd
-    unet = _load_unet(unet_sd, dtype)
+    unet = _load_unet(unet_sd, model_dtype)
     del unet_sd
     return _build_pipeline(
         unet,
-        _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), dtype),
-        _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), dtype),
+        _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
+        _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
         _load_vae(common.load_safetensors(paths["vae"]), dtype),
         config_dir,
         device,

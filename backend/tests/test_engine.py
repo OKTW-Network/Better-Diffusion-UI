@@ -611,7 +611,7 @@ def _make_tiny_sdxl_pipe(*, force_zeros: bool = True):
             self.text_encoder = enc_l
             self.text_encoder_2 = enc_g
             self.config = SimpleNamespace(force_zeros_for_empty_prompt=force_zeros)
-            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None))
+            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None), dtype=torch.float32)
             self.scheduler = SimpleNamespace(order=1, timesteps=[1000])
             self.last_kwargs: dict[str, object] | None = None
 
@@ -725,6 +725,8 @@ def test_sdxl_clip_skip_rejects_nan_layer():
 
 
 def test_sdxl_runner_uses_chunked_embeddings():
+    from diffusers.models.attention_processor import Attention
+
     pipe = _make_tiny_sdxl_pipe()
     long_text = " ".join(str((i % 50) + 1) for i in range(100))
     params_cfg = engine.GenerateParams(
@@ -746,12 +748,41 @@ def test_sdxl_runner_uses_chunked_embeddings():
     assert pipe.last_kwargs["negative_prompt_embeds"].shape == (1, 154, 40)
     assert pipe.last_kwargs["pooled_prompt_embeds"].shape == (1, 24)
     assert pipe.last_kwargs["negative_pooled_prompt_embeds"].shape == (1, 24)
+    assert pipe.last_kwargs["cross_attention_kwargs"] is None
 
     runner.generate(params_cfg.model_copy(update={"cfg": 1.0}), on_step=lambda _: None, cancelled=lambda: False)
     assert "prompt" not in pipe.last_kwargs
     assert "negative_prompt" not in pipe.last_kwargs
     assert "negative_prompt_embeds" not in pipe.last_kwargs
     assert "negative_pooled_prompt_embeds" not in pipe.last_kwargs
+    assert pipe.last_kwargs["cross_attention_kwargs"] is None
+
+    attn = Attention(query_dim=8, cross_attention_dim=40, heads=2, dim_head=4, bias=False).to(torch.bfloat16).eval()
+    pipe.unet.dtype = torch.bfloat16
+    cached_runner = sdxl.SDXLRunner(pipe, "cpu", cross_attns=(attn,))
+    cached_runner.generate(params_cfg, on_step=lambda _: None, cancelled=lambda: False)
+
+    k, v = pipe.last_kwargs["cross_attention_kwargs"]["kv_cache"][0]
+    assert k.dtype == v.dtype == torch.bfloat16
+    assert k.shape == v.shape == (2, 2, 154, 4)
+    neg_k, neg_v = sdxl._precompute_cross_attn_kv(
+        (attn,), pipe.last_kwargs["negative_prompt_embeds"].to(torch.bfloat16)
+    )[0]
+    pos_k, pos_v = sdxl._precompute_cross_attn_kv((attn,), pipe.last_kwargs["prompt_embeds"].to(torch.bfloat16))[0]
+    assert not torch.allclose(neg_k, pos_k)
+    torch.testing.assert_close(k[:1], neg_k)
+    torch.testing.assert_close(v[:1], neg_v)
+    torch.testing.assert_close(k[1:], pos_k)
+    torch.testing.assert_close(v[1:], pos_v)
+
+    cached_runner.generate(params_cfg.model_copy(update={"cfg": 1.0}), on_step=lambda _: None, cancelled=lambda: False)
+    k_nocfg, v_nocfg = pipe.last_kwargs["cross_attention_kwargs"]["kv_cache"][0]
+    pos_k_nocfg, pos_v_nocfg = sdxl._precompute_cross_attn_kv(
+        (attn,), pipe.last_kwargs["prompt_embeds"].to(torch.bfloat16)
+    )[0]
+    assert k_nocfg.shape == (1, 2, 154, 4)
+    torch.testing.assert_close(k_nocfg, pos_k_nocfg)
+    torch.testing.assert_close(v_nocfg, pos_v_nocfg)
 
 
 def test_sdxl_sampler_schedule_and_v_prediction(monkeypatch):
@@ -760,7 +791,7 @@ def test_sdxl_sampler_schedule_and_v_prediction(monkeypatch):
 
     class _DummyPipe:
         def __init__(self) -> None:
-            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None))
+            self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None), dtype=torch.float32)
             self.scheduler = None
             self.last_kwargs: dict = {}
 
@@ -1328,3 +1359,101 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
     )
     assert img.size == (8, 8) and sampler == "Euler"
     assert "preview failed" in caplog.text
+
+
+def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():
+    from diffusers import UNet2DConditionModel
+
+    torch.manual_seed(0)
+    unet = UNet2DConditionModel(
+        sample_size=8,
+        in_channels=4,
+        out_channels=4,
+        down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"),
+        up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+        block_out_channels=(8, 16),
+        layers_per_block=1,
+        cross_attention_dim=16,
+        attention_head_dim=4,
+        norm_num_groups=8,
+        use_linear_projection=True,
+        addition_embed_type="text_time",
+        addition_time_embed_dim=4,
+        projection_class_embeddings_input_dim=20,
+    ).eval()
+
+    x = torch.randn(2, 4, 8, 8)
+    t = torch.tensor(500)
+    emb = torch.randn(2, 5, 16)
+    added = {"text_embeds": torch.randn(2, 16), "time_ids": torch.randn(2, 1)}
+    with torch.no_grad():
+        expected = unet(x, t, encoder_hidden_states=emb, added_cond_kwargs=added, return_dict=False)[0]
+
+    # Mark one self-attention layer with a Linear subclass (e.g. unfused LoRA / QuantLinear) so it stays unfused
+    class _CustomLinear(torch.nn.Linear):
+        pass
+
+    fused_attn = unet.down_blocks[0].attentions[0].transformer_blocks[0].attn1
+    unfused_attn = unet.up_blocks[1].attentions[0].transformer_blocks[0].attn1
+    unfused_attn.to_q.__class__ = _CustomLinear
+
+    cross_attns = sdxl._optimize_unet(unet)
+    assert len(cross_attns) == 4
+    assert hasattr(fused_attn, "to_qkv") and not hasattr(fused_attn, "to_q")
+    assert not hasattr(unfused_attn, "to_qkv") and hasattr(unfused_attn, "to_q")
+
+    kv_cache = sdxl._precompute_cross_attn_kv(cross_attns, emb)
+    with torch.no_grad():
+        out_nocache = unet(x, t, encoder_hidden_states=emb, added_cond_kwargs=added, return_dict=False)[0]
+        out_cached = unet(
+            x,
+            t,
+            encoder_hidden_states=emb,
+            added_cond_kwargs=added,
+            cross_attention_kwargs={"kv_cache": kv_cache},
+            return_dict=False,
+        )[0]
+    torch.testing.assert_close(out_nocache, expected, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out_cached, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_sdxl_denoiser_dtype_and_mixed_vae_decode():
+    from diffusers import AutoencoderKL
+
+    class _FakeQuantWeight:
+        @property
+        def dtype(self):
+            raise AssertionError("QuantWeight.dtype must not be accessed during dtype detection")
+
+    # Full checkpoint: only model.diffusion_model.* decides denoiser dtype, ignoring larger VAE tensors
+    fp16_ckpt = {
+        "model.diffusion_model.w": torch.empty(4, 4, dtype=torch.float16),
+        "first_stage_model.w": torch.empty(16, 16, dtype=torch.bfloat16),
+    }
+    bf16_ckpt = {
+        "model.diffusion_model.w": torch.empty(4, 4, dtype=torch.bfloat16),
+        "first_stage_model.w": torch.empty(16, 16, dtype=torch.float16),
+    }
+    assert sdxl._denoiser_dtype(fp16_ckpt, torch.bfloat16) == torch.float16
+    assert sdxl._denoiser_dtype(bf16_ckpt, torch.bfloat16) == torch.bfloat16
+
+    # Bare / split UNet dicts, fp32 fallback, and QuantWeight skip
+    assert sdxl._denoiser_dtype({"w": torch.empty(2, 2, dtype=torch.bfloat16)}, torch.bfloat16) == torch.bfloat16
+    assert sdxl._denoiser_dtype({"w": torch.empty(2, 2, dtype=torch.float16)}, torch.bfloat16) == torch.float16
+    assert sdxl._denoiser_dtype({"w": torch.empty(2, 2, dtype=torch.float32)}, torch.bfloat16) == torch.float16
+    assert sdxl._denoiser_dtype({"q": _FakeQuantWeight()}, torch.bfloat16) == torch.float16
+    assert (
+        sdxl._denoiser_dtype({"q": _FakeQuantWeight(), "b": torch.empty(2, 2, dtype=torch.bfloat16)}, torch.bfloat16)
+        == torch.bfloat16
+    )
+
+    # Non-bf16 system dtype (non-bf16 GPUs) or explicit fp32 are preserved unchanged
+    assert sdxl._denoiser_dtype(bf16_ckpt, torch.float16) == torch.float16
+    assert sdxl._denoiser_dtype(bf16_ckpt, torch.float32) == torch.float32
+
+    vae = AutoencoderKL(block_out_channels=(8, 8), norm_num_groups=8, sample_size=16).to(torch.bfloat16).eval()
+    sdxl._wrap_vae_decode_cast(vae)
+    with torch.no_grad():
+        out = vae.decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
+    assert out.dtype == torch.bfloat16
+    assert torch.isfinite(out).all()
