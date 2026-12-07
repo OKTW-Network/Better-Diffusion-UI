@@ -1311,6 +1311,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     def fake_load_pipeline(_arch, _paths, _cfg, dtype, device, **_kw):
         seen["load_dtype"] = dtype
         seen["load_device"] = device
+        seen["load_inference_mode"] = torch.is_inference_mode_enabled()
         return FakeRunner(device)
 
     monkeypatch.setattr(model_downloads, "ensure_components", fake_ensure_components)
@@ -1327,6 +1328,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     assert seen == {
         "load_dtype": torch.float16,
         "load_device": "cuda:0",
+        "load_inference_mode": True,
         "preview_device": "cuda:0",
         "preview_dtype": torch.float16,
     }

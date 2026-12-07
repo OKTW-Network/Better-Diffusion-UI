@@ -319,8 +319,10 @@ def generate(
 ) -> tuple[Image.Image, str]:
     """Return (image, sampler name). Blocking; call it from a thread."""
     s = settings.load()
-    # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device
-    with torch.accelerator.device_index(_device_index(s)):
+    # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device.
+    # Load in inference mode too: matmul folds strided inputs differently for weights that require grad, so weights
+    # made outside it (offload off) gave other images than offload's onloaded copies
+    with torch.accelerator.device_index(_device_index(s)), torch.inference_mode():
         return _generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress, s=s)
 
 
@@ -373,7 +375,6 @@ def _generate(
 
     try:
         with (
-            torch.inference_mode(),
             _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
             _compile_and_tuning_status(on_status, cancelled) if on_status else contextlib.nullcontext(),
         ):
