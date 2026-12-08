@@ -325,7 +325,7 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
         if index not in loaded:
             onload(index)
         if prefetch:
-            copy_stream.synchronize()
+            copy_stream.synchronize()  # usually done already; polling's 0.5 ms Windows sleep slowed SDXL steps 3%
             if index + 1 < len(blocks):
                 onload(index + 1)
 
@@ -336,9 +336,9 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
         loaded.discard(index)
         if not prefetch:
             return
-        if finished:
-            finished.pop().synchronize()
-        event = torch.Event(device, blocking=True)
+        if finished:  # synchronize() spins a CPU core (even blocking events on HIP Windows)
+            wait_event(finished.pop(), poll=1e-4)
+        event = torch.Event(device)
         event.record()
         finished.append(event)
 
@@ -509,12 +509,12 @@ def prepare_async_scheduler(scheduler: Any, device: str | torch.device | None) -
     scheduler.step = async_step
 
 
-def wait_event(event: torch.Event, cancelled: Callable[[], bool] | None = None) -> bool:
+def wait_event(event: torch.Event, cancelled: Callable[[], bool] | None = None, poll: float = 0.001) -> bool:
     """Sleep until `event` completes without spinning a CPU core; False if cancelled early."""
     while not event.query():
         if cancelled is not None and cancelled():
             return False
-        time.sleep(0.001)
+        time.sleep(poll)
     return True
 
 
