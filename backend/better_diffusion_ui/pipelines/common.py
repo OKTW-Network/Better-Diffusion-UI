@@ -294,8 +294,8 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     every guidance branch through a block in one call loads them once per step instead of once per branch
     (leaf_level reloads per call). Block i + 1 is queued once block i is copied and the GPU has finished block
     i - 2, bounding VRAM to three blocks (two when the copies are slower than compute) where leaf_level lets the
-    CPU queue copies of most of the model ahead. The CPU waits for each copy instead of the compute stream waiting
-    on the copy stream, which on ROCm ran the copies serially with compute. One copy stream, since the caching
+    CPU queue copies of most of the model ahead. The CPU waits for each copy; having the compute stream wait on the
+    copy stream instead measured no faster. One copy stream, since the caching
     allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream right
     before it runs, holding one block, from unpinned RAM: pinning would lock the whole model in RAM.
     """
@@ -316,6 +316,8 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
             for tensor, cpu in offloaded[index].items():
                 tensor.data = cpu.to(device, non_blocking=True)
                 tensor.data.record_stream(compute)
+        if prefetch:
+            copy_stream.query()  # Windows drivers batch submissions: without a flush the copy waits for the next sync
         loaded.add(index)
 
     @torch.compiler.disable

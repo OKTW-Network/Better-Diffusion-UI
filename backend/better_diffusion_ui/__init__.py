@@ -18,6 +18,9 @@ os.environ.setdefault("MIOPEN_DEBUG_LGBM_PCFG", "0")
 # memory while VRAM was full; after offloading the text encoder, the DiT reuses them and runs ~4x slower. PyTorch's
 # caching allocator already reuses memory, so turn this cache off.
 os.environ.setdefault("GPU_MAX_RESOURCE_CACHE_SIZE", "0")
+# HIP maps every stream onto 4 hardware queues by default; once offload, preview and PyTorch's pooled streams outnumber
+# them, the offload copy stream can share a queue with work waiting on the denoiser and stop overlapping with it
+os.environ.setdefault("GPU_MAX_HW_QUEUES", "8")
 # Triton 3.9 warns when this is unset; adopt the 3.10 default (fusion off) now
 os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "0")
 
