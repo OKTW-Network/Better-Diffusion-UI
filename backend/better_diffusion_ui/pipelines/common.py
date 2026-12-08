@@ -398,7 +398,19 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
                 mod.compile()
 
 
-_COPY_STREAMS: dict[torch.device, torch.Stream] = {}
+_SIDE_STREAMS: dict[torch.device, torch.Stream] = {}
+
+
+def side_stream(device: torch.device) -> torch.Stream:
+    """One stream per device for small blocking copies that must not wait behind the compute stream.
+
+    High priority: streams come round-robin from a 32-stream pool per priority, and offload creates default-priority
+    copy streams on every model load, so a default-priority stream would sooner or later share their queue and wait
+    behind whole weight transfers.
+    """
+    if (stream := _SIDE_STREAMS.get(device)) is None:
+        stream = _SIDE_STREAMS[device] = torch.Stream(device, priority=-1)
+    return stream
 
 
 def to_device_unqueued(cpu: torch.Tensor, device: torch.device) -> torch.Tensor:
@@ -407,10 +419,8 @@ def to_device_unqueued(cpu: torch.Tensor, device: torch.device) -> torch.Tensor:
     Not a non_blocking copy from pinned memory: on Windows ROCm, events recorded while such a copy is in flight
     occasionally lose the copy, and every step records one (StepPacer, previews, the pinned allocator's frees).
     """
-    if (stream := _COPY_STREAMS.get(device)) is None:
-        stream = _COPY_STREAMS[device] = torch.Stream(device)
     compute = torch.accelerator.current_stream(device)
-    with stream:
+    with side_stream(device):
         out = torch.empty_like(cpu, device=device)
         out.copy_(cpu)
     out.record_stream(compute)
@@ -425,25 +435,15 @@ def async_randn_tensor(
     layout: torch.layout | None = None,
 ) -> torch.Tensor:
     """Create random tensors asynchronously on device when using a CPU generator."""
-    if isinstance(generator, list) and len(generator) == 1:
-        generator = generator[0]
     dev = torch.device(device) if device is not None else torch.device("cpu")
-    is_cpu_gen = (isinstance(generator, torch.Generator) and generator.device.type == "cpu") or (
-        isinstance(generator, list) and bool(generator) and generator[0].device.type == "cpu"
-    )
     if (
-        is_cpu_gen
+        isinstance(generator, torch.Generator)
+        and generator.device.type == "cpu"
         and dev.type in ("cuda", "xpu")
         and torch.accelerator.is_available()
         and layout in (None, torch.strided)
     ):
-        if isinstance(generator, list):
-            per = (1, *shape[1:])
-            cpu = torch.cat(
-                [torch.randn(per, generator=g, device="cpu", dtype=dtype, layout=layout) for g in generator], 0
-            )
-        else:
-            cpu = torch.randn(shape, generator=generator, device="cpu", dtype=dtype, layout=layout)
+        cpu = torch.randn(shape, generator=generator, device="cpu", dtype=dtype, layout=layout)
         return to_device_unqueued(cpu, dev)
     return _orig_randn_tensor(shape, generator=generator, device=device, dtype=dtype, layout=layout)
 

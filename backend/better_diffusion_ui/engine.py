@@ -8,7 +8,6 @@ import importlib.util
 import logging
 import os
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
@@ -355,12 +354,12 @@ def _generate(
 
     def publish(image: torch.Tensor, decoded: torch.Event) -> None:
         try:
-            while not decoded.query():  # synchronize() spin-waits a whole CPU core (torch.Event ignores blocking=True)
-                time.sleep(0.005)
+            if not pipelines.common.wait_event(decoded, cancelled, poll=0.005) or cancelled():
+                return
             if image.device.type != "cpu":
                 # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
                 # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
-                stream = torch.Stream(image.device)
+                stream = pipelines.common.side_stream(image.device)
                 stream.wait_event(decoded)
                 with stream:
                     image = image.cpu()

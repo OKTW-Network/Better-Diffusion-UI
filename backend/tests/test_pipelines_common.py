@@ -21,6 +21,7 @@ from better_diffusion_ui.pipelines.common import (
     pin_packed,
     prepare_async_scheduler,
     reset_streamed_blocks,
+    side_stream,
     stream_blocks,
     vae_image_channels,
 )
@@ -361,6 +362,17 @@ def test_step_pacer_reports_steps_when_gpu_finishes_and_cancels_while_waiting(mo
     assert pacer2.step_end(sched) is True
     assert pacer2.step_end(sched) is False
     assert reported == []
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_side_stream_never_shares_a_queue_with_offload_streams() -> None:
+    device = torch.accelerator.current_accelerator()
+    device = torch.device(device.type, torch.accelerator.current_device_index())
+    stream = side_stream(device)
+    # offload makes new default-priority copy streams on every model load, cycling through the whole pool
+    offload_ids = {torch.get_device_module(device).Stream(device).stream_id for _ in range(64)}
+    assert side_stream(device) is stream
+    assert stream.stream_id not in offload_ids
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

@@ -1363,6 +1363,48 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
     assert "preview failed" in caplog.text
 
 
+def test_generate_drops_queued_preview_once_cancelled(monkeypatch):
+    cancel = [False]
+
+    class FakeEvent:
+        def __init__(self, *_a):
+            pass
+
+        def record(self):
+            pass
+
+        def query(self):
+            return cancel[0]  # the decode finishes only after the user cancelled
+
+    class FakeRunner:
+        pipe = SimpleNamespace()
+        device = "cpu"
+
+        def generate(self, p, on_step, cancelled, on_latents=None, **_kw):
+            on_latents(torch.zeros(1, 4, 8, 8))
+            cancel[0] = True
+            return Image.new("RGB", (8, 8)), "Euler"
+
+    published: list[str] = []
+    monkeypatch.setattr(torch, "Event", FakeEvent)
+    monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
+    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float32)
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
+    monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: lambda latents: latents)
+    monkeypatch.setattr(engine.preview, "to_data_url", lambda _image: "data:")
+
+    engine._generate(
+        engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
+        lambda _: None,
+        lambda: cancel[0],
+        None,
+        None,
+        published.append,
+        None,
+    )
+    assert published == []
+
+
 def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():
     from diffusers import UNet2DConditionModel
 
