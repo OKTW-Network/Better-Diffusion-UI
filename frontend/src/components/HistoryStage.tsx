@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, Download, SlidersHorizontal, Trash2, X } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta } from '@/api/client'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
+import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -24,24 +25,11 @@ export function HistoryStage({
   onOpenMobileInspector,
 }: HistoryStageProps) {
   const { t } = useTranslation()
-  const stripRef = useRef<HTMLDivElement>(null)
-  const thumbRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
 
   const idx = images.findIndex((m) => m.id === selected.id)
   const hasPrev = idx > 0
   const hasNext = idx >= 0 && idx < images.length - 1
-
-  const mountedRef = useRef(false)
-  useLayoutEffect(() => {
-    const activeBtn = thumbRefs.current.get(selected.id)
-    activeBtn?.scrollIntoView({
-      behavior: mountedRef.current ? 'smooth' : 'instant',
-      inline: 'center',
-      block: 'nearest',
-    })
-    mountedRef.current = true
-  }, [selected.id])
 
   return (
     <section
@@ -152,25 +140,25 @@ export function HistoryStage({
             <ChevronLeft />
           </Button>
 
-          <div
-            ref={stripRef}
+          <VirtualThumbList
             data-history-list
+            items={images}
+            getKey={(m) => m.id}
+            horizontal
+            gap={8}
+            padding={6}
+            estimateSize={56}
+            activeIndex={idx}
             onWheel={(e) => {
-              if (e.deltaY !== 0 && stripRef.current) {
-                stripRef.current.scrollLeft += e.deltaY
-              }
+              if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY
             }}
-            className="thin-scrollbar flex items-center gap-2 overflow-x-auto p-1.5"
+            className="thin-scrollbar overflow-x-auto py-1.5"
           >
-            {images.map((m) => {
+            {(m) => {
               const active = m.id === selected.id
               return (
                 <HistoryImageContextMenu key={m.id} imageId={m.id} onDelete={() => onDelete(m.id)}>
                   <button
-                    ref={(el) => {
-                      if (el) thumbRefs.current.set(m.id, el)
-                      else thumbRefs.current.delete(m.id)
-                    }}
                     type="button"
                     title={m.prompt}
                     onClick={() => onSelect(m.id)}
@@ -191,8 +179,8 @@ export function HistoryStage({
                   </button>
                 </HistoryImageContextMenu>
               )
-            })}
-          </div>
+            }}
+          </VirtualThumbList>
 
           <Button
             type="button"

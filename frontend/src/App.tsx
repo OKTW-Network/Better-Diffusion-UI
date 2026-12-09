@@ -26,6 +26,7 @@ import {
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
+import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
 import { HistorySidebar } from '@/components/HistorySidebar'
 import { HistoryStage } from '@/components/HistoryStage'
@@ -705,8 +706,16 @@ export default function App() {
     )
   } else {
     mobileHistoryContent = (
-      <div className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3">
-        {imageList.map((m) => (
+      <VirtualThumbList
+        items={imageList}
+        getKey={(m) => m.id}
+        columns={2}
+        gap={8}
+        padding={12}
+        estimateSize={128}
+        className="thin-scrollbar flex-1 overflow-y-auto px-3"
+      >
+        {(m) => (
           <HistoryImageContextMenu
             key={m.id}
             imageId={m.id}
@@ -728,8 +737,8 @@ export default function App() {
               />
             </button>
           </HistoryImageContextMenu>
-        ))}
-      </div>
+        )}
+      </VirtualThumbList>
     )
   }
 
