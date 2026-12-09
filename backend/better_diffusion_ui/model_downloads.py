@@ -18,12 +18,6 @@ from . import models
 SHARD_INDEX_SUFFIX = ".safetensors.index.json"
 
 
-def _format_bytes(n: int) -> str:
-    if n >= 1024**3:
-        return f"{n / (1024**3):.2f} GB"
-    return f"{n / (1024**2):.0f} MB"
-
-
 def _make_progress_tqdm(
     on_progress: Callable[[int, int], None] | None,
     cancelled: Callable[[], bool] | None,
@@ -162,7 +156,7 @@ def ensure_components(
             if on_progress:
                 on_progress(0.0)
             if on_status:
-                on_status(f"Downloading {slot.label}")
+                on_status("downloading", name=slot.label)
 
             def report(done: int, total: int, *, _label: str = slot.label) -> None:
                 nonlocal last_report
@@ -174,10 +168,7 @@ def ensure_components(
                     if on_progress:
                         on_progress(min(1.0, max(0.0, done / total)) if total > 0 else None)
                     if on_status:
-                        size_text = (
-                            f"{_format_bytes(done)} / {_format_bytes(total)}" if total > 0 else _format_bytes(done)
-                        )
-                        on_status(f"Downloading {_label}", size_text)
+                        on_status("downloading", name=_label, done=done, total=total)
 
             download_default_weight(architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled)
     finally:
@@ -205,7 +196,7 @@ def ensure_config(
     if on_progress:
         on_progress(0.0)
     if on_status:
-        on_status(f"Downloading tokenizer for {arch.label}")
+        on_status("downloading_tokenizer", name=arch.label)
 
     staging = target / ".hf_cfg"
     try:

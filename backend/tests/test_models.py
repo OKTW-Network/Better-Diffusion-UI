@@ -371,12 +371,12 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert models.catalog().files["moss_image/transformer"] == []
     calls.clear()
 
-    statuses: list[str] = []
+    statuses: list[tuple[str, dict]] = []
     comp_progress: list[float | None] = []
     paths = model_downloads.ensure_components(
         "moss_image",
         {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"},
-        on_status=lambda message, detail=None: statuses.append(message),
+        on_status=lambda phase, **args: statuses.append((phase, args)),
         on_progress=comp_progress.append,
     )
     assert comp_progress[0] == 0.0
@@ -390,7 +390,8 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         ("OpenMOSS-Team/MOSS-Image-SFT", "transformer/diffusion_pytorch_model.safetensors.index.json"),
         *[("OpenMOSS-Team/MOSS-Image-SFT", f"transformer/{name}") for name in sorted(set(weight_map.values()))],
     ]
-    assert statuses[-1] == "Downloading Diffusion Model"
+    phase, args = statuses[-1]
+    assert (phase, args["name"]) == ("downloading", "Diffusion Model")
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
     loaded = common.load_safetensors(paths["diffusion_model"])

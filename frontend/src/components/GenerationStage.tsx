@@ -1,5 +1,6 @@
 import { Download, History, SlidersHorizontal, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
 import { FloatingPromptBar } from '@/components/FloatingPromptBar'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -29,6 +30,7 @@ export function GenerationStage({
   onOpenMobileSettings,
   className,
 }: GenerationStageProps) {
+  const { t } = useTranslation()
   const preview = busy ? job?.preview : null
   let stageContent: ReactNode = null
   if (preview && job) {
@@ -37,7 +39,7 @@ export function GenerationStage({
       <div className="flex size-full items-center justify-center [container-type:size]">
         <img
           src={preview}
-          alt="Generation preview"
+          alt={t('generationPreview')}
           className="rounded-xl shadow-lg"
           style={{
             width: `min(${job.params.width}px, 100cqw, 100cqh * ${job.params.width} / ${job.params.height})`,
@@ -64,16 +66,10 @@ export function GenerationStage({
           <Sparkles className="size-5 text-muted-foreground" />
         </div>
         <div className="grid gap-1">
-          <p className="text-sm font-medium">Ready to generate</p>
+          <p className="text-sm font-medium">{t('readyToGenerate')}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            <span className="hidden desktop:inline">
-              Enter a prompt below and adjust model, dimensions, and inference settings on the
-              right.
-            </span>
-            <span className="desktop:hidden">
-              Enter a prompt below and tap Settings above to adjust model, dimensions, and inference
-              options.
-            </span>
+            <span className="hidden desktop:inline">{t('readyHintDesktop')}</span>
+            <span className="desktop:hidden">{t('readyHintMobile')}</span>
           </p>
         </div>
       </div>
@@ -82,7 +78,7 @@ export function GenerationStage({
 
   return (
     <main
-      aria-label="Image generation stage"
+      aria-label={t('generationStage')}
       className={cn(
         'canvas-grid relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
         className,
@@ -95,31 +91,31 @@ export function GenerationStage({
               type="button"
               variant="secondary"
               size="sm"
-              aria-label="History"
+              aria-label={t('history')}
               className="h-9 gap-1.5 border border-border/80 px-3 shadow-sm desktop:hidden"
               onClick={onOpenMobileHistory}
             >
               <History className="size-3.5" />
-              <span className={cn(currentImage && 'hidden sm:inline')}>History</span>
+              <span className={cn(currentImage && 'hidden sm:inline')}>{t('history')}</span>
             </Button>
           )}
 
           {currentImage && (
             <>
               <div className="flex min-w-0 items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
-                <span className="font-medium">{isSplit ? 'Current' : 'Generated'}</span>
+                <span className="font-medium">{isSplit ? t('current') : t('generated')}</span>
                 <span className="text-muted-foreground tabular-nums">
                   {currentImage.width}×{currentImage.height}
                 </span>
                 <span className="hidden text-muted-foreground tabular-nums sm:inline">
-                  · Seed {currentImage.seed}
+                  · {t('seedValue', { seed: currentImage.seed })}
                 </span>
               </div>
               <a
                 href={imageUrl(currentImage.id)}
                 download={`${currentImage.id}.png`}
-                aria-label="Download image"
-                title="Download image"
+                aria-label={t('downloadImage')}
+                title={t('downloadImage')}
                 className={cn(
                   buttonVariants({ variant: 'secondary', size: 'icon-sm' }),
                   'size-9 border border-border/80 shadow-sm desktop:size-7',
@@ -140,7 +136,7 @@ export function GenerationStage({
             onClick={onOpenMobileSettings}
           >
             <SlidersHorizontal className="size-3.5 shrink-0" />
-            <span>Settings</span>
+            <span>{t('settings')}</span>
             {!currentImage && activeSummary && (
               <span className="truncate text-[11px] font-normal text-muted-foreground">
                 · {activeSummary}

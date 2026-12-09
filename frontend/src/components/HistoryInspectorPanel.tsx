@@ -1,5 +1,6 @@
 import { ArrowRightToLine, Check, SlidersHorizontal, X } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   SAMPLING_OPTION_KEYS,
   type GenerateParams,
@@ -9,17 +10,17 @@ import {
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-const OPTION_LABELS: Record<(typeof SAMPLING_OPTION_KEYS)[number], string> = {
-  shift: 'Shift',
-  clip_skip: 'Clip Skip',
-  prediction: 'Prediction',
-  cfg_rescale: 'CFG Rescale',
-  skip_layers: 'Skip Layers',
-  slg_layers: 'SLG Layers',
-  slg_scale: 'SLG Scale',
-  skip_layer_start: 'Skip Start',
-  skip_layer_stop: 'Skip End',
-}
+const OPTION_LABELS = {
+  shift: 'shift',
+  clip_skip: 'clipSkip',
+  prediction: 'prediction',
+  cfg_rescale: 'cfgRescale',
+  skip_layers: 'skipLayers',
+  slg_layers: 'slgLayers',
+  slg_scale: 'slgScale',
+  skip_layer_start: 'skipStart',
+  skip_layer_stop: 'skipEnd',
+} as const satisfies Record<(typeof SAMPLING_OPTION_KEYS)[number], string>
 
 interface HistoryInspectorPanelProps {
   image: ImageMeta
@@ -42,6 +43,7 @@ interface ParamCardProps {
 }
 
 function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
+  const { t } = useTranslation()
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-background/70 p-2.5">
       <div className="flex items-center justify-between gap-2">
@@ -60,12 +62,12 @@ function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
             {applied ? (
               <>
                 <Check className="size-3" />
-                Applied
+                {t('applied')}
               </>
             ) : (
               <>
                 <ArrowRightToLine className="size-3" />
-                Apply
+                {t('apply')}
               </>
             )}
           </Button>
@@ -88,6 +90,7 @@ export function HistoryInspectorPanel({
   onClose,
   className,
 }: HistoryInspectorPanelProps) {
+  const { t, i18n } = useTranslation()
   const isApplied = (key: string) => recentlyApplied === key || recentlyApplied === 'all'
   const componentEntries = Object.entries(image.components)
   const samplerLabel = image.scheduler ? `${image.sampler} · ${image.scheduler}` : image.sampler
@@ -100,7 +103,7 @@ export function HistoryInspectorPanel({
 
   return (
     <aside
-      aria-label="Past image generation parameters"
+      aria-label={t('pastImageParams')}
       className={cn(
         'flex h-full min-h-0 w-64 shrink-0 flex-col border-r bg-card/60 xl:w-72',
         className,
@@ -109,7 +112,7 @@ export function HistoryInspectorPanel({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5">
         <div className="flex items-center gap-1.5">
           <SlidersHorizontal className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-medium">Parameters</h2>
+          <h2 className="text-sm font-medium">{t('parameters')}</h2>
         </div>
         {onClose && (
           <div className="flex items-center gap-1">
@@ -118,8 +121,8 @@ export function HistoryInspectorPanel({
               variant="ghost"
               size="icon-sm"
               onClick={onClose}
-              title="Close panel"
-              aria-label="Close panel"
+              title={t('closePanel')}
+              aria-label={t('closePanel')}
               className="size-9 desktop:size-7"
             >
               <X />
@@ -139,12 +142,12 @@ export function HistoryInspectorPanel({
           {recentlyApplied === 'all' ? (
             <>
               <Check className="size-3.5 text-emerald-500" />
-              All parameters applied
+              {t('allApplied')}
             </>
           ) : (
             <>
               <ArrowRightToLine className="size-3.5" />
-              Apply all parameters
+              {t('applyAll')}
             </>
           )}
         </Button>
@@ -152,7 +155,7 @@ export function HistoryInspectorPanel({
 
       <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 pb-4">
         <ParamCard
-          label="Prompt"
+          label={t('prompt')}
           applied={isApplied('prompt')}
           onApply={() => onApplyFields({ prompt: image.prompt }, 'prompt')}
         >
@@ -162,7 +165,7 @@ export function HistoryInspectorPanel({
         </ParamCard>
 
         <ParamCard
-          label="Negative Prompt"
+          label={t('negativePrompt')}
           applied={isApplied('negative_prompt')}
           onApply={() =>
             onApplyFields({ negative_prompt: image.negative_prompt }, 'negative_prompt')
@@ -174,12 +177,12 @@ export function HistoryInspectorPanel({
               !image.negative_prompt && 'italic text-muted-foreground',
             )}
           >
-            {image.negative_prompt || '(None)'}
+            {image.negative_prompt || t('noneParen')}
           </p>
         </ParamCard>
 
         <ParamCard
-          label="Model"
+          label={t('model')}
           applied={isApplied('model')}
           onApply={() => onApplyModel(image)}
         >
@@ -192,14 +195,14 @@ export function HistoryInspectorPanel({
             ))}
             {image.loras?.map((lora) => (
               <div key={lora.file} className="text-muted-foreground">
-                <span className="text-foreground/80">lora:</span> {lora.file} ({lora.weight})
+                <span className="text-foreground/80">LoRA:</span> {lora.file} ({lora.weight})
               </div>
             ))}
           </div>
         </ParamCard>
 
         <ParamCard
-          label="Size (W × H)"
+          label={t('sizeWH')}
           applied={isApplied('size')}
           onApply={() => onApplySize(image.width, image.height)}
         >
@@ -210,7 +213,7 @@ export function HistoryInspectorPanel({
 
         {applicableSampler && (
           <ParamCard
-            label="Sampler"
+            label={t('sampler')}
             applied={isApplied('sampler')}
             onApply={() => onApplyFields(applicableSampler, 'sampler')}
           >
@@ -220,7 +223,7 @@ export function HistoryInspectorPanel({
 
         {optionEntries.length > 0 && (
           <ParamCard
-            label="Sampling Options"
+            label={t('samplingOptions')}
             applied={isApplied('options')}
             onApply={
               applicableOptions.length > 0
@@ -232,15 +235,15 @@ export function HistoryInspectorPanel({
               {optionEntries.map(([k, v]) => (
                 <div
                   key={k}
-                  title={isApplicable(k) ? undefined : 'Not used by the current architecture'}
+                  title={isApplicable(k) ? undefined : t('notUsedByArch')}
                   className={cn(
                     'flex items-center justify-between gap-2',
                     !isApplicable(k) && 'opacity-50',
                   )}
                 >
-                  <span className="text-muted-foreground">{OPTION_LABELS[k]}</span>
+                  <span className="text-muted-foreground">{t(OPTION_LABELS[k])}</span>
                   <span className="font-medium tabular-nums">
-                    {Array.isArray(v) ? v.join(', ') || 'None' : String(v)}
+                    {Array.isArray(v) ? v.join(', ') || t('none') : String(v)}
                   </span>
                 </div>
               ))}
@@ -249,7 +252,7 @@ export function HistoryInspectorPanel({
         )}
 
         <ParamCard
-          label="Steps"
+          label={t('steps')}
           applied={isApplied('steps')}
           onApply={() => onApplyFields({ steps: image.steps }, 'steps')}
         >
@@ -257,7 +260,7 @@ export function HistoryInspectorPanel({
         </ParamCard>
 
         <ParamCard
-          label="CFG Scale"
+          label={t('cfgScale')}
           applied={isApplied('cfg')}
           onApply={() => onApplyFields({ cfg: image.cfg }, 'cfg')}
         >
@@ -265,7 +268,7 @@ export function HistoryInspectorPanel({
         </ParamCard>
 
         <ParamCard
-          label="Seed"
+          label={t('seed')}
           applied={isApplied('seed')}
           onApply={() => onApplyFields({ seed: image.seed }, 'seed')}
         >
@@ -275,20 +278,20 @@ export function HistoryInspectorPanel({
         <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
           {!applicableSampler && (
             <div className="flex items-center justify-between gap-2">
-              <span>Sampler</span>
+              <span>{t('sampler')}</span>
               <span className="truncate font-mono text-[11px] text-foreground/80">
                 {samplerLabel}
               </span>
             </div>
           )}
           <div className="flex items-center justify-between gap-2">
-            <span>Duration</span>
+            <span>{t('duration')}</span>
             <span className="tabular-nums text-foreground/80">{image.duration_sec}s</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span>Created</span>
+            <span>{t('created')}</span>
             <span className="tabular-nums text-foreground/80">
-              {new Date(image.created_at).toLocaleString('en-US')}
+              {new Date(image.created_at).toLocaleString(i18n.language)}
             </span>
           </div>
         </div>

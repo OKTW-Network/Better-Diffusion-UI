@@ -21,10 +21,23 @@ Seed = Annotated[
 ]
 
 
-class OnStatus(Protocol):
-    """Report a job phase; `detail` is a fast-changing counter within it, e.g. "3 graphs"."""
+Phase = Literal[
+    "downloading",
+    "downloading_tokenizer",
+    "loading_model",
+    "loading_preview_decoder",
+    "preparing",
+    "compiling",
+    "tuning",
+    "decoding",
+    "saving",
+]
 
-    def __call__(self, message: str, detail: str | None = None, /) -> None: ...
+
+class OnStatus(Protocol):
+    """Report a job phase as a code the UI localizes; `args` are its values, e.g. a model name or bytes done."""
+
+    def __call__(self, phase: Phase, /, **args: str | int) -> None: ...
 
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]

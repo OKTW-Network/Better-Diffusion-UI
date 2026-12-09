@@ -452,7 +452,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         tracker.step_end(sched)
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["Decoding image"]
+    assert statuses == ["decoding"]
 
     # Deduplicated 1st-order scheduler (len(timesteps) < expected_steps, e.g. MOSSImageScheduler)
     dedup_steps: list[int] = []
@@ -466,7 +466,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         dedup_tracker.step_end(dedup_sched)
     assert dedup_steps == [1, 2, 3]
     assert dedup_totals == [3]
-    assert dedup_statuses == ["Decoding image"]
+    assert dedup_statuses == ["decoding"]
 
     # 2nd-order scheduler (e.g. Heun: 5 callbacks for 3 requested steps)
     ho_steps: list[int] = []
@@ -479,7 +479,7 @@ def test_step_tracker_first_order_dedup_and_higher_order():
         ho_tracker.step_end(ho_sched)
     assert ho_steps == [1, 2, 3]
     assert ho_totals == [3]
-    assert ho_statuses == ["Decoding image"]
+    assert ho_statuses == ["decoding"]
 
 
 def test_sdxl_runner_progress_and_interrupt(monkeypatch):
@@ -525,7 +525,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     )
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["Decoding image"]
+    assert statuses == ["decoding"]
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
@@ -1059,7 +1059,7 @@ def test_job_events_emits_final_status_during_yield(monkeypatch):
 
     # Transition to a final status while stream() is suspended at `yield`
     job.step = 3
-    job.message = None
+    job.phase = None
     job.status = "done"
 
     second = _run_sync(it.__anext__())
@@ -1099,7 +1099,8 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
 
     def _spy_setattr(self: jobs.Job, name: str, value: object) -> None:
         if name == "status" and value in jobs.FINAL:
-            assert self.message is None
+            assert self.phase is None
+            assert self.phase_args == {}
             assert self.progress is None
             if value == "done":
                 assert self.image is not None
@@ -1129,8 +1130,8 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
 
     def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress):
         if p.seed == 1:
-            on_status("working…")
-            assert job_ok.message == "working…"
+            on_status("preparing")
+            assert job_ok.phase == "preparing"
             on_progress(0.5)
             assert job_ok.progress == 0.5
             on_progress(1.5)
@@ -1146,25 +1147,25 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
             on_step(1)
             assert job_ok.step_rate is None
             on_step(3)
-            assert job_ok.message is None
+            assert job_ok.phase is None
             assert job_ok.progress is None
             on_preview("data:image/jpeg;base64,AA==")
             assert job_ok.preview == "data:image/jpeg;base64,AA=="
             return Image.new("RGB", (8, 8)), "FakeSampler"
         if p.seed == 2:
             on_progress(0.4)
-            on_status("Decoding image")
+            on_status("decoding")
             job_cancel.cancel = True
             return Image.new("RGB", (8, 8)), "FakeSampler"
         on_progress(0.4)
-        on_status("Compiling", "3 graphs")
-        assert (job_err.message, job_err.detail) == ("Compiling", "3 graphs")
+        on_status("compiling", graphs=3)
+        assert (job_err.phase, job_err.phase_args) == ("compiling", {"graphs": 3})
         raise RuntimeError("oom")
 
     def _fake_save(image, fields):
         nonlocal saved_meta
         save_calls.append(fields)
-        assert job_ok.message == "Saving image"
+        assert job_ok.phase == "saving"
         assert job_ok.status == "running"
         assert fields["sampler"] == "FakeSampler"
         assert fields["steps"] == 5
@@ -1186,7 +1187,7 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
 
     assert len(save_calls) == 1
     assert job_ok.status == "done"
-    assert job_ok.message is None
+    assert job_ok.phase is None
     assert job_ok.progress is None
     assert job_ok.image == saved_meta
     assert job_ok.step == 3
@@ -1194,13 +1195,13 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_ok.preview is None
 
     assert job_cancel.status == "cancelled"
-    assert job_cancel.message is None
+    assert job_cancel.phase is None
     assert job_cancel.progress is None
     assert job_cancel.image is None
 
     assert job_err.status == "error"
     assert freed == ["x", "x", "x"]  # every finished job frees cached GPU memory
-    assert job_err.message is None
+    assert job_err.phase is None
     assert job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
 

@@ -1,5 +1,6 @@
 import { History } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta } from '@/api/client'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 
@@ -13,6 +14,7 @@ interface HistorySidebarProps {
 }
 
 export function HistorySidebar({ images, isLoading, onSelect, onDelete }: HistorySidebarProps) {
+  const { t } = useTranslation()
   let content: ReactNode
   if (isLoading && images.length === 0) {
     content = (
@@ -23,19 +25,19 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
             className="aspect-square w-full shrink-0 animate-pulse rounded-lg border border-border/40 bg-muted/50"
           />
         ))}
-        <span className="sr-only">Loading history…</span>
+        <span className="sr-only">{t('loadingHistory')}</span>
       </div>
     )
   } else if (images.length === 0) {
     content = (
       <div
-        title="Generated images will appear here"
+        title={t('historyEmptyHint')}
         className="flex flex-1 flex-col items-center justify-center gap-2 px-1 text-center select-none"
       >
         <div className="flex size-10 items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/40 text-muted-foreground">
           <History className="size-4" aria-hidden="true" />
         </div>
-        <span className="text-[11px] leading-snug text-muted-foreground">No history</span>
+        <span className="text-[11px] leading-snug text-muted-foreground">{t('noHistory')}</span>
       </div>
     )
   } else {
@@ -61,7 +63,8 @@ export function HistorySidebar({ images, isLoading, onSelect, onDelete }: Histor
 
   return (
     <aside
-      aria-label="Past generated images"      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 desktop:flex lg:w-24"
+      aria-label={t('pastImages')}
+      className="hidden h-full min-h-0 w-20 shrink-0 flex-col border-r bg-card/50 desktop:flex lg:w-24"
     >
       <div data-history-list className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
         {content}

@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import engine, store
+from . import engine, models, store
 
 log = logging.getLogger(__name__)
 
@@ -23,8 +23,10 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     step_rate: float | None = Field(None, description="Denoising speed in steps per second")
-    message: str | None = None
-    detail: str | None = Field(None, description="Fast-changing counter within `message`, e.g. download size")
+    phase: models.Phase | None = Field(None, description="Current non-step phase; the UI turns it into localized text")
+    phase_args: dict[str, str | int] = Field(
+        default_factory=dict, description="Values for `phase`, e.g. model name or bytes downloaded"
+    )
     progress: float | None = Field(
         None, ge=0, le=1, description="Progress (0-1) of the current non-step phase, e.g. model download"
     )
@@ -83,7 +85,7 @@ async def _run_job(job: Job) -> None:
         job.status = "cancelled"
         return
     job.status = "running"
-    job.message = job.detail = None
+    job.phase, job.phase_args = None, {}
     job.progress = None
     p = job.params
     log.info(
@@ -102,7 +104,7 @@ async def _run_job(job: Job) -> None:
     def on_step(s: int) -> None:
         nonlocal step_t0, step_s0
         job.step = s
-        job.message = job.detail = None
+        job.phase, job.phase_args = None, {}
         job.progress = None
         now = time.perf_counter()
         # measured from the first reported step: earlier work (encoding, warm-up) would skew the rate
@@ -126,9 +128,9 @@ async def _run_job(job: Job) -> None:
     def on_total_steps(total: int) -> None:
         job.total_steps = total
 
-    def on_status(message: str, detail: str | None = None, /) -> None:
-        job.message, job.detail = message, detail
-        log_progress(message, f"{message} ({detail})" if detail else message)
+    def on_status(phase: models.Phase, /, **args: str | int) -> None:
+        job.phase, job.phase_args = phase, args
+        log_progress(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
 
     def on_preview(url: str) -> None:
         job.preview = url
@@ -148,22 +150,22 @@ async def _run_job(job: Job) -> None:
             on_progress,
         )
         if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
-            job.message = job.detail = None
+            job.phase, job.phase_args = None, {}
             job.progress = None
             job.status = "cancelled"
             return
-        on_status("Saving image")
+        on_status("saving")
         fields = job.params.model_dump() | {
             "model": job.params.model_summary(),
             "sampler": sampler,
             "duration_sec": round(time.perf_counter() - start, 2),
         }
         job.image = await asyncio.to_thread(store.save, image, fields)
-        job.message = job.detail = None
+        job.phase, job.phase_args = None, {}
         job.progress = None
         job.status = "done"
     except Exception as e:  # one failed job must not kill the worker
-        job.message = job.detail = None
+        job.phase, job.phase_args = None, {}
         job.progress = None
         if job.cancel:
             job.status = "cancelled"

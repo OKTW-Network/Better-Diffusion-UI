@@ -565,7 +565,7 @@ class StepTracker:
                 self._reported_total = total
             self.on_step(step_done)
             if is_last and self.on_status is not None:
-                self.on_status("Decoding image")
+                self.on_status("decoding")
 
 
 _step_watcher = ThreadPoolExecutor(1, thread_name_prefix="step-watcher")

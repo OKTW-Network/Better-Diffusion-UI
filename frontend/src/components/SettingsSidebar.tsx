@@ -1,4 +1,5 @@
 import { Moon, Settings, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type {
   ArchitectureInfo,
   DeviceInfo,
@@ -65,19 +66,20 @@ export function SettingsSidebar({
   compact = false,
   className,
 }: SettingsSidebarProps) {
+  const { t } = useTranslation()
   let statusDotClass = 'bg-amber-500'
-  let statusLabel = 'Connecting…'
+  let statusLabel = t('connecting')
   if (healthError) {
     statusDotClass = 'bg-destructive'
-    statusLabel = 'Backend offline'
+    statusLabel = t('backendOffline')
   } else if (deviceInfo) {
     statusDotClass = 'bg-emerald-500'
-    statusLabel = deviceInfo.gpu ?? 'No GPU'
+    statusLabel = deviceInfo.gpu ?? t('noGpu')
   }
 
   return (
     <aside
-      aria-label="Settings"
+      aria-label={t('settings')}
       className={cn(
         'flex h-full min-h-0 shrink-0 flex-col border-l bg-card/50',
         compact ? 'w-64 xl:w-72' : 'w-72 xl:w-80',
@@ -99,8 +101,8 @@ export function SettingsSidebar({
             variant="ghost"
             size="icon-sm"
             onClick={onToggleDarkMode}
-            title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label="Toggle theme"
+            title={darkMode ? t('lightMode') : t('darkMode')}
+            aria-label={t('toggleTheme')}
             className="size-9 desktop:size-7"
           >
             {darkMode ? <Sun /> : <Moon />}
@@ -111,8 +113,8 @@ export function SettingsSidebar({
               variant="ghost"
               size="icon-sm"
               onClick={onClose}
-              title="Close settings"
-              aria-label="Close settings"
+              title={t('closeSettings')}
+              aria-label={t('closeSettings')}
               className="size-9 desktop:size-7"
             >
               <X />
@@ -129,16 +131,16 @@ export function SettingsSidebar({
         <div className="shrink-0 border-b px-3 py-2">
           <TabsList
             activateOnFocus
-            aria-label="Settings sections"
+            aria-label={t('settingsSections')}
             className="grid h-auto! w-full grid-cols-2 gap-1 p-1"
           >
             <TabsTrigger value="generation" className="py-2 text-xs desktop:py-1">
               <SlidersHorizontal className="size-3.5" />
-              Generation
+              {t('generation')}
             </TabsTrigger>
             <TabsTrigger value="system" className="py-2 text-xs desktop:py-1">
               <Settings className="size-3.5" />
-              System
+              {t('system')}
             </TabsTrigger>
           </TabsList>
         </div>

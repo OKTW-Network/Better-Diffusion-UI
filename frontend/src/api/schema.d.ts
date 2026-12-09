@@ -510,13 +510,18 @@ export interface components {
              * @description Denoising speed in steps per second
              */
             step_rate?: number | null;
-            /** Message */
-            message?: string | null;
             /**
-             * Detail
-             * @description Fast-changing counter within `message`, e.g. download size
+             * Phase
+             * @description Current non-step phase; the UI turns it into localized text
              */
-            detail?: string | null;
+            phase?: ("downloading" | "downloading_tokenizer" | "loading_model" | "loading_preview_decoder" | "preparing" | "compiling" | "tuning" | "decoding" | "saving") | null;
+            /**
+             * Phase Args
+             * @description Values for `phase`, e.g. model name or bytes downloaded
+             */
+            phase_args?: {
+                [key: string]: string | number;
+            };
             /**
              * Progress
              * @description Progress (0-1) of the current non-step phase, e.g. model download

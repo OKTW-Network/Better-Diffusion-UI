@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, ChevronDown, Dices, RefreshCw, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type {
   ArchitectureInfo,
   GenerateParams,
@@ -52,12 +53,6 @@ const ASPECT_ICON_MAX = 17
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 const first = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
-
-const PREDICTION_OPTIONS = [
-  { value: 'auto', label: 'Auto (from checkpoint)' },
-  { value: 'epsilon', label: 'Epsilon' },
-  { value: 'v_prediction', label: 'V-Prediction' },
-]
 
 const MODEL_ADVANCED_KEYS = ['clip_skip', 'prediction'] as const
 const SAMPLING_ADVANCED_KEYS = [
@@ -203,9 +198,10 @@ function LoraList({
   files: string[]
   onChange: (next: LoraRef[]) => void
 }) {
+  const { t } = useTranslation()
   const addable = files.filter((f) => !loras.some((l) => l.file === f))
   const addItems = [
-    { value: '', label: files.length ? 'Add LoRA…' : 'No LoRA files found' },
+    { value: '', label: files.length ? t('addLora') : t('noLoraFiles') },
     ...addable.map((file) => ({ value: file, label: file })),
   ]
   const update = (i: number, weight: number) =>
@@ -213,8 +209,8 @@ function LoraList({
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2">
-      <Label htmlFor={`${id}-lora-add`} className="text-[11px] text-muted-foreground">
-        LoRA <span className="ml-1 opacity-70">(Optional)</span>
+      <Label htmlFor={`${id}-lora-add`} className="block text-[11px] text-muted-foreground">
+        LoRA<span className="opacity-70">{t('optional')}</span>
       </Label>
       {loras.map((lora, i) => (
         <div key={lora.file} className="grid grid-cols-1 gap-0.5">
@@ -224,7 +220,7 @@ function LoraList({
                 'min-w-0 flex-1 truncate text-xs',
                 !files.includes(lora.file) && 'text-destructive',
               )}
-              title={files.includes(lora.file) ? lora.file : `${lora.file} (missing)`}
+              title={files.includes(lora.file) ? lora.file : t('missing', { file: lora.file })}
             >
               {lora.file.replace(/\.safetensors$/i, '')}
             </span>
@@ -232,8 +228,8 @@ function LoraList({
               type="button"
               variant="ghost"
               size="icon-xs"
-              title={`Remove ${lora.file}`}
-              aria-label={`Remove ${lora.file}`}
+              title={t('removeFile', { file: lora.file })}
+              aria-label={t('removeFile', { file: lora.file })}
               className="size-9 text-muted-foreground"
               onClick={() => onChange(loras.filter((_, j) => j !== i))}
             >
@@ -242,7 +238,7 @@ function LoraList({
           </div>
           <div className="flex items-center gap-2">
             <Slider
-              aria-label={`${lora.file} strength`}
+              aria-label={t('fileStrength', { file: lora.file })}
               min={-1}
               max={2}
               step={0.05}
@@ -251,7 +247,7 @@ function LoraList({
               className="mr-1 flex-1"
             />
             <NumberField
-              aria-label={`${lora.file} strength`}
+              aria-label={t('fileStrength', { file: lora.file })}
               min={-4}
               max={4}
               step={0.05}
@@ -293,6 +289,7 @@ function AdvancedOptions({
   forceOpen: boolean
   children: ReactNode
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   if (forceOpen && !open) setOpen(true)
   return (
@@ -302,9 +299,9 @@ function AdvancedOptions({
       className="rounded-lg border border-dashed px-3 py-2 data-open:pb-1"
     >
       <CollapsibleTrigger className="group/advanced flex w-full cursor-pointer items-center justify-between gap-2 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        Advanced options
+        {t('advancedOptions')}
         <span className="flex items-center gap-1.5 text-[11px]">
-          {changed > 0 && !open && `${changed} changed`}
+          {changed > 0 && !open && t('nChanged', { n: changed })}
           <ChevronDown className="size-3.5 transition-transform group-data-panel-open/advanced:rotate-180" />
         </span>
       </CollapsibleTrigger>
@@ -331,6 +328,7 @@ function LayerListInput({
   disabled?: boolean
   onChange: (v: number[]) => void
 }) {
+  const { t } = useTranslation()
   return (
     <div className="grid gap-1">
       <Label htmlFor={id} className="text-[11px] text-muted-foreground">
@@ -341,7 +339,7 @@ function LayerListInput({
         key={value.join(',')}
         id={id}
         inputMode="numeric"
-        placeholder="None"
+        placeholder={t('none')}
         defaultValue={value.join(', ')}
         disabled={disabled}
         onBlur={(e) => {
@@ -369,7 +367,13 @@ export function GenerationSettingsTab({
   onComponentChange,
   highlightedField,
 }: GenerationSettingsTabProps) {
+  const { t } = useTranslation()
   const id = useId()
+  const predictionOptions = [
+    { value: 'auto', label: t('predictionAuto') },
+    { value: 'epsilon', label: 'Epsilon' },
+    { value: 'v_prediction', label: 'V-Prediction' },
+  ]
   const hl = (field: string) =>
     highlightedField === field || highlightedField === 'all'
       ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-all'
@@ -408,11 +412,11 @@ export function GenerationSettingsTab({
 
   return (
     <>
-      <GroupHeading>Model</GroupHeading>
+      <GroupHeading>{t('model')}</GroupHeading>
       <section className={cn('grid gap-3', hl('model'))}>
         <div className="flex items-center justify-between gap-2">
           <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
-            Model Architecture
+            {t('modelArchitecture')}
           </Label>
           <Button
             type="button"
@@ -420,8 +424,8 @@ export function GenerationSettingsTab({
             size="icon-xs"
             onClick={onRefreshModels}
             disabled={isRefreshingModels}
-            title="Refresh model folders"
-            aria-label="Refresh model folders"
+            title={t('refreshModels')}
+            aria-label={t('refreshModels')}
             className="size-8 desktop:size-6"
           >
             <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
@@ -456,12 +460,12 @@ export function GenerationSettingsTab({
           const isMissingCustom =
             Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
           const headItems = [
-            { value: '', label: slot.required ? 'Select .safetensors…' : 'Built-in / None' },
-            ...(isMissingCustom ? [{ value: selected, label: `${selected} (missing)` }] : []),
+            { value: '', label: slot.required ? t('selectSafetensors') : t('builtInNone') },
+            ...(isMissingCustom ? [{ value: selected, label: t('missing', { file: selected }) }] : []),
           ]
           const groups = [
-            { label: 'Local', files: folderFiles },
-            { label: 'Auto-download', files: downloadable },
+            { label: t('local'), files: folderFiles },
+            { label: t('autoDownload'), files: downloadable },
           ].filter((g) => g.files.length)
           const slotItems = [
             ...headItems,
@@ -472,10 +476,10 @@ export function GenerationSettingsTab({
             <div key={slot.key} className="grid gap-1">
               <Label
                 htmlFor={`${id}-comp-${slot.key}`}
-                className="text-[11px] text-muted-foreground"
+                className="block text-[11px] text-muted-foreground"
               >
                 {slot.label}
-                {!slot.required && <span className="ml-1 opacity-70">(Optional)</span>}
+                {!slot.required && <span className="opacity-70">{t('optional')}</span>}
               </Label>
               <Select
                 value={selected}
@@ -525,13 +529,13 @@ export function GenerationSettingsTab({
           {clipSkip != null && (
             <NumberSetting
               id={`${id}-clip-skip`}
-              label="Clip Skip"
+              label={t('clipSkip')}
               value={clipSkip}
               min={1}
               max={12}
               step={1}
               sliderMax={4}
-              description="CLIP layer used for the prompt, counted from the end. SDXL default is 2"
+              description={t('clipSkipDesc')}
               className={hl('options')}
               onChange={(v) => onChange('clip_skip', v)}
             />
@@ -540,11 +544,11 @@ export function GenerationSettingsTab({
           {prediction != null && (
             <section className={cn('grid gap-1.5', hl('options'))}>
               <Label htmlFor={`${id}-prediction`} className="text-xs text-muted-foreground">
-                Prediction Type
+                {t('predictionType')}
               </Label>
               <Select
                 value={prediction}
-                items={PREDICTION_OPTIONS}
+                items={predictionOptions}
                 onValueChange={(v) => {
                   if (v) onChange('prediction', v as SamplingOptions['prediction'])
                 }}
@@ -553,7 +557,7 @@ export function GenerationSettingsTab({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PREDICTION_OPTIONS.map((o) => (
+                  {predictionOptions.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
                       {o.label}
                     </SelectItem>
@@ -561,30 +565,30 @@ export function GenerationSettingsTab({
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
-                V-prediction uses zero terminal SNR; pick it for v-pred models without the
-                checkpoint marker.{' '}
-                {[
-                  ...(activeArch?.v_pred_unsupported_samplers ?? []),
-                  ...(activeArch?.v_pred_unsupported_schedules ?? []),
-                ].join(' / ')}{' '}
-                can't run v-prediction models
+                {t('predictionDesc')}
+                {t('vPredUnsupported', {
+                  list: [
+                    ...(activeArch?.v_pred_unsupported_samplers ?? []),
+                    ...(activeArch?.v_pred_unsupported_schedules ?? []),
+                  ].join(' / '),
+                })}
               </p>
             </section>
           )}
         </AdvancedOptions>
       )}
 
-      <GroupHeading>Image</GroupHeading>
+      <GroupHeading>{t('image')}</GroupHeading>
       <section className={cn('grid gap-2.5', hl('size'))}>
         <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs text-muted-foreground">Dimensions (W × H)</Label>
+          <Label className="text-xs text-muted-foreground">{t('dimensions')}</Label>
           <span className="text-[11px] text-muted-foreground tabular-nums">
             {params.width} × {params.height}
           </span>
         </div>
 
         <ToggleGroup
-          aria-label="Size presets"
+          aria-label={t('sizePresets')}
           variant="outline"
           size="sm"
           spacing={1.5}
@@ -621,7 +625,7 @@ export function GenerationSettingsTab({
         <div className="flex items-end gap-1.5">
           <div className="grid flex-1 gap-1">
             <Label htmlFor={`${id}-width`} className="text-[11px] text-muted-foreground">
-              Width
+              {t('width')}
             </Label>
             <NumberField
               id={`${id}-width`}
@@ -641,8 +645,8 @@ export function GenerationSettingsTab({
             variant="ghost"
             size="icon-sm"
             onClick={() => onSizeChange(params.height, params.width)}
-            title="Swap width and height"
-            aria-label="Swap width and height"
+            title={t('swapSize')}
+            aria-label={t('swapSize')}
             className="mb-0.5 size-9 shrink-0 desktop:size-7"
           >
             <ArrowLeftRight />
@@ -650,7 +654,7 @@ export function GenerationSettingsTab({
 
           <div className="grid flex-1 gap-1">
             <Label htmlFor={`${id}-height`} className="text-[11px] text-muted-foreground">
-              Height
+              {t('height')}
             </Label>
             <NumberField
               id={`${id}-height`}
@@ -667,11 +671,11 @@ export function GenerationSettingsTab({
         </div>
       </section>
 
-      <GroupHeading>Sampling</GroupHeading>
+      <GroupHeading>{t('sampling')}</GroupHeading>
       {samplerItems.length > 0 && (
         <section className={cn('grid gap-1.5', hl('sampler'))}>
           <Label htmlFor={`${id}-sampler`} className="text-xs text-muted-foreground">
-            Sampler
+            {t('sampler')}
           </Label>
           <Select
             value={params.sampler ?? samplerItems[0]}
@@ -697,7 +701,7 @@ export function GenerationSettingsTab({
       {schedules.length > 1 && (
         <section className={cn('grid gap-1.5', hl('sampler'))}>
           <Label htmlFor={`${id}-scheduler`} className="text-xs text-muted-foreground">
-            Schedule Type
+            {t('scheduleType')}
           </Label>
           <Select
             value={params.scheduler ?? schedules[0]}
@@ -722,7 +726,7 @@ export function GenerationSettingsTab({
 
       <NumberSetting
         id={`${id}-steps`}
-        label="Steps"
+        label={t('steps')}
         value={params.steps}
         min={1}
         max={150}
@@ -734,7 +738,7 @@ export function GenerationSettingsTab({
 
       <NumberSetting
         id={`${id}-cfg`}
-        label="CFG Scale"
+        label={t('cfgScale')}
         value={params.cfg}
         min={0}
         max={30}
@@ -747,7 +751,7 @@ export function GenerationSettingsTab({
       <section className={cn('grid gap-2', hl('seed'))}>
         <div className="flex items-center justify-between gap-2">
           <Label htmlFor={`${id}-seed`} className="text-xs text-muted-foreground">
-            Seed
+            {t('seed')}
           </Label>
           <Button
             type="button"
@@ -757,13 +761,13 @@ export function GenerationSettingsTab({
             className="h-8 gap-1 px-2.5 text-muted-foreground hover:text-foreground desktop:h-6 desktop:px-2"
           >
             <Dices className="size-3" />
-            Random
+            {t('random')}
           </Button>
         </div>
         <Input
           id={`${id}-seed`}
           inputMode="numeric"
-          placeholder="Random"
+          placeholder={t('random')}
           value={params.seed ?? ''}
           onChange={(e) => {
             const digits = e.target.value.replace(/\D/g, '')
@@ -784,17 +788,13 @@ export function GenerationSettingsTab({
           {cfgRescale != null && (
             <NumberSetting
               id={`${id}-cfg-rescale`}
-              label="CFG Rescale"
+              label={t('cfgRescale')}
               value={cfgRescale}
               min={0}
               max={1}
               step={0.05}
               disabled={params.cfg <= 1}
-              description={
-                params.cfg <= 1
-                  ? 'No effect when CFG Scale is 1 or lower'
-                  : 'Reduces overexposure at high CFG; 0.7 is typical for v-prediction models'
-              }
+              description={params.cfg <= 1 ? t('cfgRescaleNoEffect') : t('cfgRescaleDesc')}
               className={hl('options')}
               onChange={(v) => onChange('cfg_rescale', v)}
             />
@@ -803,13 +803,13 @@ export function GenerationSettingsTab({
           {shift != null && (
             <NumberSetting
               id={`${id}-shift`}
-              label="Shift"
+              label={t('shift')}
               value={shift}
               min={0.1}
               max={20}
               step={0.1}
               sliderMax={10}
-              description="Higher values spend more steps on composition, lower on detail"
+              description={t('shiftDesc')}
               className={hl('options')}
               onChange={(v) => onChange('shift', v)}
             />
@@ -817,14 +817,10 @@ export function GenerationSettingsTab({
 
           {skipLayers != null && (
             <section className={cn('grid gap-2', hl('options'))}>
-              <span className="text-xs text-muted-foreground">Skip Layers</span>
+              <span className="text-xs text-muted-foreground">{t('skipLayers')}</span>
               <LayerListInput
                 id={`${id}-skip-layers`}
-                label={
-                  params.cfg === 1
-                    ? 'Negative branch (off: CFG Scale is 1)'
-                    : 'Negative branch (CFG)'
-                }
+                label={params.cfg === 1 ? t('negBranchOff') : t('negBranch')}
                 value={skipLayers}
                 maxLayers={maxLayers}
                 disabled={params.cfg === 1}
@@ -832,7 +828,7 @@ export function GenerationSettingsTab({
               />
               <LayerListInput
                 id={`${id}-slg-layers`}
-                label="Skip Layer Guidance (extra pass)"
+                label={t('slgExtraPass')}
                 value={slgLayers}
                 maxLayers={maxLayers}
                 onChange={(v) => onChange('slg_layers', v)}
@@ -840,9 +836,9 @@ export function GenerationSettingsTab({
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    ['slg_scale', 'SLG Scale', slgScale, 10],
-                    ['skip_layer_start', 'Start', skipStart, skipStop],
-                    ['skip_layer_stop', 'End', skipStop, 1],
+                    ['slg_scale', t('slgScale'), slgScale, 10],
+                    ['skip_layer_start', t('start'), skipStart, skipStop],
+                    ['skip_layer_stop', t('end'), skipStop, 1],
                   ] as const
                 ).map(([key, label, value, max]) => (
                   <div key={key} className="grid gap-1">
@@ -869,10 +865,9 @@ export function GenerationSettingsTab({
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Zero-based DiT block indices
-                {Number.isFinite(maxLayers) ? ` (0–${maxLayers - 1})` : ''}, comma separated. SLG
-                runs only with layers and a scale above 0. Start / End limit both to that fraction
-                of the steps
+                {t('skipLayersHelp', {
+                  range: Number.isFinite(maxLayers) ? t('paren', { text: `0–${maxLayers - 1}` }) : '',
+                })}
               </p>
             </section>
           )}

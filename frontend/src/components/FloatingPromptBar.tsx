@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { useRef, type KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
@@ -39,6 +40,7 @@ export function FloatingPromptBar({
   onCancel,
   highlightField,
 }: FloatingPromptBarProps) {
+  const { t } = useTranslation()
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
   const restoreAndFocus = () => {
@@ -55,16 +57,16 @@ export function FloatingPromptBar({
     }
   }
 
-  let actionLabel = 'Generate'
+  let actionLabel = t('generate')
   let actionIcon = <Sparkles className="size-4" />
   if (cancelling) {
-    actionLabel = 'Cancelling'
+    actionLabel = t('cancelling')
     actionIcon = <Loader2 className="size-3.5 animate-spin" />
   } else if (busy) {
-    actionLabel = 'Cancel'
+    actionLabel = t('cancel')
     actionIcon = <Square className="size-3.5 fill-current" />
   } else if (submitting) {
-    actionLabel = 'Starting'
+    actionLabel = t('starting')
     actionIcon = <Loader2 className="size-3.5 animate-spin" />
   }
 
@@ -91,11 +93,11 @@ export function FloatingPromptBar({
 
   const statusCard = busy && (
     <div
-      title={statusDetail ? `${statusText} (${statusDetail})` : (statusText ?? undefined)}
+      title={statusDetail ? `${statusText}${t('paren', { text: statusDetail })}` : (statusText ?? undefined)}
       className="pointer-events-auto absolute bottom-full left-1/2 mb-2 flex w-max max-w-full -translate-x-1/2 items-center gap-2 overflow-hidden rounded-xl border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
     >
       <Progress
-        aria-label="Generation progress"
+        aria-label={t('generationProgress')}
         value={progress}
         className="absolute inset-x-0 bottom-0 *:data-[slot=progress-track]:h-0.5 *:data-[slot=progress-track]:rounded-none"
       />
@@ -121,7 +123,7 @@ export function FloatingPromptBar({
           <button
             type="button"
             onClick={onDismissError}
-            aria-label="Dismiss error"
+            aria-label={t('dismissError')}
             className="rounded p-0.5 opacity-80 transition-opacity hover:opacity-100"
           >
             <X className="size-3.5" />
@@ -147,8 +149,8 @@ export function FloatingPromptBar({
                 variant="ghost"
                 size="icon-sm"
                 onClick={restoreAndFocus}
-                title="Expand prompt input"
-                aria-label="Expand prompt input"
+                title={t('expandPromptInput')}
+                aria-label={t('expandPromptInput')}
                 className="size-9 shrink-0 desktop:size-7"
               >
                 <ChevronUp />
@@ -158,18 +160,18 @@ export function FloatingPromptBar({
                 type="button"
                 onClick={restoreAndFocus}
                 className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none desktop:h-7 desktop:min-h-0"
-                title="Click to edit prompt"
+                title={t('clickToEdit')}
               >
                 <span className="min-w-0 flex-1 truncate text-sm">
                   {prompt.trim() ? (
                     prompt
                   ) : (
-                    <span className="text-muted-foreground">Enter a prompt to generate…</span>
+                    <span className="text-muted-foreground">{t('enterPromptHint')}</span>
                   )}
                 </span>
                 {hasNegativeContent && (
                   <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-                    Neg
+                    {t('negShort')}
                   </span>
                 )}
               </button>
@@ -178,7 +180,7 @@ export function FloatingPromptBar({
             <div className="pointer-events-auto @container relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs leading-none font-medium text-muted-foreground">
-                  Prompt
+                  {t('prompt')}
                 </span>
 
                 <div className="-mr-1 flex shrink-0 items-center gap-1">
@@ -187,19 +189,19 @@ export function FloatingPromptBar({
                     variant="ghost"
                     size="xs"
                     onClick={() => onModeChange(mode === 'expanded' ? 'default' : 'expanded')}
-                    title={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
-                    aria-label={mode === 'expanded' ? 'Restore default height' : 'Expand upward'}
+                    title={mode === 'expanded' ? t('restoreHeight') : t('expandUpward')}
+                    aria-label={mode === 'expanded' ? t('restoreHeight') : t('expandUpward')}
                     className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
                   >
                     {mode === 'expanded' ? (
                       <>
                         <Minimize2 className="size-3" />
-                        <span className="hidden @[24rem]:inline">Default</span>
+                        <span className="hidden @[24rem]:inline">{t('default')}</span>
                       </>
                     ) : (
                       <>
                         <Maximize2 className="size-3" />
-                        <span className="hidden @[24rem]:inline">Expand</span>
+                        <span className="hidden @[24rem]:inline">{t('expand')}</span>
                       </>
                     )}
                   </Button>
@@ -209,23 +211,23 @@ export function FloatingPromptBar({
                     variant="ghost"
                     size="xs"
                     onClick={() => onModeChange('collapsed')}
-                    title="Collapse to single-line preview"
-                    aria-label="Collapse prompt input"
+                    title={t('collapsePreview')}
+                    aria-label={t('collapsePromptInput')}
                     className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
                   >
                     <ChevronDown className="size-3.5" />
-                    <span className="hidden @[24rem]:inline">Collapse</span>
+                    <span className="hidden @[24rem]:inline">{t('collapse')}</span>
                   </Button>
                 </div>
               </div>
 
               <Textarea
                 ref={promptRef}
-                aria-label="Prompt"
+                aria-label={t('prompt')}
                 placeholder={
                   isFinePointer
-                    ? 'Describe the image you want to generate… (Ctrl + Enter)'
-                    : 'Describe the image you want to generate…'
+                    ? `${t('promptPlaceholder')}${t('paren', { text: 'Ctrl + Enter' })}`
+                    : t('promptPlaceholder')
                 }
                 value={prompt}
                 onChange={(e) => onPromptChange(e.target.value)}
@@ -255,7 +257,7 @@ export function FloatingPromptBar({
                     ) : (
                       <ChevronRight className="size-3.5" />
                     )}
-                    <span>Negative Prompt</span>
+                    <span>{t('negativePrompt')}</span>
                     {!showNegative && hasNegativeContent && (
                       <span className="size-1.5 rounded-full bg-primary" />
                     )}
@@ -266,8 +268,8 @@ export function FloatingPromptBar({
                 {showNegative && (
                   <>
                     <Textarea
-                      aria-label="Negative prompt"
-                      placeholder="Elements to avoid…"
+                      aria-label={t('negativePrompt')}
+                      placeholder={t('negativePlaceholder')}
                       value={negativePrompt}
                       onChange={(e) => onNegativePromptChange(e.target.value)}
                       onKeyDown={handleKeyDown}

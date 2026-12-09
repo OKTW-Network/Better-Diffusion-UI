@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, History, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import {
   FINAL,
   cancelJob,
@@ -41,6 +42,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import i18n, { phaseText } from '@/i18n'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { availableSamplers, availableSchedules, clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
@@ -131,17 +133,17 @@ function defaultComponentForSlot(
 
 type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
 
-const FIELD_LABELS: Record<string, string> = {
-  prompt: 'Prompt',
-  negative_prompt: 'Negative Prompt',
-  model: 'Model',
-  size: 'Size',
-  sampler: 'Sampler',
-  options: 'Sampling Options',
-  steps: 'Steps',
-  cfg: 'CFG Scale',
-  seed: 'Seed',
-}
+const FIELD_LABELS = {
+  prompt: 'prompt',
+  negative_prompt: 'negativePrompt',
+  model: 'model',
+  size: 'size',
+  sampler: 'sampler',
+  options: 'samplingOptions',
+  steps: 'steps',
+  cfg: 'cfgScale',
+  seed: 'seed',
+} as const
 
 function withLayoutTransition(update: () => void) {
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -172,6 +174,7 @@ function nameVisibleHistoryThumbs() {
 }
 
 export default function App() {
+  const { t } = useTranslation()
   const qc = useQueryClient()
   const health = useQuery({
     queryKey: ['health'],
@@ -331,22 +334,23 @@ export default function App() {
   let statusText: string | null = null
   let statusDetail: string | null = null
   const cancelling = busy && cancellingId === job.id
+  const phase = busy ? phaseText(job) : null
   if (busy) {
     if (job.status === 'queued') {
-      statusText = 'Queued'
-    } else if (job.message) {
-      statusText = job.message
-      statusDetail = job.detail ?? null
+      statusText = t('queued')
+    } else if (phase) {
+      statusText = phase[0]
+      statusDetail = phase[1]
     } else if (job.step === 0) {
-      statusText = 'Loading model'
+      statusText = t('loadingModel')
     } else {
-      statusText = 'Generating'
+      statusText = t('generating')
       statusDetail = `${job.step} / ${totalSteps}`
       const rate = job.step_rate
       if (rate) {
         const speed = rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`
         statusDetail += ` · ${speed}`
-        if (totalSteps > job.step) statusDetail += ` · ~${Math.ceil((totalSteps - job.step) / rate)}s left`
+        if (totalSteps > job.step) statusDetail += ` · ${t('secondsLeft', { n: Math.ceil((totalSteps - job.step) / rate) })}`
       }
     }
   }
@@ -377,7 +381,7 @@ export default function App() {
         if (stopped) return
         if (j === null) {
           stopped = true
-          setJob((cur) => cur && { ...cur, status: 'error', error: 'Lost connection to the server' })
+          setJob((cur) => cur && { ...cur, status: 'error', error: i18n.t('lostConnection') })
           return
         }
         update(j)
@@ -470,7 +474,8 @@ export default function App() {
       feedbackTimerRef.current = null
     }, 1200)
     if (mobilePanel === 'inspector' && key !== 'all') {
-      showMobileToast(`Applied ${FIELD_LABELS[key] ?? key}`)
+      const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS]
+      showMobileToast(t('appliedField', { field: label ? t(label) : key }))
     }
   }
 
@@ -555,7 +560,7 @@ export default function App() {
     if (mobilePanel === 'inspector') {
       setMobilePanel('none')
       setSelectedHistoryId(null)
-      showMobileToast('All parameters applied')
+      showMobileToast(t('allApplied'))
     }
   }
 
@@ -563,14 +568,14 @@ export default function App() {
     if (busy || submittingRef.current) return
     if (!params.prompt.trim()) {
       if (promptMode === 'collapsed') setPromptMode('default')
-      setSubmitError('Please enter a prompt first')
+      setSubmitError(t('enterPromptFirst'))
       return
     }
     const missingSlot = activeArch?.slots.find(
       (s) => s.required && !(effectiveParams.components?.[s.key] ?? '').trim(),
     )
     if (missingSlot) {
-      setSubmitError(`Please select ${missingSlot.label} first`)
+      setSubmitError(t('selectSlotFirst', { slot: missingSlot.label }))
       return
     }
 
@@ -621,7 +626,7 @@ export default function App() {
   }
 
   const displayError =
-    submitError ?? (job?.status === 'error' ? (job.error ?? 'Generation failed') : null)
+    submitError ?? (job?.status === 'error' ? (job.error ?? t('generationFailed')) : null)
 
   let settingsError: string | null = null
   if (settingsMutation.isError) {
@@ -668,7 +673,7 @@ export default function App() {
             className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
           />
         ))}
-        <span className="sr-only">Loading history…</span>
+        <span className="sr-only">{t('loadingHistory')}</span>
       </div>
     )
   } else if (imageList.length === 0) {
@@ -679,10 +684,8 @@ export default function App() {
             <History className="size-5" aria-hidden="true" />
           </div>
           <div className="grid gap-1">
-            <p className="text-sm font-medium">No history yet</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Generated images will appear here.
-            </p>
+            <p className="text-sm font-medium">{t('noHistoryYet')}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t('historyEmptyHint')}</p>
           </div>
         </div>
       </div>
@@ -808,13 +811,13 @@ export default function App() {
           className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-72`}
         >
           <div className="flex items-center justify-between border-b px-4 py-3">
-            <SheetTitle className="text-sm font-semibold">History</SheetTitle>
+            <SheetTitle className="text-sm font-semibold">{t('history')}</SheetTitle>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Close history"
-              title="Close history"
+              aria-label={t('closeHistory')}
+              title={t('closeHistory')}
               className="size-9"
               onClick={() => setMobilePanel('none')}
             >
@@ -829,7 +832,7 @@ export default function App() {
         <SheetContent
           side="left"
           showCloseButton={false}
-          aria-label="Past image generation parameters"
+          aria-label={t('pastImageParams')}
           className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
         >
           {selectedHistory && (
@@ -853,7 +856,7 @@ export default function App() {
         <SheetContent
           side="right"
           showCloseButton={false}
-          aria-label="Settings"
+          aria-label={t('settings')}
           className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pr-[env(safe-area-inset-right)] data-[side=right]:w-80`}
         >
           <SettingsSidebar
@@ -882,13 +885,11 @@ export default function App() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete image?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete the PNG file from disk. This action cannot be undone.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{t('deleteImageTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('deleteImageDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteImageMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteImageMutation.isPending}>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={deleteImageMutation.isPending}
@@ -896,7 +897,7 @@ export default function App() {
                 if (pendingDeleteId) deleteImageMutation.mutate(pendingDeleteId)
               }}
             >
-              {deleteImageMutation.isPending ? 'Deleting…' : 'Delete'}
+              {deleteImageMutation.isPending ? t('deleting') : t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

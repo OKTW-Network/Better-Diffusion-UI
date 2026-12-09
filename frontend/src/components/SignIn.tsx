@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { signIn } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 export function SignIn() {
+  const { t } = useTranslation()
   const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -17,7 +19,7 @@ export function SignIn() {
       await signIn(token.trim())
       location.reload()
     } catch (err) {
-      setError(String(err).includes('401') ? 'Invalid token' : String(err))
+      setError(String(err).includes('401') ? t('invalidToken') : String(err))
       setBusy(false)
     }
   }
@@ -26,7 +28,7 @@ export function SignIn() {
     <main className="flex min-h-dvh items-center justify-center bg-background p-4 text-foreground">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-3">
         <h1 className="text-lg font-semibold">Better Diffusion UI</h1>
-        <Label htmlFor="token">Access token</Label>
+        <Label htmlFor="token">{t('accessToken')}</Label>
         <Input
           id="token"
           type="password"
@@ -38,10 +40,10 @@ export function SignIn() {
           aria-describedby="token-help"
         />
         <p id="token-help" className="text-sm text-muted-foreground">
-          {error || 'Find it in the server console or data/token.'}
+          {error || t('tokenHelp')}
         </p>
         <Button type="submit" disabled={busy || !token.trim()}>
-          Sign in
+          {t('signIn')}
         </Button>
       </form>
     </main>

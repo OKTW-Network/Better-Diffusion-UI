@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta } from '@/api/client'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -22,6 +23,7 @@ export function HistoryStage({
   onClose,
   onOpenMobileInspector,
 }: HistoryStageProps) {
+  const { t } = useTranslation()
   const stripRef = useRef<HTMLDivElement>(null)
   const thumbRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -43,7 +45,7 @@ export function HistoryStage({
 
   return (
     <section
-      aria-label="Past image viewer"
+      aria-label={t('pastImageViewer')}
       className="canvas-grid relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden desktop:border-r"
     >
       <div className="pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-10 flex items-center justify-between gap-2">
@@ -65,14 +67,14 @@ export function HistoryStage({
               onClick={onOpenMobileInspector}
             >
               <SlidersHorizontal className="size-3.5" />
-              Params
+              {t('params')}
             </Button>
           )}
           <a
             href={imageUrl(selected.id)}
             download={`${selected.id}.png`}
-            title="Download image"
-            aria-label="Download image"
+            title={t('downloadImage')}
+            aria-label={t('downloadImage')}
             className={cn(
               buttonVariants({ variant: 'secondary', size: 'icon-sm' }),
               'size-9 border border-border/80 shadow-sm desktop:size-7',
@@ -86,8 +88,8 @@ export function HistoryStage({
             size="icon-sm"
             className="size-9 border border-border/80 text-destructive shadow-sm hover:text-destructive desktop:size-7"
             onClick={() => onDelete(selected.id)}
-            title="Delete image"
-            aria-label="Delete image"
+            title={t('deleteImage')}
+            aria-label={t('deleteImage')}
           >
             <Trash2 className="size-3.5" />
           </Button>
@@ -97,8 +99,8 @@ export function HistoryStage({
             size="icon-sm"
             className="size-9 border border-border/80 shadow-sm desktop:size-7"
             onClick={onClose}
-            title="Close viewer (Esc)"
-            aria-label="Close viewer"
+            title={t('closeViewerEsc')}
+            aria-label={t('closeViewer')}
           >
             <X />
           </Button>
@@ -108,8 +110,8 @@ export function HistoryStage({
       <div
         onTouchStart={(e) => {
           if (e.touches.length === 1 && (window.visualViewport?.scale ?? 1) <= 1.05) {
-            const t = e.touches[0]
-            touchStartRef.current = { x: t.clientX, y: t.clientY }
+            const touch = e.touches[0]
+            touchStartRef.current = { x: touch.clientX, y: touch.clientY }
           } else {
             touchStartRef.current = null
           }
@@ -118,9 +120,9 @@ export function HistoryStage({
           const start = touchStartRef.current
           touchStartRef.current = null
           if (!start || e.changedTouches.length !== 1) return
-          const t = e.changedTouches[0]
-          const dx = t.clientX - start.x
-          const dy = t.clientY - start.y
+          const touch = e.changedTouches[0]
+          const dx = touch.clientX - start.x
+          const dy = touch.clientY - start.y
           if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
             if (dx > 0 && hasPrev) onSelect(images[idx - 1].id)
             else if (dx < 0 && hasNext) onSelect(images[idx + 1].id)
@@ -143,8 +145,8 @@ export function HistoryStage({
             size="icon-sm"
             disabled={!hasPrev}
             onClick={() => hasPrev && onSelect(images[idx - 1].id)}
-            title="Previous image (←)"
-            aria-label="Previous image"
+            title={t('prevImageKey')}
+            aria-label={t('prevImage')}
             className="size-9 shrink-0 desktop:size-7"
           >
             <ChevronLeft />
@@ -198,8 +200,8 @@ export function HistoryStage({
             size="icon-sm"
             disabled={!hasNext}
             onClick={() => hasNext && onSelect(images[idx + 1].id)}
-            title="Next image (→)"
-            aria-label="Next image"
+            title={t('nextImageKey')}
+            aria-label={t('nextImage')}
             className="size-9 shrink-0 desktop:size-7"
           >
             <ChevronRight />

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Power, Trash2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import {
   collectGarbage,
   shutdownServer,
@@ -31,6 +32,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { LANGUAGES } from '@/i18n'
 import { clampDimension } from '@/lib/utils'
 
 interface SystemSettingsTabProps {
@@ -43,32 +45,12 @@ interface SystemSettingsTabProps {
   settingsError: string | null
 }
 
-const CPU_OFFLOAD_OPTIONS: Array<{
-  value: CpuOffloadMode
-  label: string
-  description: string
-}> = [
-  {
-    value: 'off',
-    label: 'Off (Full GPU)',
-    description: 'Keep entire model in VRAM (fastest)',
-  },
-  {
-    value: 'model',
-    label: 'Model CPU Offload',
-    description: 'Move one component to GPU at a time',
-  },
-  {
-    value: 'group',
-    label: 'Group CPU Offload',
-    description: 'Offload layers with async prefetch (low VRAM, faster than sequential)',
-  },
-  {
-    value: 'sequential',
-    label: 'Sequential CPU Offload',
-    description: 'Offload individual layers (lowest VRAM, slowest)',
-  },
-]
+const CPU_OFFLOAD_OPTIONS = [
+  { value: 'off', label: 'offloadOff', description: 'offloadOffDesc' },
+  { value: 'model', label: 'offloadModel', description: 'offloadModelDesc' },
+  { value: 'group', label: 'offloadGroup', description: 'offloadGroupDesc' },
+  { value: 'sequential', label: 'offloadSequential', description: 'offloadSequentialDesc' },
+] as const satisfies ReadonlyArray<{ value: CpuOffloadMode; label: string; description: string }>
 
 function SwitchSetting({
   id,
@@ -115,6 +97,7 @@ export function SystemSettingsTab({
   settingsDisabled,
   settingsError,
 }: SystemSettingsTabProps) {
+  const { t, i18n } = useTranslation()
   const id = useId()
   const [confirmShutdown, setConfirmShutdown] = useState(false)
   const gcMutation = useMutation({ mutationFn: collectGarbage })
@@ -140,20 +123,49 @@ export function SystemSettingsTab({
   }
 
   const gpuOptions = [
-    { value: 'auto', label: 'Auto' },
+    { value: 'auto', label: t('auto') },
     ...(deviceInfo?.gpus ?? []).map((g) => ({
       value: String(g.index),
-      label: `${g.index}: ${g.name} (${(g.memory / 2 ** 30).toFixed(0)} GB${g.integrated ? ', integrated' : ''})`,
+      label: `${g.index}: ${g.name} (${(g.memory / 2 ** 30).toFixed(0)} GB${g.integrated ? `, ${t('integrated')}` : ''})`,
     })),
   ]
 
+  const offloadItems = CPU_OFFLOAD_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label: t(opt.label),
+    description: t(opt.description),
+  }))
   const activeOffload =
-    CPU_OFFLOAD_OPTIONS.find((opt) => opt.value === systemSettings.cpu_offload) ??
-    CPU_OFFLOAD_OPTIONS[0]
+    offloadItems.find((opt) => opt.value === systemSettings.cpu_offload) ?? offloadItems[0]
 
   return (
     <>
-      <GroupHeading>Device</GroupHeading>
+      <GroupHeading>{t('interface')}</GroupHeading>
+      <section className="grid gap-1.5">
+        <Label htmlFor={`${id}-language`} className="text-xs text-muted-foreground">
+          {t('language')}
+        </Label>
+        <Select
+          value={i18n.resolvedLanguage ?? 'en'}
+          items={LANGUAGES}
+          onValueChange={(v) => {
+            if (v) void i18n.changeLanguage(v)
+          }}
+        >
+          <SelectTrigger id={`${id}-language`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {LANGUAGES.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </section>
+
+      <GroupHeading>{t('device')}</GroupHeading>
       <section className="grid gap-1.5">
         <Label htmlFor={`${id}-device`} className="text-xs text-muted-foreground">
           GPU
@@ -186,18 +198,18 @@ export function SystemSettingsTab({
           </SelectContent>
         </Select>
         <p className="text-[11px] text-muted-foreground">
-          Auto picks the discrete GPU with the most memory
+          {t('gpuAutoDesc')}
         </p>
       </section>
 
-      <GroupHeading>Memory</GroupHeading>
+      <GroupHeading>{t('memory')}</GroupHeading>
       <section className="grid gap-1.5">
         <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
-          CPU Offload
+          {t('cpuOffload')}
         </Label>
         <Select
           value={systemSettings.cpu_offload}
-          items={CPU_OFFLOAD_OPTIONS}
+          items={offloadItems}
           disabled={settingsDisabled}
           onValueChange={(v) => {
             if (!v) return
@@ -211,7 +223,7 @@ export function SystemSettingsTab({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {CPU_OFFLOAD_OPTIONS.map((opt) => (
+            {offloadItems.map((opt) => (
               <SelectItem key={opt.value} value={opt.value}>
                 {opt.label}
               </SelectItem>
@@ -223,11 +235,11 @@ export function SystemSettingsTab({
 
       <section className="grid gap-1.5">
         <Label htmlFor={`${id}-vae-tile-size`} className="text-xs text-muted-foreground">
-          VAE Tiling (px)
+          {t('vaeTiling')}
         </Label>
         <div className="flex items-center gap-2">
           <Switch
-            aria-label="Enable VAE tiling"
+            aria-label={t('enableVaeTiling')}
             checked={systemSettings.vae_tiling}
             disabled={settingsDisabled}
             onCheckedChange={(checked) =>
@@ -252,11 +264,11 @@ export function SystemSettingsTab({
           />
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Decode the image in tiles to cut peak VRAM
+          {t('vaeTilingDesc')}
         </p>
       </section>
 
-      <GroupHeading>Performance</GroupHeading>
+      <GroupHeading>{t('performance')}</GroupHeading>
       <SwitchSetting
         id={`${id}-torch-compile`}
         label="torch.compile"
@@ -267,9 +279,8 @@ export function SystemSettingsTab({
         }
         description={
           <>
-            Compile the model into optimized GPU code for faster generation. The first image at each
-            size is slower while it compiles
-            {noTriton && '. Unavailable: Triton is not installed or does not support this GPU'}
+            {t('torchCompileDesc')}
+            {noTriton && t('tritonUnavailable')}
           </>
         }
       />
@@ -282,18 +293,18 @@ export function SystemSettingsTab({
         onCheckedChange={(checked) =>
           onSystemSettingsChange({ ...systemSettings, quant_matmul: checked })
         }
-        description="Run quantized models with INT8 / FP8 math instead of restoring bf16 weights. Faster, with slightly different images. FP8 needs RTX 40 or newer on NVIDIA, RDNA4 on AMD. Requires torch.compile"
+        description={t('quantMatmulDesc')}
       />
 
       <SwitchSetting
         id={`${id}-lora-fuse`}
-        label="Fuse LoRA"
+        label={t('fuseLora')}
         checked={systemSettings.lora_fuse}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
           onSystemSettingsChange({ ...systemSettings, lora_fuse: checked })
         }
-        description="Merge LoRAs into the model weights when it loads, so they add no time per step. Changing a LoRA strength reloads the model"
+        description={t('fuseLoraDesc')}
       />
 
       <SwitchSetting
@@ -304,46 +315,46 @@ export function SystemSettingsTab({
         onCheckedChange={(checked) =>
           onSystemSettingsChange({ ...systemSettings, tunable_op: checked })
         }
-        description="Benchmark GPU matrix kernels and use the fastest for faster generation. The first image at each size is slower while it benchmarks. NVIDIA/AMD only"
+        description={t('tunableOpDesc')}
       />
 
       <SwitchSetting
         id={`${id}-fast-safetensors`}
-        label="Fast Model Loading"
+        label={t('fastLoading')}
         checked={systemSettings.fast_safetensors}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
           onSystemSettingsChange({ ...systemSettings, fast_safetensors: checked })
         }
-        description="Read model files with parallel reads that bypass the OS file cache, up to several times faster from fast SSDs. Turn off to use memory-mapped loading"
+        description={t('fastLoadingDesc')}
       />
 
-      <GroupHeading>Reproducibility</GroupHeading>
+      <GroupHeading>{t('reproducibility')}</GroupHeading>
       <SwitchSetting
         id={`${id}-cpu-rng`}
-        label="CPU Random"
+        label={t('cpuRandom')}
         checked={systemSettings.cpu_rng}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
           onSystemSettingsChange({ ...systemSettings, cpu_rng: checked })
         }
-        description="Generate seed noise on the CPU so the same seed gives the same image on any GPU. Off uses the GPU generator"
+        description={t('cpuRandomDesc')}
       >
         {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
       </SwitchSetting>
 
-      <GroupHeading>System</GroupHeading>
+      <GroupHeading>{t('system')}</GroupHeading>
       <section className="grid gap-2.5">
-        <span className="text-xs text-muted-foreground">System Info</span>
+        <span className="text-xs text-muted-foreground">{t('systemInfo')}</span>
         <div className="grid gap-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs">
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">GPU</span>
             <span className="truncate font-medium">
-              {gpuName ?? (healthError ? 'Backend offline' : 'None')}
+              {gpuName ?? (healthError ? t('backendOffline') : t('none'))}
             </span>
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Backend</span>
+            <span className="text-muted-foreground">{t('backend')}</span>
             <span className="font-mono text-[11px]">{backendLabel}</span>
           </div>
           <div className="flex items-center justify-between gap-3">
@@ -351,7 +362,7 @@ export function SystemSettingsTab({
             <span className="truncate font-mono text-[11px]">{deviceInfo?.torch ?? '—'}</span>
           </div>
           <div className="grid gap-1 border-t border-border/60 pt-2">
-            <span className="text-muted-foreground">Models Folder</span>
+            <span className="text-muted-foreground">{t('modelsFolder')}</span>
             <span className="font-mono text-[11px] break-all text-foreground/80">
               {catalog?.models_dir ?? '—'}
             </span>
@@ -360,7 +371,7 @@ export function SystemSettingsTab({
       </section>
 
       <section className="grid gap-1.5">
-        <span className="text-xs text-muted-foreground">Server</span>
+        <span className="text-xs text-muted-foreground">{t('server')}</span>
         <div className="grid grid-cols-2 gap-1.5">
           <Button
             type="button"
@@ -368,10 +379,10 @@ export function SystemSettingsTab({
             size="sm"
             disabled={gcMutation.isPending || shutdownMutation.isSuccess}
             onClick={() => gcMutation.mutate()}
-            title="Run garbage collection and release cached GPU / pinned memory"
+            title={t('freeMemoryTitle')}
           >
             <Trash2 />
-            {gcMutation.isPending ? 'Freeing…' : 'Free Memory'}
+            {gcMutation.isPending ? t('freeing') : t('freeMemory')}
           </Button>
           <Button
             type="button"
@@ -381,14 +392,14 @@ export function SystemSettingsTab({
             onClick={() => setConfirmShutdown(true)}
           >
             <Power />
-            Shut Down
+            {t('shutDown')}
           </Button>
         </div>
         {gcMutation.isSuccess && !shutdownMutation.isSuccess && (
-          <p className="text-[11px] text-muted-foreground">Unused memory released</p>
+          <p className="text-[11px] text-muted-foreground">{t('memoryReleased')}</p>
         )}
         {shutdownMutation.isSuccess && (
-          <p className="text-[11px] text-muted-foreground">Server stopped</p>
+          <p className="text-[11px] text-muted-foreground">{t('serverStopped')}</p>
         )}
         {(gcMutation.error ?? shutdownMutation.error) && (
           <p className="text-[11px] text-destructive">
@@ -405,20 +416,17 @@ export function SystemSettingsTab({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Shut down server?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Running and queued jobs will be cancelled. You will need to start the server again to
-              keep using the UI.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{t('shutDownTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('shutDownDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={shutdownMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={shutdownMutation.isPending}>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={shutdownMutation.isPending}
               onClick={() => shutdownMutation.mutate()}
             >
-              {shutdownMutation.isPending ? 'Shutting down…' : 'Shut Down'}
+              {shutdownMutation.isPending ? t('shuttingDown') : t('shutDown')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

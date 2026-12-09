@@ -341,7 +341,7 @@ def test_step_pacer_reports_steps_when_gpu_finishes_and_cancels_while_waiting(mo
     auto_ready = True
     assert pacer.step_end(sched) is True
     assert reported == [1, 2, 3]
-    assert statuses == ["Decoding image"]
+    assert statuses == ["decoding"]
     assert pacer.flush() is True
 
     reported.clear()
