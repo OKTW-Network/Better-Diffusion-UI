@@ -234,11 +234,12 @@ export function SystemSettingsTab({
       </section>
 
       <section className="grid gap-1.5">
-        <Label htmlFor={`${id}-vae-tile-size`} className="text-xs text-muted-foreground">
-          {t('vaeTiling')}
-        </Label>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={`${id}-vae-tiling`} className="text-xs text-muted-foreground">
+            {t('vaeTiling')}
+          </Label>
           <Switch
+            id={`${id}-vae-tiling`}
             aria-label={t('enableVaeTiling')}
             checked={systemSettings.vae_tiling}
             disabled={settingsDisabled}
@@ -246,23 +247,24 @@ export function SystemSettingsTab({
               onSystemSettingsChange({ ...systemSettings, vae_tiling: checked })
             }
           />
-          <NumberField
-            id={`${id}-vae-tile-size`}
-            min={256}
-            max={2048}
-            step={64}
-            snapOnStep
-            value={systemSettings.vae_tile_size}
-            disabled={settingsDisabled || !systemSettings.vae_tiling}
-            onValueCommitted={(v) => {
-              const next = clampDimension(v ?? NaN, 64)
-              if (next !== systemSettings.vae_tile_size) {
-                onSystemSettingsChange({ ...systemSettings, vae_tile_size: next })
-              }
-            }}
-            className="tabular-nums"
-          />
         </div>
+        <NumberField
+          id={`${id}-vae-tile-size`}
+          aria-label={t('vaeTiling')}
+          min={256}
+          max={2048}
+          step={64}
+          snapOnStep
+          value={systemSettings.vae_tile_size}
+          disabled={settingsDisabled || !systemSettings.vae_tiling}
+          onValueCommitted={(v) => {
+            const next = clampDimension(v ?? NaN, 64)
+            if (next !== systemSettings.vae_tile_size) {
+              onSystemSettingsChange({ ...systemSettings, vae_tile_size: next })
+            }
+          }}
+          className="tabular-nums"
+        />
         <p className="text-[11px] text-muted-foreground">
           {t('vaeTilingDesc')}
         </p>
@@ -344,7 +346,7 @@ export function SystemSettingsTab({
       </SwitchSetting>
 
       <GroupHeading>{t('system')}</GroupHeading>
-      <section className="grid gap-2.5">
+      <section className="grid gap-1.5">
         <span className="text-xs text-muted-foreground">{t('systemInfo')}</span>
         <div className="grid gap-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs">
           <div className="flex items-center justify-between gap-3">
@@ -377,6 +379,7 @@ export function SystemSettingsTab({
             type="button"
             variant="outline"
             size="sm"
+            className="h-9 desktop:h-8"
             disabled={gcMutation.isPending || shutdownMutation.isSuccess}
             onClick={() => gcMutation.mutate()}
             title={t('freeMemoryTitle')}
@@ -388,6 +391,7 @@ export function SystemSettingsTab({
             type="button"
             variant="destructive"
             size="sm"
+            className="h-9 desktop:h-8"
             disabled={shutdownMutation.isPending || shutdownMutation.isSuccess}
             onClick={() => setConfirmShutdown(true)}
           >

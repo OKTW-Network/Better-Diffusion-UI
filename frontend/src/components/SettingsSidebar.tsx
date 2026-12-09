@@ -107,7 +107,7 @@ export function SettingsSidebar({
             onClick={onToggleDarkMode}
             title={darkMode ? t('lightMode') : t('darkMode')}
             aria-label={t('toggleTheme')}
-            className="size-9 desktop:size-7"
+            className="size-9"
           >
             {darkMode ? <Sun /> : <Moon />}
           </Button>
@@ -119,7 +119,7 @@ export function SettingsSidebar({
               onClick={onClose}
               title={t('closeSettings')}
               aria-label={t('closeSettings')}
-              className="size-9 desktop:size-7"
+              className="size-9"
             >
               <X />
             </Button>

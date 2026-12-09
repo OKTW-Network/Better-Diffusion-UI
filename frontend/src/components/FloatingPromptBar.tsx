@@ -191,7 +191,7 @@ export function FloatingPromptBar({
                     onClick={() => onModeChange(mode === 'expanded' ? 'default' : 'expanded')}
                     title={mode === 'expanded' ? t('restoreHeight') : t('expandUpward')}
                     aria-label={mode === 'expanded' ? t('restoreHeight') : t('expandUpward')}
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
+                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-6 desktop:px-1.5"
                   >
                     {mode === 'expanded' ? (
                       <>
@@ -213,9 +213,9 @@ export function FloatingPromptBar({
                     onClick={() => onModeChange('collapsed')}
                     title={t('collapsePreview')}
                     aria-label={t('collapsePromptInput')}
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-5 desktop:px-1.5"
+                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground desktop:h-6 desktop:px-1.5"
                   >
-                    <ChevronDown className="size-3.5" />
+                    <ChevronDown className="size-3" />
                     <span className="hidden @[24rem]:inline">{t('collapse')}</span>
                   </Button>
                 </div>
@@ -274,7 +274,7 @@ export function FloatingPromptBar({
                       onChange={(e) => onNegativePromptChange(e.target.value)}
                       onKeyDown={handleKeyDown}
                       className={cn(
-                        'thin-scrollbar resize-none overflow-y-auto text-base transition-all desktop:text-xs',
+                        'thin-scrollbar resize-none overflow-y-auto transition-all',
                         mode === 'default'
                           ? 'max-h-20 min-h-[2.75rem]'
                           : 'max-h-[20dvh] min-h-[min(5rem,20dvh)]',

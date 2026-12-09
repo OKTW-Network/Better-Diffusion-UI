@@ -182,11 +182,21 @@ function NumberSetting({
   onChange: (v: number) => void
 }) {
   return (
-    <section className={cn('grid gap-2.5', className)}>
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id} className="text-xs text-muted-foreground">
-          {label}
-        </Label>
+    <section className={cn('grid gap-1.5', className)}>
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      <div className="flex items-center gap-2">
+        <Slider
+          aria-label={label}
+          min={min}
+          max={sliderMax}
+          step={step}
+          disabled={disabled}
+          value={[Math.min(sliderMax, Math.max(min, value))]}
+          onValueChange={(v) => onChange(first(v))}
+          className="mr-1 flex-1"
+        />
         <NumberField
           id={id}
           min={min}
@@ -196,17 +206,9 @@ function NumberSetting({
           disabled={disabled}
           onValueChange={(v) => v !== null && onChange(v)}
           onValueCommitted={(v) => v === null && onChange(min)}
-          className="w-20 text-right tabular-nums desktop:h-7! desktop:w-16"
+          className="w-20 text-right tabular-nums desktop:w-16"
         />
       </div>
-      <Slider
-        min={min}
-        max={sliderMax}
-        step={step}
-        disabled={disabled}
-        value={[Math.min(sliderMax, Math.max(min, value))]}
-        onValueChange={(v) => onChange(first(v))}
-      />
       {description && <p className="text-[11px] text-muted-foreground">{description}</p>}
     </section>
   )
@@ -233,8 +235,8 @@ function LoraList({
     onChange(loras.map((l, j) => (j === i ? { ...l, weight } : l)))
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-2">
-      <Label htmlFor={`${id}-lora-add`} className="block text-[11px] text-muted-foreground">
+    <div className="grid min-w-0 grid-cols-1 gap-1.5">
+      <Label htmlFor={`${id}-lora-add`} className="block text-xs text-muted-foreground">
         LoRA<span className="opacity-70">{t('optional')}</span>
       </Label>
       {loras.map((lora, i) => (
@@ -279,7 +281,7 @@ function LoraList({
               value={lora.weight ?? 1}
               onValueChange={(v) => v !== null && update(i, v)}
               onValueCommitted={(v) => v === null && update(i, 0)}
-              className="h-8! w-14 px-1.5 py-0 text-right text-sm tabular-nums desktop:h-6! desktop:text-xs!"
+              className="w-20 text-right tabular-nums desktop:w-16"
             />
           </div>
         </div>
@@ -463,44 +465,46 @@ export function GenerationSettingsTab({
     <>
       <GroupHeading>{t('model')}</GroupHeading>
       <section className={cn('grid gap-3', hl('model'))}>
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
-            {t('modelArchitecture')}
-          </Label>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={onRefreshModels}
-            disabled={isRefreshingModels}
-            title={t('refreshModels')}
-            aria-label={t('refreshModels')}
-            className="size-8 desktop:size-6"
-          >
-            <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
-          </Button>
-        </div>
+        <div className="grid gap-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
+              {t('modelArchitecture')}
+            </Label>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={onRefreshModels}
+              disabled={isRefreshingModels}
+              title={t('refreshModels')}
+              aria-label={t('refreshModels')}
+              className="size-9 text-muted-foreground"
+            >
+              <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
+            </Button>
+          </div>
 
-        <Select
-          value={params.architecture}
-          items={archItems}
-          onValueChange={(v) => {
-            if (!v) return
-            const found = catalog?.architectures.find((a) => a.id === v)
-            if (found) onArchitectureChange(found)
-          }}
-        >
-          <SelectTrigger id={`${id}-arch`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {archItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          <Select
+            value={params.architecture}
+            items={archItems}
+            onValueChange={(v) => {
+              if (!v) return
+              const found = catalog?.architectures.find((a) => a.id === v)
+              if (found) onArchitectureChange(found)
+            }}
+          >
+            <SelectTrigger id={`${id}-arch`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {archItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         {activeArch?.slots.map((slot) => {
           const folderFiles = catalog?.files[slot.folder] ?? []
@@ -522,10 +526,10 @@ export function GenerationSettingsTab({
           ]
 
           return (
-            <div key={slot.key} className="grid gap-1">
+            <div key={slot.key} className="grid gap-1.5">
               <Label
                 htmlFor={`${id}-comp-${slot.key}`}
-                className="block text-[11px] text-muted-foreground"
+                className="block text-xs text-muted-foreground"
               >
                 {slot.label}
                 {!slot.required && <span className="opacity-70">{t('optional')}</span>}
@@ -629,66 +633,68 @@ export function GenerationSettingsTab({
 
       <GroupHeading>{t('image')}</GroupHeading>
       <section className={cn('grid gap-2.5', hl('size'))}>
-        <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs text-muted-foreground">{t('dimensions')}</Label>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {params.width} × {params.height}
-            </span>
-            <Toggle
-              variant="outline"
-              size="sm"
-              pressed={lockedRatio !== null}
-              onPressedChange={(pressed) => {
-                const ratio =
-                  params.width > 0 && params.height > 0 ? params.width / params.height : 1
-                onLockedRatioChange(pressed ? ratio : null)
-              }}
-              title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
-              aria-label={t('lockAspectRatio')}
-              className="size-8 min-w-0 p-0 text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:text-foreground desktop:size-6"
-            >
-              {lockedRatio !== null ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
-            </Toggle>
-          </div>
-        </div>
-
-        <ToggleGroup
-          aria-label={t('sizePresets')}
-          variant="outline"
-          size="sm"
-          spacing={1.5}
-          value={activePreset ? [activePreset.label] : []}
-          onValueChange={(v) => {
-            const preset =
-              SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
-            if (preset) {
-              onSizeChange(preset.w, preset.h)
-              if (lockedRatio !== null) onLockedRatioChange(preset.w / preset.h)
-            }
-          }}
-          className="grid w-full grid-cols-3"
-        >
-          {SIZE_PRESETS.map((preset) => {
-            const active = activePreset?.label === preset.label
-            return (
-              <ToggleGroupItem
-                key={preset.label}
-                value={preset.label}
-                title={`${preset.w} × ${preset.h}`}
-                className="group/preset h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold"
+        <div className="grid gap-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs text-muted-foreground">{t('dimensions')}</Label>
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {params.width} × {params.height}
+              </span>
+              <Toggle
+                variant="default"
+                size="sm"
+                pressed={lockedRatio !== null}
+                onPressedChange={(pressed) => {
+                  const ratio =
+                    params.width > 0 && params.height > 0 ? params.width / params.height : 1
+                  onLockedRatioChange(pressed ? ratio : null)
+                }}
+                title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
+                aria-label={t('lockAspectRatio')}
+                className="size-9 min-w-0 rounded-[min(var(--radius-md),10px)] border border-transparent p-0 text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:text-foreground"
               >
-                <AspectRatioIcon
-                  width={preset.w}
-                  height={preset.h}
-                  active={active}
-                  className="text-muted-foreground transition-colors group-hover/preset:text-foreground group-aria-pressed/preset:text-foreground"
-                />
-                <span>{preset.label}</span>
-              </ToggleGroupItem>
-            )
-          })}
-        </ToggleGroup>
+                {lockedRatio !== null ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
+              </Toggle>
+            </div>
+          </div>
+
+          <ToggleGroup
+            aria-label={t('sizePresets')}
+            variant="outline"
+            size="sm"
+            spacing={1.5}
+            value={activePreset ? [activePreset.label] : []}
+            onValueChange={(v) => {
+              const preset =
+                SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
+              if (preset) {
+                onSizeChange(preset.w, preset.h)
+                if (lockedRatio !== null) onLockedRatioChange(preset.w / preset.h)
+              }
+            }}
+            className="grid w-full grid-cols-3"
+          >
+            {SIZE_PRESETS.map((preset) => {
+              const active = activePreset?.label === preset.label
+              return (
+                <ToggleGroupItem
+                  key={preset.label}
+                  value={preset.label}
+                  title={`${preset.w} × ${preset.h}`}
+                  className="group/preset h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold"
+                >
+                  <AspectRatioIcon
+                    width={preset.w}
+                    height={preset.h}
+                    active={active}
+                    className="text-muted-foreground transition-colors group-hover/preset:text-foreground group-aria-pressed/preset:text-foreground"
+                  />
+                  <span>{preset.label}</span>
+                </ToggleGroupItem>
+              )
+            })}
+          </ToggleGroup>
+        </div>
 
         <div className="flex items-end gap-1.5">
           <div className="grid flex-1 gap-1">
@@ -719,7 +725,7 @@ export function GenerationSettingsTab({
             }}
             title={t('swapSize')}
             aria-label={t('swapSize')}
-            className="mb-0.5 size-9 shrink-0 desktop:size-7"
+            className="size-9 shrink-0 desktop:mb-0.5 desktop:size-7"
           >
             <ArrowLeftRight />
           </Button>
@@ -821,7 +827,7 @@ export function GenerationSettingsTab({
         onChange={(v) => onChange('cfg', v)}
       />
 
-      <section className={cn('grid gap-2', hl('seed'))}>
+      <section className={cn('grid gap-0.5', hl('seed'))}>
         <div className="flex items-center justify-between gap-2">
           <Label htmlFor={`${id}-seed`} className="text-xs text-muted-foreground">
             {t('seed')}
@@ -831,7 +837,7 @@ export function GenerationSettingsTab({
             variant="ghost"
             size="xs"
             onClick={() => onChange('seed', null)}
-            className="h-8 gap-1 px-2.5 text-muted-foreground hover:text-foreground desktop:h-6 desktop:px-2"
+            className="h-9 gap-1 px-2.5 text-muted-foreground hover:text-foreground"
           >
             <Dices className="size-3" />
             {t('random')}
@@ -849,7 +855,7 @@ export function GenerationSettingsTab({
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur()
           }}
-          className="font-mono text-base tabular-nums desktop:text-xs"
+          className="font-mono tabular-nums"
         />
       </section>
 

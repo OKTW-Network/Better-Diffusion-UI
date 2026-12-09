@@ -136,7 +136,7 @@ export function HistoryInspectorPanel({
           type="button"
           variant={recentlyApplied === 'all' ? 'secondary' : 'default'}
           size="sm"
-          className="w-full gap-1.5"
+          className="h-9 w-full gap-1.5 desktop:h-8"
           onClick={() => onApplyAll(image)}
         >
           {recentlyApplied === 'all' ? (

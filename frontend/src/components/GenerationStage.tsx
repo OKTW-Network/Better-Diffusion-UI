@@ -105,7 +105,7 @@ export function GenerationStage({
               <div className="flex min-w-0 items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
                 <span className="font-medium">{isSplit ? t('current') : t('generated')}</span>
                 <span className="text-muted-foreground tabular-nums">
-                  {currentImage.width}×{currentImage.height}
+                  {currentImage.width} × {currentImage.height}
                 </span>
                 <span className="hidden text-muted-foreground tabular-nums sm:inline">
                   · {t('seedValue', { seed: currentImage.seed })}
