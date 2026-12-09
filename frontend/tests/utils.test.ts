@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { lockedDimensionBounds, scaleLockedDimensions } from '../src/lib/utils.ts'
+
+describe('dimension aspect ratio locking', () => {
+  it('scales both axes, preserves presets, and snaps to multiple', () => {
+    const cases: Array<{ w: number; h: number; scaledW: number; scaledH: number }> = [
+      { w: 1024, h: 1024, scaledW: 1280, scaledH: 512 },
+      { w: 1344, h: 768, scaledW: 1024, scaledH: 1152 },
+      { w: 832, h: 1216, scaledW: 512, scaledH: 640 },
+    ]
+
+    for (const multiple of [8, 16]) {
+      for (const c of cases) {
+        const ratio = c.w / c.h
+        assert.deepEqual(scaleLockedDimensions('width', c.w, ratio, multiple), {
+          width: c.w,
+          height: c.h,
+        })
+        assert.deepEqual(scaleLockedDimensions('height', c.h, ratio, multiple), {
+          width: c.w,
+          height: c.h,
+        })
+
+        const byWidth = scaleLockedDimensions('width', c.scaledW, ratio, multiple)
+        assert.equal(byWidth.width % multiple, 0)
+        assert.equal(byWidth.height % multiple, 0)
+        assert.ok(byWidth.width >= 256 && byWidth.width <= 2048)
+        assert.ok(byWidth.height >= 256 && byWidth.height <= 2048)
+
+        const byHeight = scaleLockedDimensions('height', c.scaledH, ratio, multiple)
+        assert.equal(byHeight.width % multiple, 0)
+        assert.equal(byHeight.height % multiple, 0)
+        assert.ok(byHeight.width >= 256 && byHeight.width <= 2048)
+        assert.ok(byHeight.height >= 256 && byHeight.height <= 2048)
+      }
+    }
+  })
+
+  it('clamps bounds and out-of-range edits within [256, 2048]', () => {
+    for (const multiple of [8, 16]) {
+      for (const ratio of [1, 1344 / 768, 832 / 1216, 256 / 2048, 2048 / 256]) {
+        const bounds = lockedDimensionBounds(ratio, multiple)
+        assert.ok(bounds.minWidth >= 256 && bounds.minWidth <= bounds.maxWidth && bounds.maxWidth <= 2048)
+        assert.ok(bounds.minHeight >= 256 && bounds.minHeight <= bounds.maxHeight && bounds.maxHeight <= 2048)
+        assert.equal(bounds.minWidth % multiple, 0)
+        assert.equal(bounds.maxWidth % multiple, 0)
+        assert.equal(bounds.minHeight % multiple, 0)
+        assert.equal(bounds.maxHeight % multiple, 0)
+
+        const atMinW = scaleLockedDimensions('width', 0, ratio, multiple)
+        const atMaxW = scaleLockedDimensions('width', 9999, ratio, multiple)
+        const atMinH = scaleLockedDimensions('height', 0, ratio, multiple)
+        const atMaxH = scaleLockedDimensions('height', 9999, ratio, multiple)
+
+        assert.equal(atMinW.width, bounds.minWidth)
+        assert.equal(atMaxW.width, bounds.maxWidth)
+        assert.equal(atMinH.height, bounds.minHeight)
+        assert.equal(atMaxH.height, bounds.maxHeight)
+
+        for (const res of [atMinW, atMaxW, atMinH, atMaxH]) {
+          assert.ok(res.width >= 256 && res.width <= 2048)
+          assert.ok(res.height >= 256 && res.height <= 2048)
+        }
+      }
+    }
+  })
+
+  it('handles extreme ratios and invalid inputs without NaN or out-of-range values', () => {
+    for (const ratio of [0.01, 100, NaN, 0, -1, Infinity, -Infinity]) {
+      const bounds = lockedDimensionBounds(ratio, 16)
+      assert.ok(Number.isFinite(bounds.minWidth) && bounds.minWidth >= 256)
+      assert.ok(Number.isFinite(bounds.maxWidth) && bounds.maxWidth <= 2048)
+      assert.ok(bounds.minWidth <= bounds.maxWidth)
+      assert.ok(bounds.minHeight <= bounds.maxHeight)
+
+      for (const value of [NaN, 0, -500, Infinity]) {
+        const res = scaleLockedDimensions('width', value, ratio, 16)
+        assert.ok(Number.isFinite(res.width) && res.width >= 256 && res.width <= 2048)
+        assert.ok(Number.isFinite(res.height) && res.height >= 256 && res.height <= 2048)
+      }
+    }
+
+    assert.deepEqual(scaleLockedDimensions('width', NaN, 0, 8), { width: 1024, height: 1024 })
+    assert.deepEqual(scaleLockedDimensions('height', -100, -1, 8), { width: 256, height: 256 })
+  })
+})

@@ -72,6 +72,8 @@ const zhCN: Locale = {
   width: '宽度',
   height: '高度',
   swapSize: '交换宽高',
+  lockAspectRatio: '锁定宽高比',
+  unlockAspectRatio: '取消锁定宽高比',
   sampling: '采样',
   scheduleType: '调度类型',
   random: '随机',

@@ -245,6 +245,7 @@ export default function App() {
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const [lockedRatio, setLockedRatio] = useState<number | null>(initialSession.lockedRatio)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [showNegative, setShowNegative] = useState(initialSession.showNegative)
   const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
@@ -262,8 +263,16 @@ export default function App() {
   const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
   const activeJobId = job && !FINAL.includes(job.status) ? job.id : restoringJobId
   useEffect(() => {
-    saveSessionState({ params, promptMode, showNegative, settingsTab, darkMode, jobId: activeJobId })
-  }, [params, promptMode, showNegative, settingsTab, darkMode, activeJobId])
+    saveSessionState({
+      params,
+      lockedRatio,
+      promptMode,
+      showNegative,
+      settingsTab,
+      darkMode,
+      jobId: activeJobId,
+    })
+  }, [params, lockedRatio, promptMode, showNegative, settingsTab, darkMode, activeJobId])
 
   // Resume tracking a job that was running before a reload (e.g. tab discarded while sleeping)
   useEffect(() => {
@@ -531,6 +540,7 @@ export default function App() {
 
   function applySize(width: number, height: number) {
     setParams((p) => ({ ...p, width, height }))
+    setLockedRatio((r) => (r !== null && width > 0 && height > 0 ? width / height : r))
     triggerFeedback('size')
   }
 
@@ -553,6 +563,7 @@ export default function App() {
       ...pickSamplingOptions(m),
       seed: m.seed,
     }))
+    setLockedRatio((r) => (r !== null && m.width > 0 && m.height > 0 ? m.width / m.height : r))
     if (m.negative_prompt.trim()) {
       setShowNegative(true)
     }
@@ -639,6 +650,8 @@ export default function App() {
     params: effectiveParams,
     onChange: set,
     onSizeChange: (width: number, height: number) => setParams((p) => ({ ...p, width, height })),
+    lockedRatio,
+    onLockedRatioChange: setLockedRatio,
     catalog: models.data,
     onRefreshModels: () => void models.refetch(),
     isRefreshingModels: models.isFetching,

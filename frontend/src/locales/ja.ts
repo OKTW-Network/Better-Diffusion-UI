@@ -72,6 +72,8 @@ const ja: Locale = {
   width: '幅',
   height: '高さ',
   swapSize: '幅と高さを入れ替え',
+  lockAspectRatio: 'アスペクト比を固定',
+  unlockAspectRatio: 'アスペクト比の固定を解除',
   sampling: 'サンプリング',
   scheduleType: 'スケジュールタイプ',
   random: 'ランダム',

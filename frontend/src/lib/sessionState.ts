@@ -5,6 +5,7 @@ const STORAGE_KEY = 'better-diffusion-ui:session-state:v1'
 
 interface SessionState {
   params: GenerateParams
+  lockedRatio: number | null
   promptMode: PromptMode
   showNegative: boolean
   settingsTab: SettingsTab
@@ -26,6 +27,7 @@ export function loadSessionState(): SessionState {
       sampler: 'Euler a',
       seed: null,
     },
+    lockedRatio: null,
     promptMode: 'default',
     showNegative: false,
     settingsTab: 'generation',
@@ -35,9 +37,16 @@ export function loadSessionState(): SessionState {
     if (!raw) return base
     const saved = JSON.parse(raw) as Partial<SessionState> | null
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return base
+    const lockedRatio =
+      typeof saved.lockedRatio === 'number' &&
+      Number.isFinite(saved.lockedRatio) &&
+      saved.lockedRatio > 0
+        ? saved.lockedRatio
+        : null
     return {
       ...base,
       ...saved,
+      lockedRatio,
       params: {
         ...base.params,
         ...saved.params,

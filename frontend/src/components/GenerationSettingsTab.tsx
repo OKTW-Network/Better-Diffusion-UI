@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ChevronDown, Dices, RefreshCw, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, Dices, Lock, LockOpen, RefreshCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
   ArchitectureInfo,
@@ -23,13 +23,24 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { availableSamplers, availableSchedules, clampDimension, clampSeed, cn } from '@/lib/utils'
+import {
+  availableSamplers,
+  availableSchedules,
+  clampDimension,
+  clampSeed,
+  cn,
+  lockedDimensionBounds,
+  scaleLockedDimensions,
+} from '@/lib/utils'
 
 interface GenerationSettingsTabProps {
   params: GenerateParams
   onChange: <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) => void
   onSizeChange: (w: number, h: number) => void
+  lockedRatio: number | null
+  onLockedRatioChange: (ratio: number | null) => void
   catalog: ModelsCatalog | undefined
   onRefreshModels: () => void
   isRefreshingModels: boolean
@@ -38,14 +49,28 @@ interface GenerationSettingsTabProps {
   highlightedField: string | null
 }
 
-const SIZE_PRESETS: Array<{ label: string; w: number; h: number }> = [
-  { label: '1:1', w: 1024, h: 1024 },
-  { label: '2:3', w: 832, h: 1216 },
-  { label: '3:2', w: 1216, h: 832 },
-  { label: '3:4', w: 896, h: 1152 },
-  { label: '9:16', w: 768, h: 1344 },
-  { label: '16:9', w: 1344, h: 768 },
+const SIZE_PRESETS: Array<{ label: string; w: number; h: number; ratio: number }> = [
+  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
+  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
+  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
+  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
+  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
+  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
 ]
+
+function matchesPreset(
+  preset: (typeof SIZE_PRESETS)[number],
+  width: number,
+  height: number,
+  multiple: number,
+): boolean {
+  if (width <= 0 || height <= 0) return false
+  return [preset.w / preset.h, preset.ratio].some(
+    (r) =>
+      Math.round(width / r / multiple) * multiple === height ||
+      Math.round((height * r) / multiple) * multiple === width,
+  )
+}
 
 const ASPECT_ICON_BOX = 20
 const ASPECT_ICON_BASE = 13
@@ -360,6 +385,8 @@ export function GenerationSettingsTab({
   params,
   onChange,
   onSizeChange,
+  lockedRatio,
+  onLockedRatioChange,
   catalog,
   onRefreshModels,
   isRefreshingModels,
@@ -381,6 +408,28 @@ export function GenerationSettingsTab({
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
+  const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple) : null
+  const activePreset =
+    SIZE_PRESETS.find((p) => matchesPreset(p, params.width, params.height, dimMultiple)) ?? null
+
+  const handleDimensionChange = (axis: 'width' | 'height', value: number | null) => {
+    if (value === null) return
+    if (lockedRatio !== null) {
+      const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple)
+      onSizeChange(next.width, next.height)
+    } else {
+      onChange(axis, value)
+    }
+  }
+
+  const handleDimensionCommit = (axis: 'width' | 'height', value: number | null) => {
+    if (lockedRatio !== null) {
+      const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple)
+      onSizeChange(next.width, next.height)
+    } else {
+      onChange(axis, clampDimension(value ?? NaN, dimMultiple))
+    }
+  }
   const archItems = catalog?.architectures.length
     ? catalog.architectures.map((arch) => ({ value: arch.id, label: arch.label }))
     : [{ value: params.architecture, label: params.architecture }]
@@ -582,9 +631,26 @@ export function GenerationSettingsTab({
       <section className={cn('grid gap-2.5', hl('size'))}>
         <div className="flex items-center justify-between gap-2">
           <Label className="text-xs text-muted-foreground">{t('dimensions')}</Label>
-          <span className="text-[11px] text-muted-foreground tabular-nums">
-            {params.width} × {params.height}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {params.width} × {params.height}
+            </span>
+            <Toggle
+              variant="outline"
+              size="sm"
+              pressed={lockedRatio !== null}
+              onPressedChange={(pressed) => {
+                const ratio =
+                  params.width > 0 && params.height > 0 ? params.width / params.height : 1
+                onLockedRatioChange(pressed ? ratio : null)
+              }}
+              title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
+              aria-label={t('lockAspectRatio')}
+              className="size-8 min-w-0 p-0 text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:text-foreground desktop:size-6"
+            >
+              {lockedRatio !== null ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
+            </Toggle>
+          </div>
         </div>
 
         <ToggleGroup
@@ -592,17 +658,19 @@ export function GenerationSettingsTab({
           variant="outline"
           size="sm"
           spacing={1.5}
-          value={SIZE_PRESETS.filter((p) => p.w === params.width && p.h === params.height).map(
-            (p) => p.label,
-          )}
+          value={activePreset ? [activePreset.label] : []}
           onValueChange={(v) => {
-            const preset = SIZE_PRESETS.find((p) => p.label === v[0])
-            if (preset) onSizeChange(preset.w, preset.h)
+            const preset =
+              SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
+            if (preset) {
+              onSizeChange(preset.w, preset.h)
+              if (lockedRatio !== null) onLockedRatioChange(preset.w / preset.h)
+            }
           }}
           className="grid w-full grid-cols-3"
         >
           {SIZE_PRESETS.map((preset) => {
-            const active = params.width === preset.w && params.height === preset.h
+            const active = activePreset?.label === preset.label
             return (
               <ToggleGroupItem
                 key={preset.label}
@@ -629,13 +697,14 @@ export function GenerationSettingsTab({
             </Label>
             <NumberField
               id={`${id}-width`}
-              min={256}
-              max={2048}
+              min={dimBounds?.minWidth ?? 256}
+              max={dimBounds?.maxWidth ?? 2048}
               step={dimMultiple}
+              largeStep={64}
               snapOnStep
               value={params.width}
-              onValueChange={(v) => v !== null && onChange('width', v)}
-              onValueCommitted={(v) => onChange('width', clampDimension(v ?? NaN, dimMultiple))}
+              onValueChange={(v) => handleDimensionChange('width', v)}
+              onValueCommitted={(v) => handleDimensionCommit('width', v)}
               className="tabular-nums"
             />
           </div>
@@ -644,7 +713,10 @@ export function GenerationSettingsTab({
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={() => onSizeChange(params.height, params.width)}
+            onClick={() => {
+              onSizeChange(params.height, params.width)
+              if (lockedRatio !== null) onLockedRatioChange(1 / lockedRatio)
+            }}
             title={t('swapSize')}
             aria-label={t('swapSize')}
             className="mb-0.5 size-9 shrink-0 desktop:size-7"
@@ -658,13 +730,14 @@ export function GenerationSettingsTab({
             </Label>
             <NumberField
               id={`${id}-height`}
-              min={256}
-              max={2048}
+              min={dimBounds?.minHeight ?? 256}
+              max={dimBounds?.maxHeight ?? 2048}
               step={dimMultiple}
+              largeStep={64}
               snapOnStep
               value={params.height}
-              onValueChange={(v) => v !== null && onChange('height', v)}
-              onValueCommitted={(v) => onChange('height', clampDimension(v ?? NaN, dimMultiple))}
+              onValueChange={(v) => handleDimensionChange('height', v)}
+              onValueCommitted={(v) => handleDimensionCommit('height', v)}
               className="tabular-nums"
             />
           </div>

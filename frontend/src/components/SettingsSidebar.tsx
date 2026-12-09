@@ -18,6 +18,8 @@ interface SettingsSidebarProps {
   params: GenerateParams
   onChange: <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) => void
   onSizeChange: (w: number, h: number) => void
+  lockedRatio: number | null
+  onLockedRatioChange: (ratio: number | null) => void
   catalog: ModelsCatalog | undefined
   onRefreshModels: () => void
   isRefreshingModels: boolean
@@ -46,6 +48,8 @@ export function SettingsSidebar({
   params,
   onChange,
   onSizeChange,
+  lockedRatio,
+  onLockedRatioChange,
   catalog,
   onRefreshModels,
   isRefreshingModels,
@@ -150,6 +154,8 @@ export function SettingsSidebar({
             params={params}
             onChange={onChange}
             onSizeChange={onSizeChange}
+            lockedRatio={lockedRatio}
+            onLockedRatioChange={onLockedRatioChange}
             catalog={catalog}
             onRefreshModels={onRefreshModels}
             isRefreshingModels={isRefreshingModels}

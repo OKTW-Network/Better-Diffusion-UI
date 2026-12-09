@@ -72,6 +72,8 @@ const zhTW: Locale = {
   width: '寬度',
   height: '高度',
   swapSize: '交換寬高',
+  lockAspectRatio: '鎖定長寬比',
+  unlockAspectRatio: '解除鎖定長寬比',
   sampling: '取樣',
   scheduleType: '排程類型',
   random: '隨機',

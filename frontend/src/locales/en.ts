@@ -70,6 +70,8 @@ const en = {
   width: 'Width',
   height: 'Height',
   swapSize: 'Swap width and height',
+  lockAspectRatio: 'Lock aspect ratio',
+  unlockAspectRatio: 'Unlock aspect ratio',
   sampling: 'Sampling',
   scheduleType: 'Schedule Type',
   random: 'Random',
