@@ -12,7 +12,7 @@ from huggingface_hub.utils._xet import abort_xet_session
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from . import auth, engine, jobs, models, settings, store
+from . import auth, engine, jobs, models, settings, store, tags
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -79,6 +79,23 @@ def shutdown_server(request: Request) -> None:
 @app.get("/api/models")
 def list_models() -> models.ModelsCatalog:
     return models.catalog()
+
+
+def _danbooru_tags(refresh: bool) -> tags.TagList:
+    try:
+        return tags.danbooru(refresh)
+    except OSError as e:  # URLError and HTTPError are OSErrors
+        raise HTTPException(502, f"failed to fetch Danbooru tags: {e}") from e
+
+
+@app.get("/api/tags/danbooru")
+def get_danbooru_tags() -> tags.TagList:
+    return _danbooru_tags(refresh=False)
+
+
+@app.post("/api/tags/danbooru")
+def refresh_danbooru_tags() -> tags.TagList:
+    return _danbooru_tags(refresh=True)
 
 
 @app.post("/api/jobs")

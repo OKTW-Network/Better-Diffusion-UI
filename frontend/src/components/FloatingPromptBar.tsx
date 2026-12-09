@@ -11,6 +11,12 @@ import {
 } from 'lucide-react'
 import { useRef, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { PromptAssistMenu } from '@/components/PromptAssist'
+import {
+  usePromptAssist,
+  usePromptAssistSettings,
+  type PromptAssist,
+} from '@/components/usePromptAssist'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
@@ -42,6 +48,9 @@ export function FloatingPromptBar({
 }: FloatingPromptBarProps) {
   const { t } = useTranslation()
   const promptRef = useRef<HTMLTextAreaElement>(null)
+  const assistSettings = usePromptAssistSettings()
+  const promptAssist = usePromptAssist(assistSettings)
+  const negativeAssist = usePromptAssist(assistSettings)
 
   const restoreAndFocus = () => {
     onModeChange('default')
@@ -50,7 +59,11 @@ export function FloatingPromptBar({
     })
   }
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (
+    e: KeyboardEvent<HTMLTextAreaElement>,
+    assist: PromptAssist,
+  ) => {
+    if (assist.onKeyDown(e)) return
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
       if (!busy && !submitting) onGenerate()
@@ -142,6 +155,7 @@ export function FloatingPromptBar({
         <div aria-hidden="true" className="hidden sm:block" />
         <div className="relative min-w-0">
           {statusCard}
+          {mode !== 'collapsed' && (promptAssist.popup || negativeAssist.popup)}
           {mode === 'collapsed' ? (
             <div className="pointer-events-auto relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
               <Button
@@ -184,6 +198,7 @@ export function FloatingPromptBar({
                 </span>
 
                 <div className="-mr-1 flex shrink-0 items-center gap-1">
+                  <PromptAssistMenu {...assistSettings} />
                   <Button
                     type="button"
                     variant="ghost"
@@ -231,7 +246,8 @@ export function FloatingPromptBar({
                 }
                 value={prompt}
                 onChange={(e) => onPromptChange(e.target.value)}
-                onKeyDown={handleKeyDown}
+                onKeyDown={(e) => handleKeyDown(e, promptAssist)}
+                {...promptAssist.textareaProps}
                 className={cn(
                   'thin-scrollbar resize-none overflow-y-auto transition-all',
                   mode === 'default'
@@ -272,7 +288,8 @@ export function FloatingPromptBar({
                       placeholder={t('negativePlaceholder')}
                       value={negativePrompt}
                       onChange={(e) => onNegativePromptChange(e.target.value)}
-                      onKeyDown={handleKeyDown}
+                      onKeyDown={(e) => handleKeyDown(e, negativeAssist)}
+                      {...negativeAssist.textareaProps}
                       className={cn(
                         'thin-scrollbar resize-none overflow-y-auto transition-all',
                         mode === 'default'

@@ -90,6 +90,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags/danbooru": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Danbooru Tags */
+        get: operations["get_danbooru_tags_api_tags_danbooru_get"];
+        put?: never;
+        /** Refresh Danbooru Tags */
+        post: operations["refresh_danbooru_tags_api_tags_danbooru_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -664,6 +682,17 @@ export interface components {
              */
             cpu_rng: boolean;
         };
+        /** TagList */
+        TagList: {
+            /** Fetched At */
+            fetched_at: number;
+            /** Tags */
+            tags: [
+                string,
+                number,
+                number
+            ][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -811,6 +840,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsCatalog"];
+                };
+            };
+        };
+    };
+    get_danbooru_tags_api_tags_danbooru_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagList"];
+                };
+            };
+        };
+    };
+    refresh_danbooru_tags_api_tags_danbooru_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagList"];
                 };
             };
         };

@@ -11,6 +11,7 @@ export type ImageMeta = components['schemas']['ImageMeta']
 export type DeviceInfo = components['schemas']['DeviceInfo']
 export type SamplingOptions = components['schemas']['SamplingOptions']
 export type LoraRef = components['schemas']['LoraRef']
+export type TagList = components['schemas']['TagList']
 
 export const SAMPLING_OPTION_KEYS = [
   'shift',
@@ -46,6 +47,8 @@ export const updateSettings = (s: SystemSettings) =>
 export const collectGarbage = () => api<void>('/gc', { method: 'POST' })
 export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')
+export const getDanbooruTags = () => api<TagList>('/tags/danbooru')
+export const refreshDanbooruTags = () => api<TagList>('/tags/danbooru', { method: 'POST' })
 export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })
 export const getJob = async (id: string): Promise<Job | null> => {
