@@ -108,8 +108,23 @@ def model_header(folder: str, name: str) -> library.HeaderInfo:
 def update_model_meta(folder: str, name: str, body: library.ModelMetaUpdate) -> library.ModelEntry:
     target = _model(folder, name)
     words = [w.strip() for w in body.trigger_words if w.strip()]
-    library.update_meta(target, trigger_words=words, preferred_weight=body.preferred_weight, notes=body.notes)
+    library.update_meta(
+        target,
+        trigger_words=words,
+        default_prompt=body.default_prompt.strip(),
+        preferred_weight=body.preferred_weight,
+        notes=body.notes,
+    )
     return library.entry(folder, target)
+
+
+@app.delete("/api/models", status_code=204)
+def delete_model(folder: str, name: str) -> None:
+    target = _model(folder, name)
+    try:
+        library.delete_model(target)
+    except OSError as e:
+        raise HTTPException(409, f"cannot delete model: {e}") from e
 
 
 @app.get("/api/models/cover", response_class=FileResponse)

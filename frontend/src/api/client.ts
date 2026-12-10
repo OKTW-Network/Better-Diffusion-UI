@@ -96,6 +96,8 @@ export const setModelCover = (m: ModelEntry, source: { imageId: string } | { fil
     : api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'PUT', body: source.file })
 export const deleteModelCover = (m: ModelEntry) =>
   api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'DELETE' })
+export const deleteModel = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
+  api<void>(`/models?${modelQuery(m)}`, { method: 'DELETE' })
 export const identifyModel = (m: ModelEntry) =>
   api<IdentifyResult>(`/models/identify?${modelQuery(m)}`, { method: 'POST' })
 

@@ -84,7 +84,8 @@ export interface paths {
         get: operations["list_models_api_models_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Model */
+        delete: operations["delete_model_api_models_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -489,6 +490,11 @@ export interface components {
             name: string;
             /** Type */
             type: string;
+            /**
+             * Is Lora
+             * @default false
+             */
+            is_lora: boolean;
             /** Nsfw */
             nsfw: boolean;
             /** Creator */
@@ -943,6 +949,11 @@ export interface components {
             civitai?: components["schemas"]["CivitaiRef"] | null;
             /** Trigger Words */
             trigger_words?: string[];
+            /**
+             * Default Prompt
+             * @default
+             */
+            default_prompt: string;
             /** Preferred Weight */
             preferred_weight?: number | null;
             /**
@@ -960,7 +971,12 @@ export interface components {
         /** ModelMetaUpdate */
         ModelMetaUpdate: {
             /** Trigger Words */
-            trigger_words: string[];
+            trigger_words?: string[];
+            /**
+             * Default Prompt
+             * @default
+             */
+            default_prompt: string;
             /** Preferred Weight */
             preferred_weight?: number | null;
             /**
@@ -1242,6 +1258,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsCatalog"];
+                };
+            };
+        };
+    };
+    delete_model_api_models_delete: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

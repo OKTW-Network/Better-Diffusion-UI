@@ -353,7 +353,9 @@ function ModelView({
           </div>
           {version.trained_words.length > 0 && (
             <div className="grid gap-1">
-              <p className="text-xs text-muted-foreground">{t('triggerWords')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t(model.is_lora ? 'triggerWords' : 'defaultPrompt')}
+              </p>
               <p className="font-mono text-xs break-words select-all">{version.trained_words.join(', ')}</p>
             </div>
           )}

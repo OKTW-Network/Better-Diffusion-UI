@@ -73,6 +73,9 @@ def test_search_opens_model_by_url_or_id_and_falls_back_to_text(monkeypatch):
     monkeypatch.setattr(civitai, "_get", fake_get)
     result = civitai.search("https://civitai.com/models/123?modelVersionId=456")
     assert [v.id for v in result.items[0].versions] == [456, 1]
+    assert result.items[0].is_lora is True
+    assert civitai._model({"id": 2, "type": "Checkpoint"}).is_lora is False
+    assert civitai._model({"id": 3, "type": "DoRA"}).is_lora is True
     assert civitai.search("2077").items == [] and calls[-2:] == ["/models/2077", "/models"]
 
 
@@ -278,3 +281,80 @@ def test_identify_and_download_endpoints(model_root, monkeypatch):
     client.delete(f"/api/civitai/downloads/{second['id']}")
     client.delete(f"/api/civitai/downloads/{second['id']}")
     assert client.get("/api/civitai/downloads").json() == []
+
+
+def test_delete_model_and_non_lora_default_prompt(model_root, monkeypatch):
+    monkeypatch.setattr(auth, "token", lambda: "secret")
+    client = TestClient(server.app, cookies={auth.COOKIE: "secret"})
+    (model_root / "sdxl/checkpoint").mkdir(parents=True)
+    ckpt = model_root / "sdxl/checkpoint/base.safetensors"
+    ckpt.write_bytes(b"ckpt")
+    library.write_meta(ckpt, library.ModelMeta())
+    (model_root / "sdxl/checkpoint/base.preview.webp").write_bytes(b"img")
+
+    ckpt_version = {
+        "id": 5,
+        "modelId": 4,
+        "name": "v1",
+        "baseModel": "SDXL 1.0",
+        "trainedWords": ["masterpiece", "best quality"],
+        "model": {"name": "Base", "type": "Checkpoint"},
+        "images": [],
+        "files": [],
+    }
+    ckpt_hash = hashlib.sha256(b"ckpt").hexdigest().upper()
+    monkeypatch.setattr(
+        civitai,
+        "_get",
+        lambda path: ckpt_version if path == f"/model-versions/by-hash/{ckpt_hash}" else None,
+    )
+
+    identified = client.post("/api/models/identify", params={"folder": "sdxl/checkpoint", "name": "base.safetensors"})
+    assert identified.status_code == 200 and identified.json()["found"]
+    meta = identified.json()["entry"]["meta"]
+    assert meta["default_prompt"] == "masterpiece, best quality"
+    assert meta["trigger_words"] == []
+
+    updated = client.put(
+        "/api/models/meta",
+        params={"folder": "sdxl/checkpoint", "name": "base.safetensors"},
+        json={"default_prompt": "  1girl, solo  ", "notes": "note"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["meta"]["default_prompt"] == "1girl, solo"
+    assert updated.json()["meta"]["trigger_words"] == []
+
+    # Single file + sidecar + cover deletion
+    res = client.delete("/api/models", params={"folder": "sdxl/checkpoint", "name": "base.safetensors"})
+    assert res.status_code == 204
+    assert not ckpt.exists()
+    assert not library.sidecar_path(ckpt).exists()
+    assert library.cover_path(ckpt) is None
+    assert (
+        client.delete("/api/models", params={"folder": "sdxl/checkpoint", "name": "base.safetensors"}).status_code
+        == 404
+    )
+
+    # Flat shard set deletion
+    shard1 = model_root / "sdxl/checkpoint/flat-00001-of-00002.safetensors"
+    shard2 = model_root / "sdxl/checkpoint/flat-00002-of-00002.safetensors"
+    shard1.write_bytes(b"1")
+    shard2.write_bytes(b"2")
+    library.write_meta(shard1, library.ModelMeta())
+    assert client.delete("/api/models", params={"folder": "sdxl/checkpoint", "name": shard1.name}).status_code == 204
+    assert not shard1.exists() and not shard2.exists() and not library.sidecar_path(shard1).exists()
+
+    # Shard directory deletion
+    shard_dir = model_root / "sdxl/checkpoint/sharded"
+    shard_dir.mkdir()
+    for k in (1, 2):
+        (shard_dir / f"model-{k:05d}-of-00002.safetensors").write_bytes(b"ok")
+    library.write_meta(shard_dir, library.ModelMeta())
+    (model_root / "sdxl/checkpoint/sharded.preview.webp").write_bytes(b"img")
+    assert client.delete("/api/models", params={"folder": "sdxl/checkpoint", "name": "sharded"}).status_code == 204
+    assert not shard_dir.exists()
+    assert not library.sidecar_path(shard_dir).exists()
+    assert library.cover_path(shard_dir) is None
+
+    # Invalid path / non-model rejection
+    assert client.delete("/api/models", params={"folder": "sdxl/checkpoint", "name": "../x"}).status_code == 400

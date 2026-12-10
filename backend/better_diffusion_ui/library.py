@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import threading
 from collections import Counter
 from pathlib import Path
@@ -38,13 +39,15 @@ class ModelMeta(BaseModel):
     hashed_mtime_ns: int | None = None
     civitai: CivitaiRef | None = None
     trigger_words: list[str] = Field(default_factory=list)
+    default_prompt: str = ""
     preferred_weight: float | None = Field(None, ge=-4, le=4)
     notes: str = ""
     cover_nsfw: bool = Field(False, description="Cover came from Civitai with an R or higher rating")
 
 
 class ModelMetaUpdate(BaseModel):
-    trigger_words: list[str]
+    trigger_words: list[str] = Field(default_factory=list)
+    default_prompt: str = ""
     preferred_weight: float | None = Field(None, ge=-4, le=4)
     notes: str = ""
 
@@ -156,6 +159,18 @@ def save_cover(target: Path, data: bytes, *, nsfw: bool = False) -> None:
 def remove_cover(target: Path) -> None:
     while cover := cover_path(target):
         cover.unlink()
+
+
+def delete_model(target: Path) -> None:
+    """Delete a model (single file, flat shard set, or shard directory) along with its sidecar and covers."""
+    with _lock:
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            for p in models.shard_paths(target):
+                p.unlink(missing_ok=True)
+        sidecar_path(target).unlink(missing_ok=True)
+        remove_cover(target)
 
 
 def header_info(target: Path) -> HeaderInfo:

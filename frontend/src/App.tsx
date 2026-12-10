@@ -28,7 +28,7 @@ import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
 import { ModelLibrary } from '@/components/ModelLibrary'
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
-import { useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
+import { entryKey, useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -217,10 +217,15 @@ export default function App() {
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const [pendingArchSwitch, setPendingArchSwitch] = useState<{
+    entry: ModelEntry
+    targetArch: ArchitectureInfo
+  } | null>(null)
   const [lockedRatio, setLockedRatio] = useState<number | null>(initialSession.lockedRatio)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [showNegative, setShowNegative] = useState(initialSession.showNegative)
   const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
+  const [recentlyAppliedModel, setRecentlyAppliedModel] = useState<string | null>(null)
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
   )
@@ -407,7 +412,7 @@ export default function App() {
 
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
-    if (!selectedHistory || pendingDeleteId !== null || mobilePanel !== 'none') return
+    if (!selectedHistory || pendingDeleteId !== null || pendingArchSwitch !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const target = e.target as HTMLElement | null
@@ -441,7 +446,7 @@ export default function App() {
     }, 2000)
   }
 
-  function triggerFeedback(key: string) {
+  function triggerFeedback(key: string, options?: { modelKey?: string; toastField?: string }) {
     if (key !== 'prompt' && key !== 'negative_prompt') {
       setSettingsTab('generation')
     }
@@ -449,13 +454,16 @@ export default function App() {
       window.clearTimeout(feedbackTimerRef.current)
     }
     setRecentlyApplied(key)
+    setRecentlyAppliedModel(options?.modelKey ?? null)
     feedbackTimerRef.current = window.setTimeout(() => {
       setRecentlyApplied(null)
+      setRecentlyAppliedModel(null)
       feedbackTimerRef.current = null
     }, 1200)
-    if (mobilePanel === 'inspector' && key !== 'all') {
+    if ((mobilePanel === 'inspector' || mobilePanel === 'menu') && key !== 'all') {
       const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS]
-      showMobileToast(t('appliedField', { field: label ? t(label) : key }))
+      const field = options?.toastField ?? (label ? t(label) : key)
+      showMobileToast(t('appliedField', { field }))
     }
   }
 
@@ -608,21 +616,73 @@ export default function App() {
     else setActiveImage(null)
   }
 
-  function applyLibraryModel(e: ModelEntry) {
-    const archs = models.data?.architectures ?? []
-    const arch = [activeArch, ...archs].find(
-      (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
-    )
-    if (!arch) return
+  function commitLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
     if (arch.id !== params.architecture) handleArchitectureChange(arch)
     if (arch.lora_folder === e.folder) {
       const lora = { file: e.name, weight: e.meta.preferred_weight ?? 1 }
       setParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
     } else {
       const slot = arch.slots.find((s) => s.folder === e.folder)
-      if (slot) handleComponentChange(slot.key, e.name)
+      const defaultPrompt = (e.meta.default_prompt || e.meta.trigger_words?.join(', ') || '').trim()
+      setParams((p) => ({
+        ...p,
+        ...(slot ? { components: { ...p.components, [slot.key]: e.name } } : {}),
+        ...(defaultPrompt && !p.prompt.trim() ? { prompt: defaultPrompt } : {}),
+      }))
     }
-    triggerFeedback('model')
+    triggerFeedback('model', {
+      modelKey: entryKey(e),
+      toastField: e.name.replace(/\.safetensors$/i, ''),
+    })
+  }
+
+  function applyLibraryModel(e: ModelEntry) {
+    const archs = models.data?.architectures ?? []
+    const arch = [activeArch, ...archs].find(
+      (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
+    )
+    if (!arch) return
+    if (arch.id !== params.architecture) {
+      setPendingArchSwitch({ entry: e, targetArch: arch })
+      return
+    }
+    commitLibraryModel(e, arch)
+  }
+
+  function handleModelDeleted(e: ModelEntry) {
+    qc.setQueryData<ModelsCatalog>(['models'], (prev) =>
+      prev
+        ? {
+            ...prev,
+            files: {
+              ...prev.files,
+              [e.folder]: (prev.files[e.folder] ?? []).filter((f) => f !== e.name),
+            },
+          }
+        : prev,
+    )
+    setPendingArchSwitch((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
+    setParams((p) => {
+      const arch = models.data?.architectures.find((a) => a.id === p.architecture)
+      if (!arch) return p
+      let componentsChanged = false
+      const nextComponents = { ...p.components }
+      for (const slot of arch.slots) {
+        if (slot.folder === e.folder && nextComponents[slot.key] === e.name) {
+          delete nextComponents[slot.key]
+          componentsChanged = true
+        }
+      }
+      const nextLoras =
+        arch.lora_folder === e.folder ? (p.loras ?? []).filter((l) => l.file !== e.name) : p.loras
+      const lorasChanged = (nextLoras?.length ?? 0) !== (p.loras?.length ?? 0)
+      if (!componentsChanged && !lorasChanged) return p
+      return {
+        ...p,
+        ...(componentsChanged ? { components: nextComponents } : {}),
+        ...(lorasChanged ? { loras: nextLoras } : {}),
+      }
+    })
   }
 
   function insertIntoPrompt(text: string) {
@@ -630,6 +690,7 @@ export default function App() {
       const base = p.prompt.replace(/[\s,]+$/, '')
       return { ...p, prompt: base ? `${base}, ${text}` : text }
     })
+    triggerFeedback('prompt')
   }
 
   const navSidebarProps = {
@@ -644,7 +705,9 @@ export default function App() {
         downloads={downloads}
         identifyAll={identifyAll}
         currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
+        appliedModelKey={recentlyAppliedModel}
         onUse={applyLibraryModel}
+        onDeleted={handleModelDeleted}
         onInsertPrompt={insertIntoPrompt}
       />
     ),
@@ -827,10 +890,10 @@ export default function App() {
       {mobileToast && (
         <output
           aria-live="polite"
-          className="pointer-events-none fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 z-[60] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150 desktop:hidden dark:bg-card/95"
+          className="pointer-events-none fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150 desktop:hidden dark:bg-card/95"
         >
-          <Check className="size-3.5 text-emerald-500" />
-          <span>{mobileToast}</span>
+          <Check className="size-3.5 shrink-0 text-emerald-500" />
+          <span className="truncate">{mobileToast}</span>
         </output>
       )}
 
@@ -855,6 +918,40 @@ export default function App() {
               }}
             >
               {deleteImageMutation.isPending ? t('deleting') : t('delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingArchSwitch !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingArchSwitch(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('switchArchTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingArchSwitch &&
+                t('switchArchDesc', {
+                  name: pendingArchSwitch.entry.name.replace(/\.safetensors$/i, ''),
+                  target: pendingArchSwitch.targetArch.label,
+                  current: activeArch?.label ?? params.architecture,
+                })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (pendingArchSwitch) {
+                  commitLibraryModel(pendingArchSwitch.entry, pendingArchSwitch.targetArch)
+                  setPendingArchSwitch(null)
+                }
+              }}
+            >
+              {t('switchArchConfirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

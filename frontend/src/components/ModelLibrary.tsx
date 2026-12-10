@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
+  Check,
   Globe,
   ImageMinus,
   ImagePlus,
@@ -9,12 +10,14 @@ import {
   Plus,
   ScanSearch,
   Search,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   cancelDownload,
+  deleteModel,
   deleteModelCover,
   getModelHeader,
   getModelLibrary,
@@ -27,12 +30,23 @@ import {
 } from '@/api/client'
 import { CivitaiBrowser } from '@/components/CivitaiBrowser'
 import { CoverImage } from '@/components/CoverImage'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DOWNLOADS_KEY, entryKey, LIBRARY_KEY, type IdentifyAll } from '@/components/useModelLibrary'
 import { formatBytes } from '@/i18n'
+import { cn } from '@/lib/utils'
 
 const stripExt = (name: string) => name.replace(/\.safetensors$/i, '')
 
@@ -84,11 +98,21 @@ interface ModelLibraryProps {
   downloads: ModelDownload[]
   identifyAll: IdentifyAll
   currentImageId: string | null
+  appliedModelKey: string | null
   onUse: (entry: ModelEntry) => void
+  onDeleted: (entry: ModelEntry) => void
   onInsertPrompt: (text: string) => void
 }
 
-export function ModelLibrary({ downloads, identifyAll, currentImageId, onUse, onInsertPrompt }: ModelLibraryProps) {
+export function ModelLibrary({
+  downloads,
+  identifyAll,
+  currentImageId,
+  appliedModelKey,
+  onUse,
+  onDeleted,
+  onInsertPrompt,
+}: ModelLibraryProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const library = useQuery({ queryKey: LIBRARY_KEY, queryFn: getModelLibrary })
@@ -108,9 +132,12 @@ export function ModelLibrary({ downloads, identifyAll, currentImageId, onUse, on
   const q = filter.trim().toLowerCase()
   const visible = q
     ? entries.filter((e) =>
-        [e.name, e.meta.civitai?.model_name ?? '', ...(e.meta.trigger_words ?? [])].some((s) =>
-          s.toLowerCase().includes(q),
-        ),
+        [
+          e.name,
+          e.meta.civitai?.model_name ?? '',
+          ...(e.meta.trigger_words ?? []),
+          e.meta.default_prompt ?? '',
+        ].some((s) => s.toLowerCase().includes(q)),
       )
     : entries
   const groups = new Map<string, ModelEntry[]>()
@@ -133,8 +160,18 @@ export function ModelLibrary({ downloads, identifyAll, currentImageId, onUse, on
           key={selectedKey}
           entry={selected}
           currentImageId={currentImageId}
+          applied={appliedModelKey === selectedKey}
           onBack={() => setSelectedKey(null)}
           onChanged={replaceEntry}
+          onDeleted={() => {
+            qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
+              list?.filter((e) => entryKey(e) !== selectedKey),
+            )
+            onDeleted(selected)
+            void qc.invalidateQueries({ queryKey: ['models'] })
+            void qc.invalidateQueries({ queryKey: LIBRARY_KEY })
+            setSelectedKey(null)
+          }}
           onUse={() => onUse(selected)}
           onInsertPrompt={onInsertPrompt}
         />
@@ -241,56 +278,75 @@ function Chip({ text, onClick }: { text: string; onClick: () => void }) {
 function ModelDetail({
   entry,
   currentImageId,
+  applied,
   onBack,
   onChanged,
+  onDeleted,
   onUse,
   onInsertPrompt,
 }: {
   entry: ModelEntry
   currentImageId: string | null
+  applied: boolean
   onBack: () => void
   onChanged: (e: ModelEntry) => void
+  onDeleted: () => void
   onUse: () => void
   onInsertPrompt: (text: string) => void
 }) {
   const { t } = useTranslation()
   const fileInput = useRef<HTMLInputElement>(null)
+  const isLora = entry.folder.endsWith('/lora')
   const triggerWords = entry.meta.trigger_words ?? []
+  const savedTriggerWords = triggerWords.join(', ')
+  const savedDefaultPrompt = entry.meta.default_prompt || (!isLora ? savedTriggerWords : '')
   const savedNotes = entry.meta.notes ?? ''
-  const [words, setWords] = useState(triggerWords.join(', '))
+  const [words, setWords] = useState(savedTriggerWords)
+  const [defaultPrompt, setDefaultPrompt] = useState(savedDefaultPrompt)
   const [weight, setWeight] = useState(entry.meta.preferred_weight?.toString() ?? '')
   const [notes, setNotes] = useState(savedNotes)
   const [notFound, setNotFound] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const header = useQuery({ queryKey: ['model-header', entryKey(entry)], queryFn: () => getModelHeader(entry) })
-  const isLora = entry.folder.endsWith('/lora')
   const c = entry.meta.civitai
 
   const action = useMutation({
     mutationFn: (fn: () => Promise<ModelEntry>) => fn(),
     onSuccess: onChanged,
   })
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteModel(entry),
+    onSuccess: onDeleted,
+    onSettled: () => setConfirmDelete(false),
+  })
   const syncFields = (next: ModelEntry) => {
-    setWords((next.meta.trigger_words ?? []).join(', '))
+    const nextWords = (next.meta.trigger_words ?? []).join(', ')
+    setWords(nextWords)
+    setDefaultPrompt(next.meta.default_prompt || (!isLora ? nextWords : ''))
     setWeight(next.meta.preferred_weight?.toString() ?? '')
     setNotes(next.meta.notes ?? '')
   }
   const parsedWeight = weight.trim() === '' ? null : Number(weight)
   const dirty =
-    words !== triggerWords.join(', ') ||
-    notes !== savedNotes ||
-    parsedWeight !== (entry.meta.preferred_weight ?? null)
+    (isLora
+      ? words !== savedTriggerWords || parsedWeight !== (entry.meta.preferred_weight ?? null)
+      : defaultPrompt !== savedDefaultPrompt) || notes !== savedNotes
   const save = () =>
     action.mutate(
       () =>
         updateModelMeta(entry, {
-          trigger_words: words.split(',').map((w) => w.trim()).filter(Boolean),
-          preferred_weight: parsedWeight !== null && Number.isFinite(parsedWeight) ? parsedWeight : null,
+          trigger_words: isLora ? words.split(',').map((w) => w.trim()).filter(Boolean) : [],
+          default_prompt: isLora ? '' : defaultPrompt.trim(),
+          preferred_weight: isLora && parsedWeight !== null && Number.isFinite(parsedWeight) ? parsedWeight : null,
           notes,
         }),
       { onSuccess: syncFields },
     )
 
-  const headerTags = (header.data?.tags ?? []).filter((tag) => !triggerWords.includes(tag))
+  const headerTags = (header.data?.tags ?? []).filter((tag) => !(isLora ? triggerWords : []).includes(tag))
+  const mutating = action.isPending || deleteMutation.isPending
+  const mutationError = action.error ?? deleteMutation.error
+  const useLabel = isLora ? t('addToLoras') : t('useModel')
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -301,6 +357,18 @@ function ModelDetail({
         <span className="min-w-0 flex-1 truncate text-xs font-medium" title={entry.name}>
           {stripExt(entry.name)}
         </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('deleteModel')}
+          title={t('deleteModel')}
+          disabled={mutating}
+          className="text-muted-foreground hover:text-destructive"
+          onClick={() => setConfirmDelete(true)}
+        >
+          <Trash2 />
+        </Button>
       </div>
       <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 *:shrink-0">
         <CoverImage
@@ -316,7 +384,7 @@ function ModelDetail({
             size="icon-sm"
             aria-label={t('coverFromImage')}
             title={t('coverFromImage')}
-            disabled={!currentImageId || action.isPending}
+            disabled={!currentImageId || mutating}
             onClick={() => currentImageId && action.mutate(() => setModelCover(entry, { imageId: currentImageId }))}
           >
             <ImagePlus />
@@ -327,7 +395,7 @@ function ModelDetail({
             size="icon-sm"
             aria-label={t('uploadCover')}
             title={t('uploadCover')}
-            disabled={action.isPending}
+            disabled={mutating}
             onClick={() => fileInput.current?.click()}
           >
             <ImageUp />
@@ -338,7 +406,7 @@ function ModelDetail({
             size="icon-sm"
             aria-label={t('removeCover')}
             title={t('removeCover')}
-            disabled={entry.cover == null || action.isPending}
+            disabled={entry.cover == null || mutating}
             onClick={() => action.mutate(() => deleteModelCover(entry))}
           >
             <ImageMinus />
@@ -359,7 +427,7 @@ function ModelDetail({
             variant="secondary"
             size="sm"
             className="ml-auto"
-            disabled={action.isPending}
+            disabled={mutating}
             title={t('identifyHint')}
             onClick={() =>
               action.mutate(
@@ -377,11 +445,17 @@ function ModelDetail({
             {t('identify')}
           </Button>
         </div>
-        <Button type="button" size="sm" onClick={onUse}>
-          <Plus />
-          {isLora ? t('addToLoras') : t('useModel')}
+        <Button
+          type="button"
+          variant={applied ? 'secondary' : 'default'}
+          size="sm"
+          className={cn(applied && 'border border-emerald-500/40 text-emerald-600 dark:text-emerald-400')}
+          onClick={onUse}
+        >
+          {applied ? <Check /> : <Plus />}
+          {applied ? t('applied') : useLabel}
         </Button>
-        {action.isError && <p className="text-xs break-words text-destructive">{String(action.error)}</p>}
+        {mutationError && <p className="text-xs break-words text-destructive">{String(mutationError)}</p>}
         {notFound && <p className="text-xs text-muted-foreground">{t('notOnCivitai')}</p>}
 
         <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs">
@@ -409,40 +483,67 @@ function ModelDetail({
           )}
         </dl>
 
-        {triggerWords.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {triggerWords.map((w) => (
-              <Chip key={w} text={w} onClick={() => onInsertPrompt(w)} />
-            ))}
-          </div>
-        )}
+        {isLora ? (
+          <>
+            {triggerWords.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {triggerWords.map((w) => (
+                  <Chip key={w} text={w} onClick={() => onInsertPrompt(w)} />
+                ))}
+              </div>
+            )}
 
-        <div className="grid gap-1.5">
-          <Label htmlFor="model-trigger-words" className="text-xs text-muted-foreground">
-            {t('triggerWords')}
-          </Label>
-          <Input
-            id="model-trigger-words"
-            value={words}
-            onChange={(e) => setWords(e.target.value)}
-            placeholder={t('triggerWordsPlaceholder')}
-            className="font-mono"
-          />
-        </div>
-        {isLora && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="model-trigger-words" className="text-xs text-muted-foreground">
+                {t('triggerWords')}
+              </Label>
+              <Input
+                id="model-trigger-words"
+                value={words}
+                onChange={(e) => setWords(e.target.value)}
+                placeholder={t('triggerWordsPlaceholder')}
+                className="font-mono"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="model-weight" className="text-xs text-muted-foreground">
+                {t('preferredWeight')}
+              </Label>
+              <Input
+                id="model-weight"
+                type="number"
+                step={0.05}
+                min={-4}
+                max={4}
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                placeholder="1"
+              />
+            </div>
+          </>
+        ) : (
           <div className="grid gap-1.5">
-            <Label htmlFor="model-weight" className="text-xs text-muted-foreground">
-              {t('preferredWeight')}
-            </Label>
-            <Input
-              id="model-weight"
-              type="number"
-              step={0.05}
-              min={-4}
-              max={4}
-              value={weight}
-              onChange={(e) => setWeight(e.target.value)}
-              placeholder="1"
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="model-default-prompt" className="text-xs text-muted-foreground">
+                {t('defaultPrompt')}
+              </Label>
+              {defaultPrompt.trim() && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => onInsertPrompt(defaultPrompt.trim())}
+                >
+                  <Plus className="size-3" />
+                  {t('insertIntoPrompt')}
+                </Button>
+              )}
+            </div>
+            <Textarea
+              id="model-default-prompt"
+              value={defaultPrompt}
+              onChange={(e) => setDefaultPrompt(e.target.value)}
+              placeholder={t('defaultPromptPlaceholder')}
             />
           </div>
         )}
@@ -453,7 +554,7 @@ function ModelDetail({
           <Textarea id="model-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
         {dirty && (
-          <Button type="button" size="sm" disabled={action.isPending} onClick={save}>
+          <Button type="button" size="sm" disabled={mutating} onClick={save}>
             {t('save')}
           </Button>
         )}
@@ -469,6 +570,30 @@ function ModelDetail({
           </div>
         )}
       </div>
+
+      <AlertDialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setConfirmDelete(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('deleteModelTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('deleteModelDesc', { name: entry.name })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+            >
+              {deleteMutation.isPending ? t('deleting') : t('delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

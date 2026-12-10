@@ -142,6 +142,7 @@ class CivitaiModel(BaseModel):
     id: int
     name: str
     type: str
+    is_lora: bool = False
     nsfw: bool
     creator: str | None = None
     versions: list[CivitaiVersion]
@@ -195,13 +196,15 @@ def _version(v: dict, model_type: str) -> CivitaiVersion:
 
 
 def _model(m: dict) -> CivitaiModel:
+    model_type = m.get("type") or ""
     return CivitaiModel(
         id=m["id"],
         name=m.get("name") or "",
-        type=m.get("type") or "",
+        type=model_type,
+        is_lora=model_type in LORA_TYPES,
         nsfw=bool(m.get("nsfw")),
         creator=(m.get("creator") or {}).get("username"),
-        versions=[_version(v, m.get("type") or "") for v in m.get("modelVersions") or []],
+        versions=[_version(v, model_type) for v in m.get("modelVersions") or []],
     )
 
 
@@ -272,7 +275,14 @@ def _apply_version(target: Path, version: CivitaiVersion, model: dict, cover: bo
         type=model.get("type") or "",
         base_model=version.base_model,
     )
-    library.update_meta(target, civitai=ref, trigger_words=meta.trigger_words or version.trained_words)
+    if target.parent.name == "lora":
+        library.update_meta(target, civitai=ref, trigger_words=meta.trigger_words or version.trained_words)
+    else:
+        library.update_meta(
+            target,
+            civitai=ref,
+            default_prompt=meta.default_prompt or ", ".join(version.trained_words),
+        )
     if cover and library.cover_path(target) is None:
         _cover_from(version.images, target)
 
