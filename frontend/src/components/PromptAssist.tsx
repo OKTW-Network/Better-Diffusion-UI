@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Settings2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { refreshDanbooruTags } from '@/api/client'
 import { Button } from '@/components/ui/button'
@@ -42,14 +42,43 @@ export function SuggestionList({
   onHover: (index: number) => void
 }) {
   const { t } = useTranslation()
+  const ref = useRef<HTMLDivElement>(null)
+  const [maxHeight, setMaxHeight] = useState<number>()
+  useLayoutEffect(() => {
+    const vv = window.visualViewport
+    const fit = () => {
+      const anchor = ref.current?.parentElement
+      if (anchor) setMaxHeight(Math.max(64, anchor.getBoundingClientRect().top - (vv?.offsetTop ?? 0) - 16))
+    }
+    fit()
+    vv?.addEventListener('resize', fit)
+    vv?.addEventListener('scroll', fit)
+    return () => {
+      vv?.removeEventListener('resize', fit)
+      vv?.removeEventListener('scroll', fit)
+    }
+  }, [items])
+  useEffect(() => {
+    const list = ref.current
+    const item = list?.children[index] as HTMLElement | undefined
+    if (!list || !item) return
+    const top = index === 0 ? 0 : item.offsetTop
+    const bottom = item.offsetTop + item.offsetHeight - list.clientHeight
+    list.scrollTop = Math.min(Math.max(list.scrollTop, bottom), top)
+  }, [index, items])
   return (
-    <div className="pointer-events-auto absolute bottom-full left-0 z-30 mb-2 w-full max-w-sm overflow-hidden rounded-xl border border-border/80 bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-xl">
+    <div
+      ref={ref}
+      style={{ maxHeight }}
+      role="presentation"
+      onMouseDown={(e) => e.preventDefault()}
+      className="thin-scrollbar pointer-events-auto absolute bottom-full left-0 z-30 mb-2 w-full max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-xl"
+    >
       {items.map((tag, i) => (
         <button
           key={`${tag.category}:${tag.name}`}
           type="button"
           tabIndex={-1}
-          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(tag)}
           onMouseMove={i === index ? undefined : () => onHover(i)}
           className={cn(
