@@ -5,14 +5,16 @@ import os
 import stat
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from huggingface_hub.utils._xet import abort_xet_session
+from PIL.Image import DecompressionBombError, UnidentifiedImageError
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from . import auth, engine, jobs, models, settings, store, tags
+from . import auth, civitai, engine, jobs, library, models, settings, store, tags
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -24,10 +26,11 @@ async def lifespan(_: FastAPI):
     models.ensure_model_dirs()
     if FRONTEND_DIST.is_dir():
         log.info("Serving web UI from: %s", FRONTEND_DIST)
-    task = asyncio.create_task(jobs.worker())
+    tasks = [asyncio.create_task(jobs.worker()), asyncio.create_task(civitai.worker())]
     log.info("Background job worker started.")
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="Better Diffusion UI", lifespan=lifespan)
@@ -63,6 +66,7 @@ def collect_garbage() -> None:
 def stop_work() -> None:
     for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
         jobs.cancel(job)
+    civitai.shutdown()
     abort_xet_session()
 
 
@@ -79,6 +83,135 @@ def shutdown_server(request: Request) -> None:
 @app.get("/api/models")
 def list_models() -> models.ModelsCatalog:
     return models.catalog()
+
+
+def _model(folder: str, name: str) -> Path:
+    try:
+        return library.resolve(folder, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.get("/api/models/library")
+def model_library() -> list[library.ModelEntry]:
+    return library.list_entries()
+
+
+@app.get("/api/models/header")
+def model_header(folder: str, name: str) -> library.HeaderInfo:
+    return library.header_info(_model(folder, name))
+
+
+@app.put("/api/models/meta")
+def update_model_meta(folder: str, name: str, body: library.ModelMetaUpdate) -> library.ModelEntry:
+    target = _model(folder, name)
+    words = [w.strip() for w in body.trigger_words if w.strip()]
+    library.update_meta(target, trigger_words=words, preferred_weight=body.preferred_weight, notes=body.notes)
+    return library.entry(folder, target)
+
+
+@app.get("/api/models/cover", response_class=FileResponse)
+def model_cover(folder: str, name: str):
+    cover = library.cover_path(_model(folder, name))
+    if cover is None:
+        raise HTTPException(404, "no cover")
+    return FileResponse(cover, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@app.put("/api/models/cover")
+async def set_model_cover(request: Request, folder: str, name: str, image_id: str | None = None) -> library.ModelEntry:
+    """Cover from a history image (`image_id`) or from an uploaded image in the request body."""
+    target = _model(folder, name)
+    if image_id is not None:
+        path = store.path_of(image_id)
+        if not path or not path.is_file():
+            raise HTTPException(404, "image not found")
+        data = await asyncio.to_thread(path.read_bytes)
+    else:
+        data = await request.body()
+    try:
+        await asyncio.to_thread(library.save_cover, target, data)
+    except (UnidentifiedImageError, DecompressionBombError, OSError, ValueError) as e:
+        raise HTTPException(400, f"not a readable image: {e}") from e
+    return library.entry(folder, target)
+
+
+@app.delete("/api/models/cover")
+def delete_model_cover(folder: str, name: str) -> library.ModelEntry:
+    target = _model(folder, name)
+    library.remove_cover(target)
+    library.update_meta(target, cover_nsfw=False)
+    return library.entry(folder, target)
+
+
+@app.post("/api/models/identify")
+def identify_model(folder: str, name: str) -> civitai.IdentifyResult:
+    target = _model(folder, name)
+    try:
+        found = civitai.identify(target)
+    except civitai.CivitaiError as e:
+        raise HTTPException(502, str(e)) from e
+    return civitai.IdentifyResult(found=found, entry=library.entry(folder, target))
+
+
+@app.get("/api/civitai")
+def civitai_status() -> civitai.CivitaiStatus:
+    return civitai.status()
+
+
+@app.put("/api/civitai/key")
+def set_civitai_key(key: Annotated[str | None, Body(embed=True)] = None) -> civitai.CivitaiStatus:
+    civitai.set_api_key(key)
+    return civitai.status()
+
+
+@app.get("/api/civitai/models")
+def search_civitai(
+    query: str = "",
+    types: Annotated[list[str] | None, Query()] = None,
+    base_models: Annotated[list[str] | None, Query()] = None,
+    sort: str = "Highest Rated",
+    nsfw: bool = False,
+    cursor: str | None = None,
+    period: Literal["AllTime", "Year", "Month", "Week", "Day"] = "AllTime",
+) -> civitai.CivitaiSearch:
+    try:
+        return civitai.search(query, types, base_models, sort, nsfw, cursor, period)
+    except civitai.CivitaiError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+# async so they run on the event loop, the only thread that touches civitai.downloads and its queue
+@app.get("/api/civitai/downloads")
+async def list_downloads() -> list[civitai.Download]:
+    return list(civitai.downloads.values())
+
+
+@app.post("/api/civitai/downloads")
+async def start_download(body: civitai.DownloadRequest) -> civitai.Download:
+    try:
+        return await civitai.submit(body)
+    except civitai.CivitaiError as e:
+        raise HTTPException(502, str(e)) from e
+    except FileExistsError as e:
+        raise HTTPException(409, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/civitai/downloads/{download_id}")
+async def cancel_download(download_id: str) -> civitai.Download:
+    """Cancel a running download, or dismiss a finished one from the list."""
+    dl = civitai.downloads.get(download_id)
+    if dl is None:
+        raise HTTPException(404, "download not found")
+    if dl.status in civitai.FINAL:
+        del civitai.downloads[download_id]
+    else:
+        civitai.cancel(dl)
+    return dl
 
 
 def _danbooru_tags(refresh: bool) -> tags.TagList:

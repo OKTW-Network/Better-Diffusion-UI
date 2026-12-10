@@ -19,13 +19,16 @@ import {
   type GenerateParams,
   type ImageMeta,
   type Job,
+  type ModelEntry,
   type ModelsCatalog,
   type SystemSettings,
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
+import { ModelLibrary } from '@/components/ModelLibrary'
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
+import { useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -152,6 +155,8 @@ export default function App() {
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings })
   const models = useQuery({ queryKey: ['models'], queryFn: getModels })
   const images = useQuery({ queryKey: ['images'], queryFn: getImages })
+  const downloads = useDownloads()
+  const identifyAll = useIdentifyAll()
 
   useEffect(() => {
     if (health.isSuccess) void qc.refetchQueries({ predicate: (q) => q.state.status === 'error' })
@@ -603,6 +608,30 @@ export default function App() {
     else setActiveImage(null)
   }
 
+  function applyLibraryModel(e: ModelEntry) {
+    const archs = models.data?.architectures ?? []
+    const arch = [activeArch, ...archs].find(
+      (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
+    )
+    if (!arch) return
+    if (arch.id !== params.architecture) handleArchitectureChange(arch)
+    if (arch.lora_folder === e.folder) {
+      const lora = { file: e.name, weight: e.meta.preferred_weight ?? 1 }
+      setParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
+    } else {
+      const slot = arch.slots.find((s) => s.folder === e.folder)
+      if (slot) handleComponentChange(slot.key, e.name)
+    }
+    triggerFeedback('model')
+  }
+
+  function insertIntoPrompt(text: string) {
+    setParams((p) => {
+      const base = p.prompt.replace(/[\s,]+$/, '')
+      return { ...p, prompt: base ? `${base}, ${text}` : text }
+    })
+  }
+
   const navSidebarProps = {
     section: navSection,
     onSectionChange: setNavSection,
@@ -610,6 +639,15 @@ export default function App() {
     isLoading: images.isLoading,
     selectedId: selectedHistoryId,
     onDelete: handleDeleteImage,
+    models: (
+      <ModelLibrary
+        downloads={downloads}
+        identifyAll={identifyAll}
+        currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
+        onUse={applyLibraryModel}
+        onInsertPrompt={insertIntoPrompt}
+      />
+    ),
   }
 
 

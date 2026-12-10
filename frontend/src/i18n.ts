@@ -52,7 +52,7 @@ await i18n
 type Phase = NonNullable<Job['phase']>
 type PhaseArgs = NonNullable<Job['phase_args']>
 
-const formatBytes = (n: number) =>
+export const formatBytes = (n: number) =>
   n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`
 
 const OFFLOAD_KEYS = {

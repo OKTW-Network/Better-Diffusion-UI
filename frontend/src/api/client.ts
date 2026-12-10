@@ -12,6 +12,15 @@ export type DeviceInfo = components['schemas']['DeviceInfo']
 export type SamplingOptions = components['schemas']['SamplingOptions']
 export type LoraRef = components['schemas']['LoraRef']
 export type TagList = components['schemas']['TagList']
+export type ModelEntry = components['schemas']['ModelEntry']
+export type ModelMetaUpdate = components['schemas']['ModelMetaUpdate']
+export type HeaderInfo = components['schemas']['HeaderInfo']
+export type CivitaiStatus = components['schemas']['CivitaiStatus']
+export type CivitaiSearch = components['schemas']['CivitaiSearch']
+export type CivitaiModel = components['schemas']['CivitaiModel']
+export type ModelDownload = components['schemas']['Download']
+export type IdentifyResult = components['schemas']['IdentifyResult']
+export type DownloadRequest = components['schemas']['DownloadRequest']
 
 export const SAMPLING_OPTION_KEYS = [
   'shift',
@@ -65,4 +74,49 @@ export const createJob = (p: GenerateParams) =>
     body: JSON.stringify(p),
   })
 export const jobEventsUrl = (id: string) => `/api/jobs/${id}/events`
+
+const modelQuery = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
+  new URLSearchParams({ folder: m.folder, name: m.name }).toString()
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+export const getModelLibrary = () => api<ModelEntry[]>('/models/library')
+export const getModelHeader = (m: ModelEntry) => api<HeaderInfo>(`/models/header?${modelQuery(m)}`)
+export const updateModelMeta = (m: ModelEntry, meta: ModelMetaUpdate) =>
+  api<ModelEntry>(`/models/meta?${modelQuery(m)}`, jsonInit('PUT', meta))
+export const modelCoverUrl = (m: ModelEntry) => `/api/models/cover?${modelQuery(m)}&v=${m.cover}`
+export const setModelCover = (m: ModelEntry, source: { imageId: string } | { file: Blob }) =>
+  'imageId' in source
+    ? api<ModelEntry>(`/models/cover?${modelQuery(m)}&image_id=${encodeURIComponent(source.imageId)}`, {
+        method: 'PUT',
+      })
+    : api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'PUT', body: source.file })
+export const deleteModelCover = (m: ModelEntry) =>
+  api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'DELETE' })
+export const identifyModel = (m: ModelEntry) =>
+  api<IdentifyResult>(`/models/identify?${modelQuery(m)}`, { method: 'POST' })
+
+export const getCivitaiStatus = () => api<CivitaiStatus>('/civitai')
+export const setCivitaiKey = (key: string | null) => api<CivitaiStatus>('/civitai/key', jsonInit('PUT', { key }))
+export interface CivitaiQuery {
+  query: string
+  types: string[]
+  baseModels: string[]
+  sort: string
+  period: string
+  nsfw: boolean
+}
+export const searchCivitai = (q: CivitaiQuery, cursor: string | null) => {
+  const p = new URLSearchParams({ query: q.query, sort: q.sort, period: q.period, nsfw: String(q.nsfw) })
+  for (const t of q.types) p.append('types', t)
+  for (const b of q.baseModels) p.append('base_models', b)
+  if (cursor) p.set('cursor', cursor)
+  return api<CivitaiSearch>(`/civitai/models?${p}`)
+}
+export const getDownloads = () => api<ModelDownload[]>('/civitai/downloads')
+export const startDownload = (r: DownloadRequest) => api<ModelDownload>('/civitai/downloads', jsonInit('POST', r))
+export const cancelDownload = (id: string) => api<ModelDownload>(`/civitai/downloads/${id}`, { method: 'DELETE' })
 export const imageUrl = (id: string) => `/api/images/${id}.png`

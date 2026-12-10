@@ -74,8 +74,8 @@ def test_rejects_unsafe_paths_and_invalid_params():
             models.validate_safetensors_relpath(bad_path)
     for escape in ("..", ".", "../escape.safetensors", "sub/../../escape.safetensors"):
         with pytest.raises(ValueError):
-            models._model_path("sdxl/checkpoint", escape)
-    assert models._model_path("sdxl/checkpoint", "a.safetensors") == models.MODELS / "sdxl/checkpoint/a.safetensors"
+            models.model_path("sdxl/checkpoint", escape)
+    assert models.model_path("sdxl/checkpoint", "a.safetensors") == models.MODELS / "sdxl/checkpoint/a.safetensors"
 
     p = engine.GenerateParams(
         architecture="sdxl",

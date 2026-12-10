@@ -25,6 +25,7 @@ interface NavSidebarProps {
   selectedId: string | null
   onSelect: (id: string) => void
   onDelete: (id: string) => void
+  models: ReactNode
   onClose?: () => void
   className?: string
 }
@@ -37,6 +38,7 @@ export function NavSidebar({
   selectedId,
   onSelect,
   onDelete,
+  models,
   onClose,
   className,
 }: NavSidebarProps) {
@@ -44,7 +46,9 @@ export function NavSidebar({
   const active = SECTIONS.find((s) => s.id === section)
 
   let content: ReactNode
-  if (section !== 'history') {
+  if (section === 'models') {
+    content = models
+  } else if (section !== 'history') {
     content = (
       <p className="m-auto px-4 text-center text-xs text-muted-foreground">{t('comingSoon')}</p>
     )

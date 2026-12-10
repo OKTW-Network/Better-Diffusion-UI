@@ -3,6 +3,7 @@
 import os
 import secrets
 from functools import cache
+from pathlib import Path
 
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
@@ -11,6 +12,15 @@ from . import DATA
 
 TOKEN_PATH = DATA / "token"
 COOKIE = "bdui_token"
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a secret readable only by the owner, from the moment the file exists."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    os.chmod(path, 0o600)  # os.open keeps the mode of a file that already existed
 
 
 @cache
@@ -22,11 +32,7 @@ def token() -> str:
     except FileNotFoundError:
         pass
     new = secrets.token_urlsafe(16)
-    TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(new + "\n")
-    os.chmod(TOKEN_PATH, 0o600)
+    write_private(TOKEN_PATH, new)
     return new
 
 

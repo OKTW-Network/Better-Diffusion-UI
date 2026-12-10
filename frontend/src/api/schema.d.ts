@@ -90,6 +90,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Library */
+        get: operations["model_library_api_models_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/header": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Header */
+        get: operations["model_header_api_models_header_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Model Meta */
+        put: operations["update_model_meta_api_models_meta_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Cover */
+        get: operations["model_cover_api_models_cover_get"];
+        /**
+         * Set Model Cover
+         * @description Cover from a history image (`image_id`) or from an uploaded image in the request body.
+         */
+        put: operations["set_model_cover_api_models_cover_put"];
+        post?: never;
+        /** Delete Model Cover */
+        delete: operations["delete_model_cover_api_models_cover_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/identify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Identify Model */
+        post: operations["identify_model_api_models_identify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/civitai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Civitai Status */
+        get: operations["civitai_status_api_civitai_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/civitai/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Civitai Key */
+        put: operations["set_civitai_key_api_civitai_key_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/civitai/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Civitai */
+        get: operations["search_civitai_api_civitai_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/civitai/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Downloads */
+        get: operations["list_downloads_api_civitai_downloads_get"];
+        put?: never;
+        /** Start Download */
+        post: operations["start_download_api_civitai_downloads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/civitai/downloads/{download_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel Download */
+        delete: operations["cancel_download_api_civitai_downloads__download_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tags/danbooru": {
         parameters: {
             query?: never;
@@ -262,6 +438,118 @@ export interface components {
              */
             dit_layers?: number | null;
         };
+        /** Body_set_civitai_key_api_civitai_key_put */
+        Body_set_civitai_key_api_civitai_key_put: {
+            /** Key */
+            key?: string | null;
+        };
+        /** CivitaiFile */
+        CivitaiFile: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /**
+             * Size
+             * @description bytes
+             */
+            size: number;
+            /**
+             * Primary
+             * @default false
+             */
+            primary: boolean;
+            /** Fp */
+            fp?: string | null;
+            /** Sha256 */
+            sha256?: string | null;
+        };
+        /** CivitaiImage */
+        CivitaiImage: {
+            /**
+             * Url
+             * @description Resized to 450px wide
+             */
+            url: string;
+            /**
+             * Nsfw Level
+             * @description Bit value: 1 PG, 2 PG-13, 4 R, 8 X, 16 XXX
+             */
+            nsfw_level: number;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+        };
+        /** CivitaiModel */
+        CivitaiModel: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Nsfw */
+            nsfw: boolean;
+            /** Creator */
+            creator?: string | null;
+            /** Versions */
+            versions: components["schemas"]["CivitaiVersion"][];
+        };
+        /** CivitaiRef */
+        CivitaiRef: {
+            /** Model Id */
+            model_id: number;
+            /** Version Id */
+            version_id: number;
+            /** Model Name */
+            model_name: string;
+            /** Version Name */
+            version_name: string;
+            /** Type */
+            type: string;
+            /** Base Model */
+            base_model: string;
+        };
+        /** CivitaiSearch */
+        CivitaiSearch: {
+            /** Items */
+            items: components["schemas"]["CivitaiModel"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** CivitaiStatus */
+        CivitaiStatus: {
+            /** Has Key */
+            has_key: boolean;
+            /** Base Models */
+            base_models: string[];
+            /** Types */
+            types: string[];
+        };
+        /** CivitaiVersion */
+        CivitaiVersion: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Base Model */
+            base_model: string;
+            /** Trained Words */
+            trained_words: string[];
+            /**
+             * Files
+             * @description SafeTensor files only
+             */
+            files: components["schemas"]["CivitaiFile"][];
+            /** Images */
+            images: components["schemas"]["CivitaiImage"][];
+            /**
+             * Folders
+             * @description Model folders it can be downloaded into; empty when unsupported
+             */
+            folders: string[];
+        };
         /** ComponentSlot */
         ComponentSlot: {
             /** Key */
@@ -302,6 +590,46 @@ export interface components {
              * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
              */
             triton: boolean;
+        };
+        /** Download */
+        Download: {
+            /** Id */
+            id: string;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Model Name */
+            model_name: string;
+            /** File Id */
+            file_id: number;
+            /**
+             * Status
+             * @default queued
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "error" | "cancelled";
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /** Error */
+            error?: string | null;
+        };
+        /** DownloadRequest */
+        DownloadRequest: {
+            /** Version Id */
+            version_id: number;
+            /** File Id */
+            file_id: number;
+            /** Folder */
+            folder: string;
         };
         /**
          * GenerateParams
@@ -422,6 +750,25 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HeaderInfo */
+        HeaderInfo: {
+            /** Title */
+            title?: string | null;
+            /**
+             * Tags
+             * @description Most frequent training caption tags (kohya)
+             */
+            tags?: string[];
+        };
+        /** IdentifyResult */
+        IdentifyResult: {
+            /**
+             * Found
+             * @description False when Civitai doesn't know the file's hash, or for shard sets
+             */
+            found: boolean;
+            entry: components["schemas"]["ModelEntry"];
         };
         /** ImageMeta */
         ImageMeta: {
@@ -566,6 +913,61 @@ export interface components {
              * @default 1
              */
             weight: number;
+        };
+        /** ModelEntry */
+        ModelEntry: {
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            meta: components["schemas"]["ModelMeta"];
+            /**
+             * Cover
+             * @description Cover file mtime (cache key for the cover URL); null without a cover
+             */
+            cover?: number | null;
+        };
+        /**
+         * ModelMeta
+         * @description Sidecar contents; sha256 is cached against the file's size and mtime.
+         */
+        ModelMeta: {
+            /** Sha256 */
+            sha256?: string | null;
+            /** Hashed Size */
+            hashed_size?: number | null;
+            /** Hashed Mtime Ns */
+            hashed_mtime_ns?: number | null;
+            civitai?: components["schemas"]["CivitaiRef"] | null;
+            /** Trigger Words */
+            trigger_words?: string[];
+            /** Preferred Weight */
+            preferred_weight?: number | null;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Cover Nsfw
+             * @description Cover came from Civitai with an R or higher rating
+             * @default false
+             */
+            cover_nsfw: boolean;
+        };
+        /** ModelMetaUpdate */
+        ModelMetaUpdate: {
+            /** Trigger Words */
+            trigger_words: string[];
+            /** Preferred Weight */
+            preferred_weight?: number | null;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
         };
         /** ModelsCatalog */
         ModelsCatalog: {
@@ -840,6 +1242,394 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsCatalog"];
+                };
+            };
+        };
+    };
+    model_library_api_models_library_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelEntry"][];
+                };
+            };
+        };
+    };
+    model_header_api_models_header_get: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_model_meta_api_models_meta_put: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelMetaUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_cover_api_models_cover_get: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_model_cover_api_models_cover_put: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+                image_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_model_cover_api_models_cover_delete: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identify_model_api_models_identify_post: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    civitai_status_api_civitai_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CivitaiStatus"];
+                };
+            };
+        };
+    };
+    set_civitai_key_api_civitai_key_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Body_set_civitai_key_api_civitai_key_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CivitaiStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_civitai_api_civitai_models_get: {
+        parameters: {
+            query?: {
+                query?: string;
+                types?: string[] | null;
+                base_models?: string[] | null;
+                sort?: string;
+                nsfw?: boolean;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CivitaiSearch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_downloads_api_civitai_downloads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Download"][];
+                };
+            };
+        };
+    };
+    start_download_api_civitai_downloads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Download"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_download_api_civitai_downloads__download_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Download"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
