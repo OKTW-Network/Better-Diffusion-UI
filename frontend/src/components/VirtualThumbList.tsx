@@ -48,8 +48,6 @@ export function VirtualThumbList<T>({
       align: 'center',
       behavior: scrolledRef.current ? 'smooth' : 'auto',
     })
-    // The virtualizer reads the new offset on the next scroll event, too late for a view transition snapshot.
-    if (!scrolledRef.current) scrollRef.current?.dispatchEvent(new Event('scroll'))
     scrolledRef.current = true
   }, [activeIndex, columns, virtualizer])
 

@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, History, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
+import { Check } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   FINAL,
@@ -13,7 +12,6 @@ import {
   getJob,
   getModels,
   getSettings,
-  imageUrl,
   jobEventsUrl,
   SAMPLING_OPTION_KEYS,
   updateSettings,
@@ -25,11 +23,8 @@ import {
   type SystemSettings,
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
-import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
-import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
-import { HistorySidebar } from '@/components/HistorySidebar'
-import { HistoryStage } from '@/components/HistoryStage'
+import { NavSidebar, type NavSection } from '@/components/NavSidebar'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import {
   AlertDialog,
@@ -41,15 +36,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
 import i18n, { phaseText } from '@/i18n'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { availableSamplers, availableSchedules, clampDimension } from '@/lib/utils'
 import type { PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
-const MOBILE_LOADING_SLOTS = [0, 1, 2, 3]
+const DESKTOP_QUERY = '(min-width: 768px) and (min-height: 500px)'
 const MOBILE_SHEET_CLASS =
   'gap-0 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] overscroll-contain desktop:hidden'
 
@@ -132,7 +126,7 @@ function defaultComponentForSlot(
   return localDefault ?? defaults[0] ?? localFiles[0]
 }
 
-type MobilePanel = 'none' | 'history' | 'settings' | 'inspector'
+type MobilePanel = 'none' | 'menu' | 'settings' | 'inspector'
 
 const FIELD_LABELS = {
   prompt: 'prompt',
@@ -145,34 +139,6 @@ const FIELD_LABELS = {
   cfg: 'cfgScale',
   seed: 'seed',
 } as const
-
-function withLayoutTransition(update: () => void) {
-  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    update()
-    return
-  }
-  nameVisibleHistoryThumbs()
-  document.startViewTransition(() => {
-    flushSync(update)
-    nameVisibleHistoryThumbs()
-  })
-}
-
-function nameVisibleHistoryThumbs() {
-  for (const list of document.querySelectorAll<HTMLElement>('[data-history-list]')) {
-    const box = list.getBoundingClientRect()
-    for (const el of list.querySelectorAll<HTMLElement>('[data-history-thumb]')) {
-      const r = el.getBoundingClientRect()
-      const visible =
-        r.width > 0 &&
-        r.left >= box.left - 1 &&
-        r.right <= box.right + 1 &&
-        r.top >= box.top - 1 &&
-        r.bottom <= box.bottom + 1
-      el.style.viewTransitionName = visible ? `history-${el.dataset.historyThumb}` : 'none'
-    }
-  }
-}
 
 export default function App() {
   const { t } = useTranslation()
@@ -255,6 +221,8 @@ export default function App() {
   )
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
+  const [navSection, setNavSection] = useState<NavSection | null>('history')
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [mobileToast, setMobileToast] = useState<string | null>(null)
 
   const submittingRef = useRef(false)
@@ -334,8 +302,6 @@ export default function App() {
   const selectedHistory = selectedHistoryId
     ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
     : null
-  const isSplit = selectedHistory !== null
-  const currentImage = activeImage
 
   const busy = job !== null && !FINAL.includes(job.status)
   const totalSteps = job ? (job.total_steps ?? job.params.steps) : 0
@@ -420,7 +386,7 @@ export default function App() {
 
   // Reset open mobile drawer when entering desktop layout
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px) and (min-height: 500px)')
+    const mq = window.matchMedia(DESKTOP_QUERY)
     const onChange = (e: MediaQueryListEvent) => {
       if (e.matches) setMobilePanel('none')
     }
@@ -428,9 +394,15 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
+  const navigateHistory = (delta: -1 | 1) => {
+    const idx = imageList.findIndex((m) => m.id === selectedHistoryId)
+    const next = imageList[idx + delta]
+    if (idx >= 0 && next) setSelectedHistoryId(next.id)
+  }
+
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
-    if (!isSplit || !selectedHistory || pendingDeleteId !== null || mobilePanel !== 'none') return
+    if (!selectedHistory || pendingDeleteId !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const target = e.target as HTMLElement | null
@@ -443,22 +415,15 @@ export default function App() {
         return
       }
       if (e.key === 'Escape') {
-        withLayoutTransition(() => setSelectedHistoryId(null))
-        return
-      }
-      const idx = imageList.findIndex((m) => m.id === selectedHistory.id)
-      if (idx < 0) return
-      if (e.key === 'ArrowLeft' && idx > 0) {
+        setSelectedHistoryId(null)
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault()
-        setSelectedHistoryId(imageList[idx - 1].id)
-      } else if (e.key === 'ArrowRight' && idx < imageList.length - 1) {
-        e.preventDefault()
-        setSelectedHistoryId(imageList[idx + 1].id)
+        navigateHistory(e.key === 'ArrowLeft' ? -1 : 1)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isSplit, selectedHistory, imageList, pendingDeleteId, mobilePanel])
+  })
 
   function showMobileToast(message: string) {
     if (toastTimerRef.current !== null) {
@@ -597,6 +562,7 @@ export default function App() {
     }
 
     setSubmitError(null)
+    setSelectedHistoryId(null)
     const mult = activeArch?.dimension_multiple ?? 8
     const sanitized: GenerateParams = {
       ...effectiveParams,
@@ -632,10 +598,20 @@ export default function App() {
     if (!open) setMobilePanel('none')
   }
 
-  const closeSplit = () => {
-    withLayoutTransition(() => setSelectedHistoryId(null))
-    if (mobilePanel === 'inspector') setMobilePanel('none')
+  const closeStage = () => {
+    if (selectedHistory) setSelectedHistoryId(null)
+    else setActiveImage(null)
   }
+
+  const navSidebarProps = {
+    section: navSection,
+    onSectionChange: setNavSection,
+    images: imageList,
+    isLoading: images.isLoading,
+    selectedId: selectedHistoryId,
+    onDelete: handleDeleteImage,
+  }
+
 
   const displayError =
     submitError ?? (job?.status === 'error' ? (job.error ?? t('generationFailed')) : null)
@@ -674,119 +650,45 @@ export default function App() {
 
   const activeSummary = `${activeArch?.label ?? params.architecture} · ${params.width}×${params.height}`
 
-  let mobileHistoryContent: ReactNode
-  if (images.isLoading && imageList.length === 0) {
-    mobileHistoryContent = (
-      <div
-        aria-busy="true"
-        className="thin-scrollbar grid flex-1 auto-rows-max grid-cols-2 content-start gap-2 overflow-y-auto p-3"
-      >
-        {MOBILE_LOADING_SLOTS.map((slot) => (
-          <div
-            key={slot}
-            className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
-          />
-        ))}
-        <span className="sr-only">{t('loadingHistory')}</span>
-      </div>
-    )
-  } else if (imageList.length === 0) {
-    mobileHistoryContent = (
-      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-5 text-center">
-        <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-5 py-8">
-          <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <History className="size-5" aria-hidden="true" />
-          </div>
-          <div className="grid gap-1">
-            <p className="text-sm font-medium">{t('noHistoryYet')}</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t('historyEmptyHint')}</p>
-          </div>
-        </div>
-      </div>
-    )
-  } else {
-    mobileHistoryContent = (
-      <VirtualThumbList
-        items={imageList}
-        getKey={(m) => m.id}
-        columns={2}
-        gap={8}
-        padding={12}
-        estimateSize={128}
-        className="thin-scrollbar flex-1 overflow-y-auto px-3"
-      >
-        {(m) => (
-          <HistoryImageContextMenu
-            key={m.id}
-            imageId={m.id}
-            onDelete={() => handleDeleteImage(m.id)}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedHistoryId(m.id)
-                setMobilePanel('none')
-              }}
-              className="aspect-square overflow-hidden rounded-lg border border-border/70"
-            >
-              <img
-                src={imageUrl(m.id)}
-                alt={m.prompt}
-                loading="lazy"
-                className="h-full w-full object-cover"
-              />
-            </button>
-          </HistoryImageContextMenu>
-        )}
-      </VirtualThumbList>
-    )
-  }
-
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground desktop:flex-row">
-      <div className="contents">
-        {isSplit && selectedHistory ? (
-          <>
-            <div className="hidden h-full min-h-0 desktop:flex">
-              <HistoryInspectorPanel
-                image={selectedHistory}
-                recentlyApplied={recentlyApplied}
-                applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
-                optionDefaults={activeArch?.defaults}
-                onApplyFields={applyFields}
-                onApplyModel={applyModel}
-                onApplySize={applySize}
-                onApplyAll={applyAll}
-              />
-            </div>
-            <HistoryStage
-              images={imageList}
-              selected={selectedHistory}
-              onSelect={setSelectedHistoryId}
-              onDelete={handleDeleteImage}
-              onClose={closeSplit}
-              onOpenMobileInspector={() => setMobilePanel('inspector')}
-            />
-          </>
-        ) : (
-          <HistorySidebar
-            images={imageList}
-            isLoading={images.isLoading}
-            onSelect={(id) => withLayoutTransition(() => setSelectedHistoryId(id))}
-            onDelete={handleDeleteImage}
-          />
-        )}
-      </div>
+      <NavSidebar
+        {...navSidebarProps}
+        onSelect={setSelectedHistoryId}
+        className="hidden desktop:flex"
+      />
 
       <GenerationStage
-        key="gen-stage"
-        currentImage={currentImage}
-        isSplit={isSplit}
+        image={selectedHistory ?? activeImage}
+        isHistory={selectedHistory !== null}
         busy={busy}
         job={job}
         activeSummary={activeSummary}
-        className={isSplit ? 'hidden desktop:flex' : undefined}
-        onOpenMobileHistory={() => setMobilePanel('history')}
+        inspector={
+          selectedHistory &&
+          inspectorOpen && (
+            <HistoryInspectorPanel
+              image={selectedHistory}
+              recentlyApplied={recentlyApplied}
+              applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+              optionDefaults={activeArch?.defaults}
+              onApplyFields={applyFields}
+              onApplyModel={applyModel}
+              onApplySize={applySize}
+              onApplyAll={applyAll}
+              onClose={() => setInspectorOpen(false)}
+              className="absolute top-14 bottom-[calc(var(--prompt-bar-space,8rem)+0.75rem)] left-3 z-10 hidden h-auto w-72 max-w-[calc(100%-1.5rem)] rounded-xl border bg-background/90 shadow-xl backdrop-blur-xl desktop:flex dark:bg-card/90"
+            />
+          )
+        }
+        onClose={closeStage}
+        onDelete={handleDeleteImage}
+        onNavigate={navigateHistory}
+        onOpenInspector={() => {
+          if (matchMedia(DESKTOP_QUERY).matches) setInspectorOpen((o) => !o)
+          else setMobilePanel('inspector')
+        }}
+        onOpenMobileMenu={() => setMobilePanel('menu')}
         onOpenMobileSettings={() => setMobilePanel('settings')}
         promptBarProps={{
           prompt: params.prompt,
@@ -823,30 +725,25 @@ export default function App() {
       />
 
       <div className="hidden h-full min-h-0 desktop:flex">
-        <SettingsSidebar key="settings" {...settingsSidebarProps} compact={isSplit} />
+        <SettingsSidebar {...settingsSidebarProps} />
       </div>
 
-      <Sheet open={mobilePanel === 'history'} onOpenChange={closeMobilePanel}>
+      <Sheet open={mobilePanel === 'menu'} onOpenChange={closeMobilePanel}>
         <SheetContent
           side="left"
           showCloseButton={false}
-          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-72`}
+          aria-label={t('menu')}
+          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-auto`}
         >
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <SheetTitle className="text-sm font-semibold">{t('history')}</SheetTitle>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('closeHistory')}
-              title={t('closeHistory')}
-              className="size-9"
-              onClick={() => setMobilePanel('none')}
-            >
-              <X />
-            </Button>
-          </div>
-          {mobileHistoryContent}
+          <NavSidebar
+            {...navSidebarProps}
+            onSelect={(id) => {
+              setSelectedHistoryId(id)
+              setMobilePanel('none')
+            }}
+            onClose={() => setMobilePanel('none')}
+            className="max-w-full"
+          />
         </SheetContent>
       </Sheet>
 

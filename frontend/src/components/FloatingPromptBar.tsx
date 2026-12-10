@@ -106,6 +106,7 @@ export function FloatingPromptBar({
 
   const statusCard = busy && (
     <div
+      data-status-card
       title={statusDetail ? `${statusText}${t('paren', { text: statusDetail })}` : (statusText ?? undefined)}
       className="pointer-events-auto absolute bottom-full left-1/2 mb-2 flex w-max max-w-full -translate-x-1/2 items-center gap-2 overflow-hidden rounded-xl border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
     >
@@ -126,7 +127,7 @@ export function FloatingPromptBar({
     highlightField === 'negative_prompt' || highlightField === 'all'
 
   return (
-    <div className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex flex-col items-center gap-2 desktop:inset-x-4 desktop:bottom-4">
+    <div data-prompt-bar className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex flex-col items-center gap-2 desktop:inset-x-4 desktop:bottom-4">
       {error && (
         <div
           role="alert"

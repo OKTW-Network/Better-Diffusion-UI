@@ -173,19 +173,6 @@
   background-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
 }
 
-::view-transition-group(*) {
-  animation-duration: 300ms;
-  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-::view-transition-old(root) {
-  display: none;
-}
-
-::view-transition-new(root) {
-  animation: none;
-}
-
 .canvas-grid {
   background-color: color-mix(in oklch, var(--muted) 30%, var(--background));
   background-image: radial-gradient(

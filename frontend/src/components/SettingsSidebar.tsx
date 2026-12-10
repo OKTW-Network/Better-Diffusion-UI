@@ -37,7 +37,6 @@ interface SettingsSidebarProps {
   activeTab: SettingsTab
   onTabChange: (tab: SettingsTab) => void
   onClose?: () => void
-  compact?: boolean
   className?: string
 }
 
@@ -67,7 +66,6 @@ export function SettingsSidebar({
   activeTab,
   onTabChange,
   onClose,
-  compact = false,
   className,
 }: SettingsSidebarProps) {
   const { t } = useTranslation()
@@ -85,8 +83,7 @@ export function SettingsSidebar({
     <aside
       aria-label={t('settings')}
       className={cn(
-        'flex h-full min-h-0 shrink-0 flex-col border-l bg-card/50',
-        compact ? 'w-64 xl:w-72' : 'w-72 xl:w-80',
+        'flex h-full min-h-0 w-72 shrink-0 flex-col border-l bg-card/50 xl:w-80',
         className,
       )}
     >
