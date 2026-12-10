@@ -108,7 +108,7 @@ export function FloatingPromptBar({
     <div
       data-status-card
       title={statusDetail ? `${statusText}${t('paren', { text: statusDetail })}` : (statusText ?? undefined)}
-      className="pointer-events-auto absolute bottom-full left-1/2 mb-2 flex w-max max-w-full -translate-x-1/2 items-center gap-2 overflow-hidden rounded-xl border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
+      className="pointer-events-auto relative flex max-w-[38rem] items-center gap-2 overflow-hidden rounded-xl border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
     >
       <Progress
         aria-label={t('generationProgress')}
@@ -144,6 +144,7 @@ export function FloatingPromptBar({
           </button>
         </div>
       )}
+      {statusCard}
 
       <div
         className={cn(
@@ -155,7 +156,6 @@ export function FloatingPromptBar({
       >
         <div aria-hidden="true" className="hidden sm:block" />
         <div className="relative min-w-0">
-          {statusCard}
           {mode !== 'collapsed' && (promptAssist.popup || negativeAssist.popup)}
           {mode === 'collapsed' ? (
             <div className="pointer-events-auto relative flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-2 shadow-xl backdrop-blur-xl dark:bg-card/90">
