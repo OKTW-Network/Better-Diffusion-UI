@@ -38,6 +38,8 @@ uvx ruff format backend scripts
 cd frontend && pnpm lint && pnpm exec tsc -b
 ```
 
+When adding or updating dependencies, always resolve the latest compatible version from the registry (e.g. via `uv add`, `pnpm add`, or `pnpm view` when constrained to a specific major line — never hardcode stale versions from memory). After changing dependencies, run `uv audit` in `backend/` and/or `pnpm audit` in `frontend/` and resolve any reported vulnerabilities.
+
 ## PyTorch & Triton Installation
 
 - `torch` and `torchvision` are excluded from `uv.lock` (blocked via `override-dependencies` in `backend/pyproject.toml`) and installed per GPU vendor by `backend/install_torch.py`:
