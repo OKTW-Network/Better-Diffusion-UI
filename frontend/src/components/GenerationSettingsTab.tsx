@@ -26,12 +26,15 @@ import { Slider } from '@/components/ui/slider'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
+  SIZE_PRESETS,
   availableSamplers,
   availableSchedules,
   clampDimension,
   clampSeed,
   cn,
   lockedDimensionBounds,
+  matchesSizePreset,
+  resolveAspectRatio,
   scaleLockedDimensions,
 } from '@/lib/utils'
 
@@ -47,29 +50,6 @@ interface GenerationSettingsTabProps {
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
   highlightedField: string | null
-}
-
-const SIZE_PRESETS: Array<{ label: string; w: number; h: number; ratio: number }> = [
-  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
-  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
-  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
-  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
-  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
-  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
-]
-
-function matchesPreset(
-  preset: (typeof SIZE_PRESETS)[number],
-  width: number,
-  height: number,
-  multiple: number,
-): boolean {
-  if (width <= 0 || height <= 0) return false
-  return [preset.w / preset.h, preset.ratio].some(
-    (r) =>
-      Math.round(width / r / multiple) * multiple === height ||
-      Math.round((height * r) / multiple) * multiple === width,
-  )
 }
 
 const ASPECT_ICON_BOX = 20
@@ -414,7 +394,7 @@ export function GenerationSettingsTab({
   const dimMultiple = activeArch?.dimension_multiple ?? 8
   const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple) : null
   const activePreset =
-    SIZE_PRESETS.find((p) => matchesPreset(p, params.width, params.height, dimMultiple)) ?? null
+    SIZE_PRESETS.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ?? null
 
   const handleDimensionChange = (axis: 'width' | 'height', value: number | null) => {
     if (value === null) return
@@ -647,9 +627,9 @@ export function GenerationSettingsTab({
                 size="sm"
                 pressed={lockedRatio !== null}
                 onPressedChange={(pressed) => {
-                  const ratio =
-                    params.width > 0 && params.height > 0 ? params.width / params.height : 1
-                  onLockedRatioChange(pressed ? ratio : null)
+                  onLockedRatioChange(
+                    pressed ? resolveAspectRatio(params.width, params.height, dimMultiple) : null,
+                  )
                 }}
                 title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
                 aria-label={t('lockAspectRatio')}
@@ -671,7 +651,7 @@ export function GenerationSettingsTab({
                 SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
               if (preset) {
                 onSizeChange(preset.w, preset.h)
-                if (lockedRatio !== null) onLockedRatioChange(preset.w / preset.h)
+                if (lockedRatio !== null) onLockedRatioChange(preset.ratio)
               }
             }}
             className="grid w-full grid-cols-3"

@@ -44,7 +44,7 @@ import {
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import i18n, { phaseText } from '@/i18n'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { availableSamplers, availableSchedules, clampDimension } from '@/lib/utils'
+import { availableSamplers, availableSchedules, clampDimension, resolveAspectRatio } from '@/lib/utils'
 import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
@@ -546,7 +546,11 @@ export default function App() {
 
   function applySize(width: number, height: number) {
     setGenParams((p) => ({ ...p, width, height }))
-    setLockedRatio((r) => (r !== null && width > 0 && height > 0 ? width / height : r))
+    setLockedRatio((r) =>
+      r !== null && width > 0 && height > 0
+        ? resolveAspectRatio(width, height, activeArch?.dimension_multiple ?? 8)
+        : r,
+    )
     triggerFeedback('size')
   }
 
@@ -569,7 +573,11 @@ export default function App() {
     }))
     setPrompt(m.prompt)
     setNegativePrompt(m.negative_prompt)
-    setLockedRatio((r) => (r !== null && m.width > 0 && m.height > 0 ? m.width / m.height : r))
+    setLockedRatio((r) =>
+      r !== null && m.width > 0 && m.height > 0
+        ? resolveAspectRatio(m.width, m.height, targetArch?.dimension_multiple ?? 8)
+        : r,
+    )
     if (m.negative_prompt.trim()) {
       setShowNegative(true)
     }

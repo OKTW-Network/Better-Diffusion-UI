@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { lockedDimensionBounds, scaleLockedDimensions } from '../src/lib/utils.ts'
+import {
+  SIZE_PRESETS,
+  lockedDimensionBounds,
+  matchesSizePreset,
+  resolveAspectRatio,
+  scaleLockedDimensions,
+} from '../src/lib/utils.ts'
 
 describe('dimension aspect ratio locking', () => {
   it('scales both axes, preserves presets, and snaps to multiple', () => {
@@ -83,5 +89,52 @@ describe('dimension aspect ratio locking', () => {
 
     assert.deepEqual(scaleLockedDimensions('width', NaN, 0, 8), { width: 1024, height: 1024 })
     assert.deepEqual(scaleLockedDimensions('height', -100, -1, 8), { width: 256, height: 256 })
+
+    for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+      assert.equal(resolveAspectRatio(bad, 1024), 1)
+      assert.equal(resolveAspectRatio(1024, bad), 1)
+    }
+  })
+
+  it('uses nominal preset ratios when locking and scaling dimensions', () => {
+    const preset34 = SIZE_PRESETS.find((p) => p.label === '3:4')!
+
+    for (const multiple of [8, 16]) {
+      for (const preset of SIZE_PRESETS) {
+        assert.equal(matchesSizePreset(preset, preset.w, preset.h, multiple), true)
+        assert.equal(resolveAspectRatio(preset.w, preset.h, multiple), preset.ratio)
+      }
+
+      const locked34 = resolveAspectRatio(preset34.w, preset34.h, multiple)
+      assert.equal(locked34, 3 / 4)
+      assert.deepEqual(scaleLockedDimensions('height', 1280, locked34, multiple), {
+        width: 960,
+        height: 1280,
+      })
+      assert.equal(matchesSizePreset(preset34, 960, 1280, multiple), true)
+      assert.equal(matchesSizePreset(preset34, 992, 1280, multiple), false)
+
+      assert.deepEqual(
+        scaleLockedDimensions('height', 1200, resolveAspectRatio(832, 1216, multiple), multiple),
+        { width: 800, height: 1200 },
+      )
+      assert.deepEqual(
+        scaleLockedDimensions('height', 1280, resolveAspectRatio(768, 1344, multiple), multiple),
+        { width: 720, height: 1280 },
+      )
+      assert.deepEqual(
+        scaleLockedDimensions('width', 1280, resolveAspectRatio(1344, 768, multiple), multiple),
+        { width: 1280, height: 720 },
+      )
+
+      const swapped34 = resolveAspectRatio(1152, 896, multiple)
+      assert.equal(swapped34, 4 / 3)
+      assert.deepEqual(scaleLockedDimensions('width', 1280, swapped34, multiple), {
+        width: 1280,
+        height: 960,
+      })
+
+      assert.equal(resolveAspectRatio(992, 1280, multiple), 992 / 1280)
+    }
   })
 })

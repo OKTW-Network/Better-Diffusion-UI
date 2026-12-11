@@ -70,3 +70,42 @@ export function scaleLockedDimensions(
   const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple)
   return { width: clampDimension(height * r, multiple), height }
 }
+
+export interface SizePreset {
+  label: string
+  w: number
+  h: number
+  ratio: number
+}
+
+export const SIZE_PRESETS: readonly SizePreset[] = [
+  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
+  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
+  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
+  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
+  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
+  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
+]
+
+export function matchesSizePreset(
+  preset: SizePreset,
+  width: number,
+  height: number,
+  multiple = 8,
+): boolean {
+  if (width <= 0 || height <= 0) return false
+  if (width === preset.w && height === preset.h) return true
+  return (
+    Math.round(width / preset.ratio / multiple) * multiple === height ||
+    Math.round((height * preset.ratio) / multiple) * multiple === width
+  )
+}
+
+export function resolveAspectRatio(width: number, height: number, multiple = 8): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
+  const preset = SIZE_PRESETS.find((p) => matchesSizePreset(p, width, height, multiple))
+  if (preset) return preset.ratio
+  const swapped = SIZE_PRESETS.find((p) => matchesSizePreset(p, height, width, multiple))
+  if (swapped) return 1 / swapped.ratio
+  return width / height
+}
