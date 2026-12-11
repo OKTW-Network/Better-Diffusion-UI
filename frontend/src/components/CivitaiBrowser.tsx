@@ -13,7 +13,7 @@ import {
   type ModelEntry,
 } from '@/api/client'
 import { CoverImage } from '@/components/CoverImage'
-import { DOWNLOADS_KEY } from '@/components/useModelLibrary'
+import { DOWNLOADS_KEY, entryKey } from '@/components/useModelLibrary'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -75,7 +75,12 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [includeNsfw, setIncludeNsfw] = useState(() => localStorage.getItem(NSFW_KEY) === '1')
-  const status = useQuery({ queryKey: ['civitai-status'], queryFn: getCivitaiStatus, enabled: open })
+  const status = useQuery({
+    queryKey: ['civitai-status'],
+    queryFn: getCivitaiStatus,
+    enabled: open,
+    staleTime: 60_000,
+  })
   const [text, setText] = useState('')
   const [type, setType] = useState('')
   const [baseModel, setBaseModel] = useState('')
@@ -249,7 +254,7 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
                       key={m.id}
                       type="button"
                       onClick={() => setSelected(m)}
-                      className="group overflow-hidden rounded-xl border border-border/60 bg-card text-left transition-shadow hover:ring-2 hover:ring-primary/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      className="group overflow-hidden rounded-xl border border-border/60 bg-card text-left transition-shadow [content-visibility:auto] [contain-intrinsic-size:auto_240px] hover:ring-2 hover:ring-primary/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       <CoverImage
                         src={image?.url ?? null}
@@ -308,6 +313,11 @@ function ModelView({
     mutationFn: startDownload,
     onSuccess: () => void qc.invalidateQueries({ queryKey: DOWNLOADS_KEY }),
   })
+  const libraryKeys = new Set(library.map(entryKey))
+  const latestDownloads = new Map<string, ModelDownload>()
+  for (const d of downloads) {
+    latestDownloads.set(entryKey(d), d)
+  }
 
   return (
     <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 *:shrink-0">
@@ -366,8 +376,9 @@ function ModelView({
           <div className="grid gap-2">
             {version.files.map((file) => {
               const folder = folders[file.id] ?? version.folders[0]
-              const downloaded = library.some((e) => e.folder === folder && e.name === file.name)
-              const last = downloads.findLast((d) => d.folder === folder && d.name === file.name)
+              const key = folder ? entryKey({ folder, name: file.name }) : ''
+              const downloaded = key ? libraryKeys.has(key) : false
+              const last = key ? latestDownloads.get(key) : undefined
               const active = last?.status === 'queued' || last?.status === 'running' ? last : undefined
               return (
                 <div

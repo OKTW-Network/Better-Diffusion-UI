@@ -1,5 +1,6 @@
+import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
-import react from '@vitejs/plugin-react'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +33,30 @@ function precompressAssets(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompressAssets()],
+  plugins: [
+    react(),
+    babel({
+      exclude: [/[/\\]node_modules[/\\]/, /[/\\]VirtualThumbList\.tsx$/],
+      presets: [
+        reactCompilerPreset({
+          logger: {
+            logEvent(filename, event) {
+              if (event.kind === 'CompileError' || event.kind === 'PipelineError') {
+                const loc = event.fnLoc ? `:${event.fnLoc.start.line}` : ''
+                const detail =
+                  event.kind === 'CompileError'
+                    ? (event.detail.reason ?? event.detail.description)
+                    : event.data
+                console.warn(`[react-compiler] ${filename ?? 'unknown'}${loc}: ${detail}`)
+              }
+            },
+          },
+        }),
+      ],
+    }),
+    tailwindcss(),
+    precompressAssets(),
+  ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

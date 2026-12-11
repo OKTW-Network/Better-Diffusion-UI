@@ -72,6 +72,7 @@ export function CoverImage({
         src={src}
         alt={alt}
         loading="lazy"
+        decoding="async"
         onError={() => setFailedSrc(src)}
         className={cn(
           'size-full object-cover',

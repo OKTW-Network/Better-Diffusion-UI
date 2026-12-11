@@ -3,11 +3,11 @@ import { ArrowLeftRight, ChevronDown, Dices, Lock, LockOpen, RefreshCw, X } from
 import { useTranslation } from 'react-i18next'
 import type {
   ArchitectureInfo,
-  GenerateParams,
   LoraRef,
   ModelsCatalog,
   SamplingOptions,
 } from '@/api/client'
+import type { GenerationSettings } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
@@ -36,8 +36,8 @@ import {
 } from '@/lib/utils'
 
 interface GenerationSettingsTabProps {
-  params: GenerateParams
-  onChange: <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) => void
+  params: GenerationSettings
+  onChange: <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) => void
   onSizeChange: (w: number, h: number) => void
   lockedRatio: number | null
   onLockedRatioChange: (ratio: number | null) => void
@@ -226,7 +226,9 @@ function LoraList({
   onChange: (next: LoraRef[]) => void
 }) {
   const { t } = useTranslation()
-  const addable = files.filter((f) => !loras.some((l) => l.file === f))
+  const activeLoraFiles = new Set(loras.map((l) => l.file))
+  const fileSet = new Set(files)
+  const addable = files.filter((f) => !activeLoraFiles.has(f))
   const addItems = [
     { value: '', label: files.length ? t('addLora') : t('noLoraFiles') },
     ...addable.map((file) => ({ value: file, label: file })),
@@ -239,18 +241,17 @@ function LoraList({
       <Label htmlFor={`${id}-lora-add`} className="block text-xs text-muted-foreground">
         LoRA<span className="opacity-70">{t('optional')}</span>
       </Label>
-      {loras.map((lora, i) => (
-        <div key={lora.file} className="grid grid-cols-1 gap-0.5">
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              className={cn(
-                'min-w-0 flex-1 truncate text-xs',
-                !files.includes(lora.file) && 'text-destructive',
-              )}
-              title={files.includes(lora.file) ? lora.file : t('missing', { file: lora.file })}
-            >
-              {lora.file.replace(/\.safetensors$/i, '')}
-            </span>
+      {loras.map((lora, i) => {
+        const hasFile = fileSet.has(lora.file)
+        return (
+          <div key={lora.file} className="grid grid-cols-1 gap-0.5">
+            <div className="flex min-w-0 items-center gap-1">
+              <span
+                className={cn('min-w-0 flex-1 truncate text-xs', !hasFile && 'text-destructive')}
+                title={hasFile ? lora.file : t('missing', { file: lora.file })}
+              >
+                {lora.file.replace(/\.safetensors$/i, '')}
+              </span>
             <Button
               type="button"
               variant="ghost"
@@ -284,8 +285,9 @@ function LoraList({
               className="w-20 text-right tabular-nums desktop:w-16"
             />
           </div>
-        </div>
-      ))}
+          </div>
+        )
+      })}
       <Select
         value=""
         items={addItems}
@@ -405,8 +407,8 @@ export function GenerationSettingsTab({
   ]
   const hl = (field: string) =>
     highlightedField === field || highlightedField === 'all'
-      ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-all'
-      : 'transition-all'
+      ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-shadow'
+      : 'transition-shadow'
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8

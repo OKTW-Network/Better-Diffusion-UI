@@ -28,8 +28,9 @@ export function VirtualThumbList<T>({
   activeIndex = -1,
   ...props
 }: VirtualThumbListProps<T>) {
+  'use no memo'
   const scrollRef = useRef<HTMLDivElement>(null)
-  // oxlint-disable-next-line react/incompatible-library -- the build does not run React Compiler
+  // oxlint-disable-next-line react/incompatible-library -- VirtualThumbList opts out of React Compiler via 'use no memo'
   const virtualizer = useVirtualizer({
     count: Math.ceil(items.length / columns),
     getScrollElement: () => scrollRef.current,

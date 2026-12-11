@@ -87,7 +87,7 @@ export function NavSidebar({
         gap={8}
         padding={12}
         estimateSize={112}
-        activeIndex={images.findIndex((m) => m.id === selectedId)}
+        activeIndex={selectedId ? images.findIndex((m) => m.id === selectedId) : -1}
         className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3"
       >
         {(m) => (
@@ -98,7 +98,7 @@ export function NavSidebar({
               aria-current={m.id === selectedId || undefined}
               onClick={() => onSelect(m.id)}
               className={cn(
-                'group aspect-square overflow-hidden rounded-lg border border-border/60 bg-muted/40 transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                'group aspect-square overflow-hidden rounded-lg border border-border/60 bg-muted/40 transition-shadow focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                 m.id === selectedId
                   ? 'ring-2 ring-primary ring-offset-2 ring-offset-background'
                   : 'hover:ring-2 hover:ring-primary/70',
@@ -108,6 +108,7 @@ export function NavSidebar({
                 src={imageUrl(m.id)}
                 alt={m.prompt}
                 loading="lazy"
+                decoding="async"
                 className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
               />
             </button>

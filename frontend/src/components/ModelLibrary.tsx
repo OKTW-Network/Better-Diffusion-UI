@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   cancelDownload,
@@ -28,7 +28,9 @@ import {
   type ModelDownload,
   type ModelEntry,
 } from '@/api/client'
-import { CivitaiBrowser } from '@/components/CivitaiBrowser'
+const CivitaiBrowser = lazy(() =>
+  import('@/components/CivitaiBrowser').then((m) => ({ default: m.CivitaiBrowser })),
+)
 import { CoverImage } from '@/components/CoverImage'
 import {
   AlertDialog,
@@ -117,8 +119,10 @@ export function ModelLibrary({
   const qc = useQueryClient()
   const library = useQuery({ queryKey: LIBRARY_KEY, queryFn: getModelLibrary })
   const [filter, setFilter] = useState('')
+  const deferredFilter = useDeferredValue(filter)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [browserMounted, setBrowserMounted] = useState(false)
   const { progress: identifying, error, notFound } = identifyAll
 
   const entries = library.data ?? []
@@ -129,7 +133,7 @@ export function ModelLibrary({
       list?.map((e) => (entryKey(e) === entryKey(next) ? next : e)),
     )
 
-  const q = filter.trim().toLowerCase()
+  const q = deferredFilter.trim().toLowerCase()
   const visible = q
     ? entries.filter((e) =>
         [
@@ -141,17 +145,26 @@ export function ModelLibrary({
       )
     : entries
   const groups = new Map<string, ModelEntry[]>()
-  for (const e of visible) groups.set(e.folder, [...(groups.get(e.folder) ?? []), e])
+  for (const e of visible) {
+    let list = groups.get(e.folder)
+    if (!list) {
+      list = []
+      groups.set(e.folder, list)
+    }
+    list.push(e)
+  }
   const shownDownloads = downloads.filter((d) => d.status !== 'done' && d.status !== 'cancelled')
 
-  const browser = (
-    <CivitaiBrowser
-      open={browserOpen}
-      onOpenChange={setBrowserOpen}
-      library={entries}
-      downloads={downloads}
-    />
-  )
+  const browser = browserMounted ? (
+    <Suspense fallback={null}>
+      <CivitaiBrowser
+        open={browserOpen}
+        onOpenChange={setBrowserOpen}
+        library={entries}
+        downloads={downloads}
+      />
+    </Suspense>
+  ) : null
 
   if (selected) {
     return (
@@ -194,7 +207,15 @@ export function ModelLibrary({
           />
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => setBrowserOpen(true)}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setBrowserMounted(true)
+              setBrowserOpen(true)
+            }}
+          >
             <Globe />
             Civitai
           </Button>
@@ -235,7 +256,7 @@ export function ModelLibrary({
                 key={e.name}
                 type="button"
                 onClick={() => setSelectedKey(entryKey(e))}
-                className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left [content-visibility:auto] [contain-intrinsic-size:auto_52px] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <CoverImage
                   src={e.cover != null ? modelCoverUrl(e) : null}
@@ -307,7 +328,11 @@ function ModelDetail({
   const [notes, setNotes] = useState(savedNotes)
   const [notFound, setNotFound] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const header = useQuery({ queryKey: ['model-header', entryKey(entry)], queryFn: () => getModelHeader(entry) })
+  const header = useQuery({
+    queryKey: ['model-header', entryKey(entry)],
+    queryFn: () => getModelHeader(entry),
+    staleTime: 5 * 60_000,
+  })
   const c = entry.meta.civitai
 
   const action = useMutation({
@@ -343,7 +368,8 @@ function ModelDetail({
       { onSuccess: syncFields },
     )
 
-  const headerTags = (header.data?.tags ?? []).filter((tag) => !(isLora ? triggerWords : []).includes(tag))
+  const triggerWordSet = isLora ? new Set(triggerWords) : null
+  const headerTags = (header.data?.tags ?? []).filter((tag) => !triggerWordSet?.has(tag))
   const mutating = action.isPending || deleteMutation.isPending
   const mutationError = action.error ?? deleteMutation.error
   const useLabel = isLora ? t('addToLoras') : t('useModel')

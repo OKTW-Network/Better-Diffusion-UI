@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { getDownloads, identifyModel, type ModelEntry } from '@/api/client'
+import { getDownloads, identifyModel, type ModelDownload, type ModelEntry } from '@/api/client'
 
 export const LIBRARY_KEY = ['model-library']
 export const DOWNLOADS_KEY = ['civitai-downloads']
+const EMPTY_DOWNLOADS: ModelDownload[] = []
 
 export const entryKey = (e: Pick<ModelEntry, 'folder' | 'name'>) => `${e.folder}/${e.name}`
 
@@ -25,7 +26,7 @@ export function useDownloads() {
     }
     finished.current = done
   }, [query.data, qc])
-  return query.data ?? []
+  return query.data ?? EMPTY_DOWNLOADS
 }
 
 export type IdentifyAll = ReturnType<typeof useIdentifyAll>
@@ -42,21 +43,22 @@ export function useIdentifyAll() {
     setError(null)
     setNotFound(0)
     setProgress({ done: 0, total: todo.length })
-    try {
-      for (const [i, e] of todo.entries()) {
+    for (const [i, e] of todo.entries()) {
+      let r: Awaited<ReturnType<typeof identifyModel>>
+      try {
         // oxlint-disable-next-line no-await-in-loop -- one at a time: each call hashes a multi-GB file
-        const r = await identifyModel(e)
-        qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
-          list?.map((x) => (entryKey(x) === entryKey(r.entry) ? r.entry : x)),
-        )
-        if (!r.found) setNotFound((n) => n + 1)
-        setProgress({ done: i + 1, total: todo.length })
+        r = await identifyModel(e)
+      } catch (err) {
+        setError(String(err))
+        break
       }
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setProgress(null)
+      qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
+        list?.map((x) => (entryKey(x) === entryKey(r.entry) ? r.entry : x)),
+      )
+      if (!r.found) setNotFound((n) => n + 1)
+      setProgress({ done: i + 1, total: todo.length })
     }
+    setProgress(null)
   }
 
   return { progress, error, notFound, run }

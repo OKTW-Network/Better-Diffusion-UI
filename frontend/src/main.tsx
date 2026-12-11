@@ -8,15 +8,30 @@ import { signIn } from './api/client'
 import { SignIn } from './components/SignIn'
 import { loadSessionState } from './lib/sessionState'
 
+window.addEventListener('vite:preloadError', () => {
+  location.reload()
+})
+
+const queryClient = new QueryClient()
+
 const token = new URLSearchParams(location.hash.slice(1)).get('token')
 if (token) {
   history.replaceState(null, '', location.pathname + location.search)
   await signIn(token).catch(console.error)
 }
-const unauthorized = await fetch('/api/health').then(
-  (r) => r.status === 401,
-  () => false,
-)
+
+let unauthorized = false
+try {
+  const res = await fetch('/api/health')
+  if (res.status === 401) {
+    unauthorized = true
+  } else if (res.ok) {
+    const healthData = await res.json().catch(() => null)
+    if (healthData) queryClient.setQueryData(['health'], healthData)
+  }
+} catch {
+  // Ignore boot network errors; App handles offline state via useQuery.
+}
 
 const savedDarkMode = loadSessionState().darkMode
 document.documentElement.classList.toggle(
@@ -26,7 +41,7 @@ document.documentElement.classList.toggle(
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       {unauthorized ? <SignIn /> : <App />}
     </QueryClientProvider>
   </StrictMode>,

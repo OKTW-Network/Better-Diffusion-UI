@@ -192,7 +192,7 @@ export function FloatingPromptBar({
               </button>
             </div>
           ) : (
-            <div className="pointer-events-auto @container relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-all duration-200 dark:bg-card/90">
+            <div className="pointer-events-auto @container relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border/80 bg-background/90 px-3 pt-2 pb-3 shadow-2xl backdrop-blur-xl transition-[box-shadow,background-color] duration-200 dark:bg-card/90">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs leading-none font-medium text-muted-foreground">
                   {t('prompt')}
@@ -250,7 +250,7 @@ export function FloatingPromptBar({
                 onKeyDown={(e) => handleKeyDown(e, promptAssist)}
                 {...promptAssist.textareaProps}
                 className={cn(
-                  'thin-scrollbar resize-none overflow-y-auto transition-all',
+                  'thin-scrollbar resize-none overflow-y-auto transition-[min-height,max-height,color,border-color,box-shadow]',
                   mode === 'default'
                     ? 'max-h-36 min-h-[5rem] desktop:max-h-28 desktop:min-h-[4.25rem]'
                     : 'max-h-[40dvh] min-h-[min(11rem,40dvh)] desktop:max-h-[45dvh] desktop:min-h-[min(14rem,45dvh)]',
@@ -292,7 +292,7 @@ export function FloatingPromptBar({
                       onKeyDown={(e) => handleKeyDown(e, negativeAssist)}
                       {...negativeAssist.textareaProps}
                       className={cn(
-                        'thin-scrollbar resize-none overflow-y-auto transition-all',
+                        'thin-scrollbar resize-none overflow-y-auto transition-[min-height,max-height,color,border-color,box-shadow]',
                         mode === 'default'
                           ? 'max-h-20 min-h-[2.75rem]'
                           : 'max-h-[20dvh] min-h-[min(5rem,20dvh)]',

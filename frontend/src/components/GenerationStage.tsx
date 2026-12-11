@@ -48,9 +48,14 @@ export function GenerationStage({
     const main = mainRef.current
     const bar = main?.querySelector<HTMLElement>('[data-prompt-bar]')
     if (!main || !bar) return
+    let lastSpace = ''
     const measure = () => {
       const tops = [bar, ...bar.querySelectorAll('[data-status-card]')].map((el) => el.getBoundingClientRect().top)
-      main.style.setProperty('--prompt-bar-space', `${main.getBoundingClientRect().bottom - Math.min(...tops)}px`)
+      const space = `${main.getBoundingClientRect().bottom - Math.min(...tops)}px`
+      if (space !== lastSpace) {
+        lastSpace = space
+        main.style.setProperty('--prompt-bar-space', space)
+      }
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -82,6 +87,7 @@ export function GenerationStage({
       <img
         src={imageUrl(image.id)}
         alt={image.prompt}
+        decoding="async"
         className={cn(
           'max-h-full max-w-full rounded-xl object-contain shadow-lg transition-opacity duration-200',
           actionsDisabled && 'opacity-40',

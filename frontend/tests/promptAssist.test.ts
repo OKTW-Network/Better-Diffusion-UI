@@ -46,4 +46,22 @@ describe('prompt autocomplete', () => {
     const noQuality = { ...allOn, sources: { ...allOn.sources, quality: false } }
     assert.deepEqual(suggest('highr', noQuality, highres), highres)
   })
+
+  it('caps combined prefix and substring results at limit across repeated queries', () => {
+    const danbooru = [
+      { name: 'blue_hair', category: 'general' as const, count: 100 },
+      { name: 'very_aesthetic_sky', category: 'general' as const, count: 80 },
+      { name: 'aesthetic_bg', category: 'general' as const, count: 60 },
+      { name: 'aesthetic_girl', category: 'general' as const, count: 40 },
+    ]
+    // 'aesthetic' matches quality ('aesthetic', 'very aesthetic') plus danbooru prefix & substring
+    assert.deepEqual(
+      suggest('aesthetic', allOn, danbooru, 3).map((t) => t.name),
+      ['aesthetic', 'aesthetic_bg', 'aesthetic_girl'],
+    )
+    assert.deepEqual(
+      suggest('blue', allOn, danbooru, 3).map((t) => t.name),
+      ['blue_hair'],
+    )
+  })
 })

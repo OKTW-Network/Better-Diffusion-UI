@@ -86,7 +86,18 @@ export function currentToken(text: string, cursor: number): { start: number; end
 }
 
 const normalize = (s: string) => s.toLowerCase().replaceAll(' ', '_')
-const QUALITY_NAMES = new Set(QUALITY_TAGS.map((t) => normalize(t.name)))
+const QUALITY_NORMALIZED = QUALITY_TAGS.map((t) => normalize(t.name))
+const QUALITY_NAMES = new Set(QUALITY_NORMALIZED)
+const normalizedCache = new WeakMap<Suggestion[], string[]>()
+
+function getNormalizedNames(list: Suggestion[]): string[] {
+  let cached = normalizedCache.get(list)
+  if (!cached) {
+    cached = list.map((t) => normalize(t.name))
+    normalizedCache.set(list, cached)
+  }
+  return cached
+}
 
 /** Prefix matches first, then substring matches; `danbooru` is expected sorted by post count. */
 export function suggest(
@@ -95,22 +106,43 @@ export function suggest(
   danbooru: Suggestion[],
   limit = 10,
 ): Suggestion[] {
+  if (limit <= 0) return []
   const q = normalize(query.trim())
   if (!q) return []
-  const quality = settings.sources.quality ? QUALITY_TAGS : []
-  const pool = [
-    ...quality,
-    ...danbooru.filter((t) => settings.sources[t.category] && !(quality.length && QUALITY_NAMES.has(t.name))),
-  ]
   const prefix: Suggestion[] = []
   const contains: Suggestion[] = []
-  for (const t of pool) {
-    const i = normalize(t.name).indexOf(q)
-    if (i === 0) {
-      prefix.push(t)
-      if (prefix.length >= limit) break
-    } else if (i > 0 && contains.length < limit) contains.push(t)
+
+  if (settings.sources.quality) {
+    for (let idx = 0; idx < QUALITY_TAGS.length; idx++) {
+      const i = QUALITY_NORMALIZED[idx].indexOf(q)
+      if (i === 0) {
+        prefix.push(QUALITY_TAGS[idx])
+        if (prefix.length >= limit) return prefix
+      } else if (i > 0 && contains.length < limit - prefix.length) {
+        contains.push(QUALITY_TAGS[idx])
+      }
+    }
   }
+
+  if (danbooru.length > 0) {
+    const normNames = getNormalizedNames(danbooru)
+    const checkQualityDup = settings.sources.quality
+    for (let idx = 0; idx < danbooru.length; idx++) {
+      const t = danbooru[idx]
+      if (!settings.sources[t.category]) continue
+      const norm = normNames[idx]
+      const i = norm.indexOf(q)
+      if (i < 0) continue
+      if (checkQualityDup && QUALITY_NAMES.has(norm)) continue
+      if (i === 0) {
+        prefix.push(t)
+        if (prefix.length >= limit) return prefix
+      } else if (contains.length < limit - prefix.length) {
+        contains.push(t)
+      }
+    }
+  }
+
   return [...prefix, ...contains].slice(0, limit)
 }
 

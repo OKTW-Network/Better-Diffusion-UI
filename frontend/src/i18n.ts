@@ -1,11 +1,8 @@
-import i18n from 'i18next'
+import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 import type { Job } from '@/api/client'
-import en from '@/locales/en'
-import ja from '@/locales/ja'
-import zhCN from '@/locales/zh-CN'
-import zhTW from '@/locales/zh-TW'
+import en, { type Locale } from '@/locales/en'
 
 declare module 'i18next' {
   interface CustomTypeOptions {
@@ -20,20 +17,36 @@ export const LANGUAGES = [
   { value: 'ja', label: '日本語' },
 ]
 
+const LOCALE_LOADERS: Record<string, () => Promise<{ default: Locale }>> = {
+  'zh-TW': () => import('@/locales/zh-TW'),
+  'zh-CN': () => import('@/locales/zh-CN'),
+  ja: () => import('@/locales/ja'),
+}
+
+const localeBackend: BackendModule = {
+  type: 'backend',
+  callbackApi: false,
+  init() {},
+  read(language) {
+    const loader = LOCALE_LOADERS[language]
+    if (!loader) return false
+    return loader().then((mod) => mod.default)
+  },
+}
+
 i18n.on('languageChanged', (lng) => {
   document.documentElement.lang = lng
 })
 
 await i18n
+  .use(localeBackend)
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
     resources: {
       en: { translation: en },
-      'zh-TW': { translation: zhTW },
-      'zh-CN': { translation: zhCN },
-      ja: { translation: ja },
     },
+    partialBundledLanguages: true,
     supportedLngs: LANGUAGES.map((l) => l.value),
     fallbackLng: 'en',
     interpolation: { escapeValue: false },

@@ -1,5 +1,8 @@
+import type { GenerateParams } from '@/api/client'
+
 export type PromptMode = 'collapsed' | 'default' | 'expanded'
 export type SettingsTab = 'generation' | 'system'
+export type GenerationSettings = Omit<GenerateParams, 'prompt' | 'negative_prompt'>
 
 export interface FloatingPromptBarProps {
   prompt: string

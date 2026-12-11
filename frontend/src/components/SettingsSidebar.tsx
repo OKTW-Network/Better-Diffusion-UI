@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import type {
   ArchitectureInfo,
   DeviceInfo,
-  GenerateParams,
   ModelsCatalog,
   SystemSettings,
 } from '@/api/client'
@@ -12,11 +11,11 @@ import { SystemSettingsTab } from '@/components/SystemSettingsTab'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import type { SettingsTab } from '@/types'
+import type { GenerationSettings, SettingsTab } from '@/types'
 
 interface SettingsSidebarProps {
-  params: GenerateParams
-  onChange: <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) => void
+  params: GenerationSettings
+  onChange: <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) => void
   onSizeChange: (w: number, h: number) => void
   lockedRatio: number | null
   onLockedRatioChange: (ratio: number | null) => void

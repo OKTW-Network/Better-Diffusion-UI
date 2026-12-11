@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Check, Loader2 } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   FINAL,
@@ -25,7 +25,9 @@ import {
 } from '@/api/client'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
-import { ModelLibrary } from '@/components/ModelLibrary'
+const ModelLibrary = lazy(() =>
+  import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
+)
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { entryKey, useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
@@ -43,12 +45,24 @@ import { Sheet, SheetContent } from '@/components/ui/sheet'
 import i18n, { phaseText } from '@/i18n'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { availableSamplers, availableSchedules, clampDimension } from '@/lib/utils'
-import type { PromptMode, SettingsTab } from '@/types'
+import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
 const DESKTOP_QUERY = '(min-width: 768px) and (min-height: 500px)'
 const MOBILE_SHEET_CLASS =
   'gap-0 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] overscroll-contain desktop:hidden'
+
+function subscribeDesktop(onStoreChange: () => void) {
+  const mq = window.matchMedia(DESKTOP_QUERY)
+  mq.addEventListener('change', onStoreChange)
+  return () => mq.removeEventListener('change', onStoreChange)
+}
+
+const getDesktopSnapshot = () => window.matchMedia(DESKTOP_QUERY).matches
+
+function useIsDesktop() {
+  return useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, () => true)
+}
 
 // Names saved by older versions -> [sampler, schedule type]
 const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
@@ -103,7 +117,7 @@ const pickSamplingOptions = (m: ImageMeta) =>
     (typeof SAMPLING_OPTION_KEYS)[number]
   >
 
-function archDefaults(arch: ArchitectureInfo, p: GenerateParams) {
+function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
   return {
     architecture: arch.id,
     steps: arch.default_steps,
@@ -150,6 +164,7 @@ export default function App() {
     queryKey: ['health'],
     queryFn: getHealth,
     refetchInterval: 5000,
+    staleTime: 4000,
     retry: false,
   })
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings })
@@ -157,6 +172,7 @@ export default function App() {
   const images = useQuery({ queryKey: ['images'], queryFn: getImages })
   const downloads = useDownloads()
   const identifyAll = useIdentifyAll()
+  const { refetch: refetchModels } = models
 
   useEffect(() => {
     if (health.isSuccess) void qc.refetchQueries({ predicate: (q) => q.state.status === 'error' })
@@ -164,6 +180,44 @@ export default function App() {
   useEffect(() => {
     if (health.error?.message.startsWith('401')) location.reload()
   }, [health.error])
+
+  const isDesktop = useIsDesktop()
+  const [initialSession] = useState(loadSessionState)
+  const [prompt, setPrompt] = useState(initialSession.params.prompt)
+  const [negativePrompt, setNegativePrompt] = useState(initialSession.params.negative_prompt)
+  const [genParams, setGenParams] = useState<GenerationSettings>(() => {
+    const { prompt: _p, negative_prompt: _n, ...rest } = initialSession.params
+    return rest
+  })
+  const [job, setJob] = useState<Job | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const [pendingArchSwitch, setPendingArchSwitch] = useState<{
+    entry: ModelEntry
+    targetArch: ArchitectureInfo
+  } | null>(null)
+  const [lockedRatio, setLockedRatio] = useState<number | null>(initialSession.lockedRatio)
+  const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
+  const [showNegative, setShowNegative] = useState(initialSession.showNegative)
+  const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
+  const [recentlyAppliedModel, setRecentlyAppliedModel] = useState<string | null>(null)
+  const [darkMode, setDarkMode] = useState(() =>
+    document.documentElement.classList.contains('dark'),
+  )
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
+  const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
+  const [navSection, setNavSection] = useState<NavSection | null>('history')
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [mobileToast, setMobileToast] = useState<string | null>(null)
+  const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
+
+  const submittingRef = useRef(false)
+  const feedbackTimerRef = useRef<number | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
 
   const settingsMutation = useMutation({
     mutationFn: updateSettings,
@@ -192,6 +246,8 @@ export default function App() {
     },
     onSettled: () => setPendingDeleteId(null),
   })
+  const { mutate: saveSettings } = settingsMutation
+  const { mutate: runDeleteImage } = deleteImageMutation
   const handleDeleteImage = (id: string) => setPendingDeleteId(id)
   const systemSettings: SystemSettings =
     settingsMutation.isPending && settingsMutation.variables
@@ -208,42 +264,10 @@ export default function App() {
           cpu_rng: true,
         })
 
-  const [initialSession] = useState(loadSessionState)
-  const [params, setParams] = useState<GenerateParams>(initialSession.params)
-  const [job, setJob] = useState<Job | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [cancellingId, setCancellingId] = useState<string | null>(null)
-  const [submitError, setSubmitError] = useState<string | null>(null)
-  const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
-  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
-  const [pendingArchSwitch, setPendingArchSwitch] = useState<{
-    entry: ModelEntry
-    targetArch: ArchitectureInfo
-  } | null>(null)
-  const [lockedRatio, setLockedRatio] = useState<number | null>(initialSession.lockedRatio)
-  const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
-  const [showNegative, setShowNegative] = useState(initialSession.showNegative)
-  const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
-  const [recentlyAppliedModel, setRecentlyAppliedModel] = useState<string | null>(null)
-  const [darkMode, setDarkMode] = useState(() =>
-    document.documentElement.classList.contains('dark'),
-  )
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
-  const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
-  const [navSection, setNavSection] = useState<NavSection | null>('history')
-  const [inspectorOpen, setInspectorOpen] = useState(false)
-  const [mobileToast, setMobileToast] = useState<string | null>(null)
-
-  const submittingRef = useRef(false)
-  const feedbackTimerRef = useRef<number | null>(null)
-  const toastTimerRef = useRef<number | null>(null)
-
-  const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
   const activeJobId = job && !FINAL.includes(job.status) ? job.id : restoringJobId
   useEffect(() => {
     saveSessionState({
-      params,
+      params: { ...genParams, prompt, negative_prompt: negativePrompt },
       lockedRatio,
       promptMode,
       showNegative,
@@ -251,7 +275,7 @@ export default function App() {
       darkMode,
       jobId: activeJobId,
     })
-  }, [params, lockedRatio, promptMode, showNegative, settingsTab, darkMode, activeJobId])
+  }, [genParams, prompt, negativePrompt, lockedRatio, promptMode, showNegative, settingsTab, darkMode, activeJobId])
 
   // Resume tracking a job that was running before a reload (e.g. tab discarded while sleeping)
   useEffect(() => {
@@ -287,26 +311,28 @@ export default function App() {
     }
   }, [])
 
-  const activeArch = models.data?.architectures.find((a) => a.id === params.architecture)
-  const effectiveComponents: Record<string, string> = { ...params.components }
-  if (models.data && activeArch) {
-    for (const slot of activeArch.slots) {
-      if (slot.required && !(slot.key in effectiveComponents)) {
-        const picked = defaultComponentForSlot(slot, models.data.files)
-        if (picked) effectiveComponents[slot.key] = picked
+  const activeArch = models.data?.architectures.find((a) => a.id === genParams.architecture)
+  const effectiveGenParams: GenerationSettings = useMemo(() => {
+    const effectiveComponents: Record<string, string> = { ...genParams.components }
+    if (models.data && activeArch) {
+      for (const slot of activeArch.slots) {
+        if (slot.required && !(slot.key in effectiveComponents)) {
+          const picked = defaultComponentForSlot(slot, models.data.files)
+          if (picked) effectiveComponents[slot.key] = picked
+        }
       }
     }
-  }
-  const effectiveSampler = resolveSamplerForArch(params.sampler, activeArch, params.prediction)
-  const effectiveParams: GenerateParams = {
-    ...params,
-    components: effectiveComponents,
-    sampler: effectiveSampler,
-    scheduler: resolveSchedulerForArch(effectiveSampler, params.scheduler, activeArch, params.prediction),
-  }
+    const effectiveSampler = resolveSamplerForArch(genParams.sampler, activeArch, genParams.prediction)
+    return {
+      ...genParams,
+      components: effectiveComponents,
+      sampler: effectiveSampler,
+      scheduler: resolveSchedulerForArch(effectiveSampler, genParams.scheduler, activeArch, genParams.prediction),
+    }
+  }, [genParams, models.data, activeArch])
 
-  const set = <K extends keyof GenerateParams>(k: K, v: GenerateParams[K]) =>
-    setParams((p) => ({ ...p, [k]: v }))
+  const set = <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) =>
+    setGenParams((p) => ({ ...p, [k]: v }))
 
   const imageList = images.data ?? EMPTY_IMAGES
   const selectedHistory = selectedHistoryId
@@ -395,20 +421,16 @@ export default function App() {
   }, [job?.id, qc])
 
   // Reset open mobile drawer when entering desktop layout
-  useEffect(() => {
-    const mq = window.matchMedia(DESKTOP_QUERY)
-    const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setMobilePanel('none')
-    }
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
+  if (isDesktop && mobilePanel !== 'none') setMobilePanel('none')
 
-  const navigateHistory = (delta: -1 | 1) => {
-    const idx = imageList.findIndex((m) => m.id === selectedHistoryId)
-    const next = imageList[idx + delta]
-    if (idx >= 0 && next) setSelectedHistoryId(next.id)
-  }
+  const navigateHistory = useCallback(
+    (delta: -1 | 1) => {
+      const idx = imageList.findIndex((m) => m.id === selectedHistoryId)
+      const next = imageList[idx + delta]
+      if (idx >= 0 && next) setSelectedHistoryId(next.id)
+    },
+    [imageList, selectedHistoryId],
+  )
 
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
@@ -433,7 +455,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [selectedHistory, pendingDeleteId, pendingArchSwitch, mobilePanel, navigateHistory])
 
   function showMobileToast(message: string) {
     if (toastTimerRef.current !== null) {
@@ -469,7 +491,7 @@ export default function App() {
 
   function handleArchitectureChange(arch: ArchitectureInfo) {
     const files = models.data?.files
-    setParams((p) => {
+    setGenParams((p) => {
       const nextComponents: Record<string, string> = {}
       for (const slot of arch.slots) {
         if (slot.required) {
@@ -483,16 +505,21 @@ export default function App() {
   }
 
   function handleComponentChange(slotKey: string, value: string) {
-    setParams((p) => ({
+    setGenParams((p) => ({
       ...p,
       components: { ...p.components, [slotKey]: value },
     }))
   }
 
   function applyFields(patch: Partial<GenerateParams>, feedbackKey: string) {
-    setParams((p) => ({ ...p, ...patch }))
-    if (patch.negative_prompt?.trim()) {
-      setShowNegative(true)
+    const { prompt: nextPrompt, negative_prompt: nextNegative, ...rest } = patch
+    if (nextPrompt !== undefined) setPrompt(nextPrompt)
+    if (nextNegative !== undefined) {
+      setNegativePrompt(nextNegative)
+      if (nextNegative.trim()) setShowNegative(true)
+    }
+    if (Object.keys(rest).length > 0) {
+      setGenParams((p) => ({ ...p, ...rest }))
     }
     triggerFeedback(feedbackKey)
   }
@@ -500,7 +527,7 @@ export default function App() {
   function applyModel(m: ImageMeta) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     if (!targetArch) return
-    setParams((p) => {
+    setGenParams((p) => {
       if (p.architecture !== m.architecture) {
         return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
       }
@@ -518,7 +545,7 @@ export default function App() {
   }
 
   function applySize(width: number, height: number) {
-    setParams((p) => ({ ...p, width, height }))
+    setGenParams((p) => ({ ...p, width, height }))
     setLockedRatio((r) => (r !== null && width > 0 && height > 0 ? width / height : r))
     triggerFeedback('size')
   }
@@ -526,13 +553,11 @@ export default function App() {
   function applyAll(m: ImageMeta) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     const sampling = matchHistorySampler(m, targetArch)
-    setParams((p) => ({
+    setGenParams((p) => ({
       ...p,
       architecture: m.architecture,
       components: { ...m.components },
       loras: m.loras ?? [],
-      prompt: m.prompt,
-      negative_prompt: m.negative_prompt,
       width: m.width,
       height: m.height,
       steps: m.steps,
@@ -542,6 +567,8 @@ export default function App() {
       ...pickSamplingOptions(m),
       seed: m.seed,
     }))
+    setPrompt(m.prompt)
+    setNegativePrompt(m.negative_prompt)
     setLockedRatio((r) => (r !== null && m.width > 0 && m.height > 0 ? m.width / m.height : r))
     if (m.negative_prompt.trim()) {
       setShowNegative(true)
@@ -556,13 +583,13 @@ export default function App() {
 
   async function generate() {
     if (busy || submittingRef.current) return
-    if (!params.prompt.trim()) {
+    if (!prompt.trim()) {
       if (promptMode === 'collapsed') setPromptMode('default')
       setSubmitError(t('enterPromptFirst'))
       return
     }
     const missingSlot = activeArch?.slots.find(
-      (s) => s.required && !(effectiveParams.components?.[s.key] ?? '').trim(),
+      (s) => s.required && !(effectiveGenParams.components?.[s.key] ?? '').trim(),
     )
     if (missingSlot) {
       setSubmitError(t('selectSlotFirst', { slot: missingSlot.label }))
@@ -570,33 +597,37 @@ export default function App() {
     }
 
     const cleanedComponents: Record<string, string> = {}
-    for (const [k, v] of Object.entries(effectiveParams.components ?? {})) {
+    for (const [k, v] of Object.entries(effectiveGenParams.components ?? {})) {
       if (v.trim()) cleanedComponents[k] = v.trim()
     }
 
     setSubmitError(null)
     setSelectedHistoryId(null)
     const mult = activeArch?.dimension_multiple ?? 8
-    const sanitized: GenerateParams = {
-      ...effectiveParams,
+    const sanitizedGen: GenerationSettings = {
+      ...effectiveGenParams,
       components: cleanedComponents,
-      width: clampDimension(params.width, mult),
-      height: clampDimension(params.height, mult),
-      steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(params.steps) ? params.steps : 1))),
-      cfg: Math.min(30, Math.max(0, Number.isFinite(params.cfg) ? params.cfg : 0)),
-      seed: params.seed == null ? null : String(params.seed),
+      width: clampDimension(genParams.width, mult),
+      height: clampDimension(genParams.height, mult),
+      steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(genParams.steps) ? genParams.steps : 1))),
+      cfg: Math.min(30, Math.max(0, Number.isFinite(genParams.cfg) ? genParams.cfg : 0)),
+      seed: genParams.seed == null ? null : String(genParams.seed),
     }
-    setParams(sanitized)
+    setGenParams(sanitizedGen)
+    const sanitized: GenerateParams = {
+      ...sanitizedGen,
+      prompt,
+      negative_prompt: negativePrompt,
+    }
     submittingRef.current = true
     setSubmitting(true)
     try {
       setJob(await createJob(sanitized))
     } catch (e) {
       setSubmitError(String(e))
-    } finally {
-      submittingRef.current = false
-      setSubmitting(false)
     }
+    submittingRef.current = false
+    setSubmitting(false)
   }
 
   function toggleDarkMode() {
@@ -617,18 +648,19 @@ export default function App() {
   }
 
   function commitLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
-    if (arch.id !== params.architecture) handleArchitectureChange(arch)
+    if (arch.id !== genParams.architecture) handleArchitectureChange(arch)
     if (arch.lora_folder === e.folder) {
       const lora = { file: e.name, weight: e.meta.preferred_weight ?? 1 }
-      setParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
+      setGenParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
     } else {
       const slot = arch.slots.find((s) => s.folder === e.folder)
       const defaultPrompt = (e.meta.default_prompt || e.meta.trigger_words?.join(', ') || '').trim()
-      setParams((p) => ({
-        ...p,
-        ...(slot ? { components: { ...p.components, [slot.key]: e.name } } : {}),
-        ...(defaultPrompt && !p.prompt.trim() ? { prompt: defaultPrompt } : {}),
-      }))
+      if (slot) {
+        setGenParams((p) => ({ ...p, components: { ...p.components, [slot.key]: e.name } }))
+      }
+      if (defaultPrompt) {
+        setPrompt((cur) => (cur.trim() ? cur : defaultPrompt))
+      }
     }
     triggerFeedback('model', {
       modelKey: entryKey(e),
@@ -642,7 +674,7 @@ export default function App() {
       (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
     )
     if (!arch) return
-    if (arch.id !== params.architecture) {
+    if (arch.id !== genParams.architecture) {
       setPendingArchSwitch({ entry: e, targetArch: arch })
       return
     }
@@ -662,7 +694,7 @@ export default function App() {
         : prev,
     )
     setPendingArchSwitch((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
-    setParams((p) => {
+    setGenParams((p) => {
       const arch = models.data?.architectures.find((a) => a.id === p.architecture)
       if (!arch) return p
       let componentsChanged = false
@@ -686,33 +718,27 @@ export default function App() {
   }
 
   function insertIntoPrompt(text: string) {
-    setParams((p) => {
-      const base = p.prompt.replace(/[\s,]+$/, '')
-      return { ...p, prompt: base ? `${base}, ${text}` : text }
+    setPrompt((cur) => {
+      const base = cur.replace(/[\s,]+$/, '')
+      return base ? `${base}, ${text}` : text
     })
     triggerFeedback('prompt')
   }
 
-  const navSidebarProps = {
-    section: navSection,
-    onSectionChange: setNavSection,
-    images: imageList,
-    isLoading: images.isLoading,
-    selectedId: selectedHistoryId,
-    onDelete: handleDeleteImage,
-    models: (
-      <ModelLibrary
-        downloads={downloads}
-        identifyAll={identifyAll}
-        currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
-        appliedModelKey={recentlyAppliedModel}
-        onUse={applyLibraryModel}
-        onDeleted={handleModelDeleted}
-        onInsertPrompt={insertIntoPrompt}
-      />
-    ),
-  }
-
+  const modelsNode =
+    navSection === 'models' ? (
+      <Suspense fallback={<Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}>
+        <ModelLibrary
+          downloads={downloads}
+          identifyAll={identifyAll}
+          currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
+          appliedModelKey={recentlyAppliedModel}
+          onUse={applyLibraryModel}
+          onDeleted={handleModelDeleted}
+          onInsertPrompt={insertIntoPrompt}
+        />
+      </Suspense>
+    ) : null
 
   const displayError =
     submitError ?? (job?.status === 'error' ? (job.error ?? t('generationFailed')) : null)
@@ -724,40 +750,68 @@ export default function App() {
     settingsError = String(settingsQuery.error)
   }
 
-  const settingsSidebarProps = {
-    params: effectiveParams,
-    onChange: set,
-    onSizeChange: (width: number, height: number) => setParams((p) => ({ ...p, width, height })),
-    lockedRatio,
-    onLockedRatioChange: setLockedRatio,
-    catalog: models.data,
-    onRefreshModels: () => void models.refetch(),
-    isRefreshingModels: models.isFetching,
-    onArchitectureChange: handleArchitectureChange,
-    onComponentChange: handleComponentChange,
-    deviceInfo: health.data,
-    healthError: health.isError,
-    systemSettings,
-    onSystemSettingsChange: (next: SystemSettings) => settingsMutation.mutate(next),
-    settingsDisabled:
-      settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending,
-    settingsError,
-    highlightedField: recentlyApplied,
-    darkMode,
-    onToggleDarkMode: toggleDarkMode,
-    activeTab: settingsTab,
-    onTabChange: setSettingsTab,
-  }
+  const handleSizeChange = (width: number, height: number) =>
+    setGenParams((p) => ({ ...p, width, height }))
+  const handleRefreshModels = () => void refetchModels()
+  const handleSystemSettingsChange = (next: SystemSettings) => saveSettings(next)
+  const settingsDisabled =
+    settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending
 
-  const activeSummary = `${activeArch?.label ?? params.architecture} · ${params.width}×${params.height}`
+  const navSidebar = (
+    <NavSidebar
+      section={navSection}
+      onSectionChange={setNavSection}
+      images={imageList}
+      isLoading={images.isLoading}
+      selectedId={selectedHistoryId}
+      onDelete={handleDeleteImage}
+      models={modelsNode}
+      onSelect={
+        isDesktop
+          ? setSelectedHistoryId
+          : (id) => {
+              setSelectedHistoryId(id)
+              setMobilePanel('none')
+            }
+      }
+      onClose={isDesktop ? undefined : () => setMobilePanel('none')}
+      className={isDesktop ? undefined : 'max-w-full'}
+    />
+  )
+
+  const settingsSidebar = (
+    <SettingsSidebar
+      params={effectiveGenParams}
+      onChange={set}
+      onSizeChange={handleSizeChange}
+      lockedRatio={lockedRatio}
+      onLockedRatioChange={setLockedRatio}
+      catalog={models.data}
+      onRefreshModels={handleRefreshModels}
+      isRefreshingModels={models.isFetching}
+      onArchitectureChange={handleArchitectureChange}
+      onComponentChange={handleComponentChange}
+      deviceInfo={health.data}
+      healthError={health.isError}
+      systemSettings={systemSettings}
+      onSystemSettingsChange={handleSystemSettingsChange}
+      settingsDisabled={settingsDisabled}
+      settingsError={settingsError}
+      highlightedField={recentlyApplied}
+      darkMode={darkMode}
+      onToggleDarkMode={toggleDarkMode}
+      activeTab={settingsTab}
+      onTabChange={setSettingsTab}
+      onClose={isDesktop ? undefined : () => setMobilePanel('none')}
+      className={isDesktop ? undefined : 'w-full border-l-0'}
+    />
+  )
+
+  const activeSummary = `${activeArch?.label ?? genParams.architecture} · ${genParams.width}×${genParams.height}`
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground desktop:flex-row">
-      <NavSidebar
-        {...navSidebarProps}
-        onSelect={setSelectedHistoryId}
-        className="hidden desktop:flex"
-      />
+      {isDesktop && navSidebar}
 
       <GenerationStage
         image={selectedHistory ?? activeImage}
@@ -766,6 +820,7 @@ export default function App() {
         job={job}
         activeSummary={activeSummary}
         inspector={
+          isDesktop &&
           selectedHistory &&
           inspectorOpen && (
             <HistoryInspectorPanel
@@ -778,7 +833,7 @@ export default function App() {
               onApplySize={applySize}
               onApplyAll={applyAll}
               onClose={() => setInspectorOpen(false)}
-              className="absolute top-14 bottom-[calc(var(--prompt-bar-space,8rem)+0.75rem)] left-3 z-10 hidden h-auto w-72 max-w-[calc(100%-1.5rem)] rounded-xl border bg-background/90 shadow-xl backdrop-blur-xl desktop:flex dark:bg-card/90"
+              className="absolute top-14 bottom-[calc(var(--prompt-bar-space,8rem)+0.75rem)] left-3 z-10 flex h-auto w-72 max-w-[calc(100%-1.5rem)] rounded-xl border bg-background/90 shadow-xl backdrop-blur-xl dark:bg-card/90"
             />
           )
         }
@@ -786,16 +841,16 @@ export default function App() {
         onDelete={handleDeleteImage}
         onNavigate={navigateHistory}
         onOpenInspector={() => {
-          if (matchMedia(DESKTOP_QUERY).matches) setInspectorOpen((o) => !o)
+          if (isDesktop) setInspectorOpen((o) => !o)
           else setMobilePanel('inspector')
         }}
         onOpenMobileMenu={() => setMobilePanel('menu')}
         onOpenMobileSettings={() => setMobilePanel('settings')}
         promptBarProps={{
-          prompt: params.prompt,
-          negativePrompt: params.negative_prompt,
-          onPromptChange: (v) => set('prompt', v),
-          onNegativePromptChange: (v) => set('negative_prompt', v),
+          prompt,
+          negativePrompt,
+          onPromptChange: setPrompt,
+          onNegativePromptChange: setNegativePrompt,
           mode: promptMode,
           onModeChange: setPromptMode,
           showNegative,
@@ -825,67 +880,60 @@ export default function App() {
         }}
       />
 
-      <div className="hidden h-full min-h-0 desktop:flex">
-        <SettingsSidebar {...settingsSidebarProps} />
-      </div>
+      {isDesktop && settingsSidebar}
 
-      <Sheet open={mobilePanel === 'menu'} onOpenChange={closeMobilePanel}>
-        <SheetContent
-          side="left"
-          showCloseButton={false}
-          aria-label={t('menu')}
-          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-auto`}
-        >
-          <NavSidebar
-            {...navSidebarProps}
-            onSelect={(id) => {
-              setSelectedHistoryId(id)
-              setMobilePanel('none')
-            }}
-            onClose={() => setMobilePanel('none')}
-            className="max-w-full"
-          />
-        </SheetContent>
-      </Sheet>
+      {!isDesktop && (
+        <>
+          <Sheet open={mobilePanel === 'menu'} onOpenChange={closeMobilePanel}>
+            <SheetContent
+              side="left"
+              showCloseButton={false}
+              aria-label={t('menu')}
+              className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-auto`}
+            >
+              {navSidebar}
+            </SheetContent>
+          </Sheet>
 
-      <Sheet open={mobilePanel === 'inspector' && selectedHistory !== null} onOpenChange={closeMobilePanel}>
-        <SheetContent
-          side="left"
-          showCloseButton={false}
-          aria-label={t('pastImageParams')}
-          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
-        >
-          {selectedHistory && (
-            <HistoryInspectorPanel
-              image={selectedHistory}
-              recentlyApplied={recentlyApplied}
-              applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
-              optionDefaults={activeArch?.defaults}
-              onApplyFields={applyFields}
-              onApplyModel={applyModel}
-              onApplySize={applySize}
-              onApplyAll={applyAll}
-              onClose={() => setMobilePanel('none')}
-              className="w-full border-r-0"
-            />
-          )}
-        </SheetContent>
-      </Sheet>
+          <Sheet
+            open={mobilePanel === 'inspector' && selectedHistory !== null}
+            onOpenChange={closeMobilePanel}
+          >
+            <SheetContent
+              side="left"
+              showCloseButton={false}
+              aria-label={t('pastImageParams')}
+              className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
+            >
+              {selectedHistory && (
+                <HistoryInspectorPanel
+                  image={selectedHistory}
+                  recentlyApplied={recentlyApplied}
+                  applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+                  optionDefaults={activeArch?.defaults}
+                  onApplyFields={applyFields}
+                  onApplyModel={applyModel}
+                  onApplySize={applySize}
+                  onApplyAll={applyAll}
+                  onClose={() => setMobilePanel('none')}
+                  className="w-full border-r-0"
+                />
+              )}
+            </SheetContent>
+          </Sheet>
 
-      <Sheet open={mobilePanel === 'settings'} onOpenChange={closeMobilePanel}>
-        <SheetContent
-          side="right"
-          showCloseButton={false}
-          aria-label={t('settings')}
-          className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pr-[env(safe-area-inset-right)] data-[side=right]:w-80`}
-        >
-          <SettingsSidebar
-            {...settingsSidebarProps}
-            onClose={() => setMobilePanel('none')}
-            className="w-full border-l-0"
-          />
-        </SheetContent>
-      </Sheet>
+          <Sheet open={mobilePanel === 'settings'} onOpenChange={closeMobilePanel}>
+            <SheetContent
+              side="right"
+              showCloseButton={false}
+              aria-label={t('settings')}
+              className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pr-[env(safe-area-inset-right)] data-[side=right]:w-80`}
+            >
+              {settingsSidebar}
+            </SheetContent>
+          </Sheet>
+        </>
+      )}
 
       {mobileToast && (
         <output
@@ -914,7 +962,7 @@ export default function App() {
               variant="destructive"
               disabled={deleteImageMutation.isPending}
               onClick={() => {
-                if (pendingDeleteId) deleteImageMutation.mutate(pendingDeleteId)
+                if (pendingDeleteId) runDeleteImage(pendingDeleteId)
               }}
             >
               {deleteImageMutation.isPending ? t('deleting') : t('delete')}
@@ -937,7 +985,7 @@ export default function App() {
                 t('switchArchDesc', {
                   name: pendingArchSwitch.entry.name.replace(/\.safetensors$/i, ''),
                   target: pendingArchSwitch.targetArch.label,
-                  current: activeArch?.label ?? params.architecture,
+                  current: activeArch?.label ?? genParams.architecture,
                 })}
             </AlertDialogDescription>
           </AlertDialogHeader>

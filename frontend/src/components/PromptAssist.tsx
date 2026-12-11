@@ -46,18 +46,21 @@ export function SuggestionList({
   const [maxHeight, setMaxHeight] = useState<number>()
   useLayoutEffect(() => {
     const vv = window.visualViewport
+    const anchor = ref.current?.parentElement
     const fit = () => {
-      const anchor = ref.current?.parentElement
       if (anchor) setMaxHeight(Math.max(64, anchor.getBoundingClientRect().top - (vv?.offsetTop ?? 0) - 16))
     }
     fit()
+    const observer = anchor ? new ResizeObserver(fit) : null
+    if (anchor && observer) observer.observe(anchor)
     vv?.addEventListener('resize', fit)
     vv?.addEventListener('scroll', fit)
     return () => {
+      observer?.disconnect()
       vv?.removeEventListener('resize', fit)
       vv?.removeEventListener('scroll', fit)
     }
-  }, [items])
+  }, [])
   useEffect(() => {
     const list = ref.current
     const item = list?.children[index] as HTMLElement | undefined
