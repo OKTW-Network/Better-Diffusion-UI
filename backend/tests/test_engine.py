@@ -18,7 +18,18 @@ from diffusers import (
 from diffusers.modular_pipelines.anima.before_denoise import retrieve_timesteps
 from PIL import Image
 
-from better_diffusion_ui import engine, jobs, main, model_downloads, models, pipelines, server, settings, store
+from better_diffusion_ui import (
+    engine,
+    generation,
+    jobs,
+    main,
+    model_downloads,
+    models,
+    pipelines,
+    server,
+    settings,
+    store,
+)
 from better_diffusion_ui.pipelines import anima, common, moss_image, schedulers, sdxl
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
 
@@ -1177,10 +1188,8 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
         )
         return saved_meta
 
-    monkeypatch.setattr(jobs.engine, "generate", _fake_generate)
+    monkeypatch.setattr(jobs.generation, "generate", _fake_generate)
     monkeypatch.setattr(jobs.store, "save", _fake_save)
-    freed: list[str] = []
-    monkeypatch.setattr(jobs.engine, "free_memory", lambda: freed.append("x"))
 
     with pytest.raises(_StopWorker):
         _run_sync(jobs.worker())
@@ -1200,7 +1209,6 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     assert job_cancel.image is None
 
     assert job_err.status == "error"
-    assert freed == ["x", "x", "x"]  # every finished job frees cached GPU memory
     assert job_err.phase is None
     assert job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
@@ -1230,8 +1238,9 @@ def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):
 def test_cli_ignores_unknown_args(monkeypatch):
     served: list[tuple[str, int]] = []
     monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
+    monkeypatch.setattr(generation, "start", lambda: None)
     monkeypatch.setattr(
-        engine,
+        generation,
         "device_info",
         lambda: engine.DeviceInfo(
             torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, device_index=None, gpus=[], triton=False

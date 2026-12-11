@@ -1,0 +1,200 @@
+"""Runs generation in a child process: GPU calls can hold the GIL for seconds (e.g. TunableOp tuning a GEMM),
+which in one process froze every HTTP request. The server process never touches the GPU."""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import multiprocessing
+import pickle
+import signal
+import threading
+import traceback
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+from . import models, settings
+
+if TYPE_CHECKING:
+    from PIL import Image
+
+log = logging.getLogger(__name__)
+_ctx = multiprocessing.get_context("spawn")  # fork would copy a GPU runtime that is not fork-safe
+_lock = threading.Lock()
+_proc: multiprocessing.process.BaseProcess | None = None
+_conn = None
+_cancel = None
+_infos: dict[int | None, models.DeviceInfo] | None = None  # per GPU index, probed in the child on first use
+_starting = False
+
+
+def _child(conn, cancel, s: settings.SystemSettings) -> None:
+    settings.pin(s)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the whole console; the server ends us on exit
+    send_lock = threading.Lock()
+
+    def send(msg: tuple) -> None:  # the preview and TunableOp poller threads report too
+        with send_lock:
+            conn.send(msg)
+
+    app_log = logging.getLogger("better_diffusion_ui")
+    app_log.handlers = [logging.handlers.QueueHandler(SimpleNamespace(put_nowait=lambda r: send(("log", r))))]
+    app_log.setLevel(logging.INFO)
+    app_log.propagate = False
+
+    from . import engine
+
+    info = engine.device_info(s)
+    send(("ready", {info.device_index: info}))
+    while True:
+        try:
+            kind, *args = conn.recv()
+        except EOFError:
+            return
+        if kind == "gc":
+            engine.free_memory()
+            send(("gc",))
+        elif kind == "info":
+            send(("info", engine.device_info(settings.load().model_copy(update={"device_index": args[0]}))))
+        else:
+            settings.pin(args[1])
+            _run(engine, args[0], send, cancel)
+
+
+def _run(engine, p: models.GenerateParams, send: Callable[[tuple], None], cancel) -> None:
+    from huggingface_hub.utils._xet import abort_xet_session
+
+    done = threading.Event()
+
+    def abort_download() -> None:
+        # hf_xet ignores exceptions from its progress callback, so a running model download must be aborted here
+        while not done.is_set():
+            if cancel.wait(0.2):
+                abort_xet_session()
+                return
+
+    threading.Thread(target=abort_download, daemon=True).start()
+    try:
+        image, sampler = engine.generate(
+            p,
+            lambda s: send(("step", s)),
+            cancel.is_set,
+            lambda phase, /, **args: send(("status", phase, args)),
+            lambda n: send(("total", n)),
+            lambda url: send(("preview", url)),
+            lambda pr: send(("progress", pr)),
+        )
+        send(("done", image, sampler))
+    except Exception as e:  # noqa: BLE001 - the server re-raises and logs it
+        tb = traceback.format_exc()
+        try:
+            pickle.dumps(e)
+        except (pickle.PicklingError, TypeError, AttributeError):
+            e = RuntimeError(f"{type(e).__name__}: {e}")
+        send(("error", e, tb))
+    finally:
+        done.set()
+        engine.free_memory()  # every job: offload leaves VRAM cached otherwise
+
+
+def start() -> None:
+    """Spawn the generation process; it imports torch and probes the GPUs while the server starts."""
+    global _proc, _conn, _cancel, _starting
+    _conn, child = _ctx.Pipe()
+    _cancel = _ctx.Event()
+    _starting = True
+    _proc = _ctx.Process(target=_child, args=(child, _cancel, settings.load()), name="generation", daemon=True)
+    _proc.start()
+    child.close()
+
+
+def _recv() -> tuple:
+    """Next message from the child; its log records are re-emitted here."""
+    while True:
+        try:
+            msg = _conn.recv()
+        except (EOFError, OSError) as e:
+            _proc.join(5)
+            raise RuntimeError(f"generation process exited (code {_proc.exitcode})") from e
+        if msg[0] != "log":
+            return msg
+        logging.getLogger(msg[1].name).handle(msg[1])
+
+
+def _ready() -> None:
+    global _infos, _starting
+    if _proc is None or not _proc.is_alive():
+        if _proc is not None:
+            log.warning("Generation process exited (code %s); restarting it", _proc.exitcode)
+        start()
+    if _starting:
+        _infos = (_infos or {}) | _recv()[1]
+        _starting = False
+
+
+def device_info() -> models.DeviceInfo:
+    if _infos is None:
+        with _lock:
+            _ready()
+    known = next(iter(_infos.values()))
+    index = models.pick_gpu(settings.load().device_index, known.gpus)
+    if index in _infos:
+        return _infos[index]
+    if not _lock.acquire(blocking=False):
+        # shortcut: a job holds the child, so show the newly picked GPU with the last probed Triton result until it ends
+        return known.model_copy(update={"device_index": index, "gpu": known.gpus[index].name})
+    try:
+        _ready()
+        _conn.send(("info", index))
+        _infos[index] = _recv()[1]
+        return _infos[index]
+    finally:
+        _lock.release()
+
+
+def free_memory() -> None:
+    if not _lock.acquire(blocking=False):
+        return  # a running job frees memory when it ends
+    try:
+        _ready()
+        _conn.send(("gc",))
+        _recv()
+    finally:
+        _lock.release()
+
+
+def generate(
+    p: models.GenerateParams,
+    on_step: Callable[[int], None],
+    cancelled: Callable[[], bool],
+    on_status: models.OnStatus,
+    on_total_steps: Callable[[int], None],
+    on_preview: Callable[[str], None],
+    on_progress: Callable[[float | None], None],
+) -> tuple[Image.Image, str]:
+    """Same contract as engine.generate, run in the child. Blocking; call it from a thread."""
+    with _lock:
+        _ready()
+        _cancel.clear()
+        _conn.send(("job", p, settings.load()))
+        handlers = {"step": on_step, "total": on_total_steps, "preview": on_preview, "progress": on_progress}
+        while True:
+            if cancelled():
+                _cancel.set()
+            try:
+                if not _conn.poll(0.1):
+                    continue
+            except OSError:  # Windows raises here once the child is gone; _recv reports it
+                pass
+            kind, *args = _recv()
+            if kind == "done":
+                return args[0], args[1]
+            if kind == "error":
+                e, tb = args
+                e.add_note(f"In the generation process:\n{tb}")
+                raise e
+            if kind == "status":
+                on_status(args[0], **args[1])
+            else:
+                handlers[kind](*args)

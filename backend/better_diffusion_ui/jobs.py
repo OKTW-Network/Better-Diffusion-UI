@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import engine, models, store
+from . import generation, models, store
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ FINAL = ("done", "error", "cancelled")
 
 class Job(BaseModel):
     id: str
-    params: engine.GenerateParams
+    params: models.GenerateParams
     status: Status = "queued"
     step: int = 0
     total_steps: int | None = None
@@ -42,7 +42,7 @@ jobs: dict[str, Job] = {}
 _queue: asyncio.Queue[Job] = asyncio.Queue()
 
 
-def submit(params: engine.GenerateParams) -> Job:
+def submit(params: models.GenerateParams) -> Job:
     if params.seed is None:
         params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
     job = Job(id=secrets.token_hex(8), params=params, total_steps=params.steps)
@@ -140,7 +140,7 @@ async def _run_job(job: Job) -> None:
 
     try:
         image, sampler = await asyncio.to_thread(
-            engine.generate,
+            generation.generate,
             job.params,
             on_step,
             lambda: job.cancel,
@@ -176,5 +176,3 @@ async def _run_job(job: Job) -> None:
     finally:
         job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
         log.info("Job %s %s after %.1fs", job.id, job.status, time.perf_counter() - start)
-        # every job: offload leaves VRAM cached otherwise; here, not in except, so a failed job's traceback frames are released
-        await asyncio.to_thread(engine.free_memory)

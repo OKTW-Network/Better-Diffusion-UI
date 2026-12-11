@@ -9,6 +9,7 @@ from . import DATA, models
 
 SETTINGS_PATH = DATA / "settings.json"
 _lock = threading.Lock()
+_pinned: "SystemSettings | None" = None
 
 
 class SystemSettings(BaseModel):
@@ -28,8 +29,16 @@ class SystemSettings(BaseModel):
     cpu_rng: bool = Field(True, description="draw seeded noise on the CPU so a seed gives the same image on any GPU")
 
 
+def pin(s: SystemSettings) -> None:
+    """Make load() return s: the generation process gets settings from the server and never touches the file."""
+    global _pinned
+    _pinned = s
+
+
 def load() -> SystemSettings:
     """Load persisted system settings from disk, returning defaults if missing or invalid."""
+    if _pinned is not None:
+        return _pinned
     with _lock:
         if not SETTINGS_PATH.is_file():
             return SystemSettings()

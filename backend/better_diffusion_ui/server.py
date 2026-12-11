@@ -9,12 +9,11 @@ from typing import Annotated, Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from huggingface_hub.utils._xet import abort_xet_session
 from PIL.Image import DecompressionBombError, UnidentifiedImageError
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from . import auth, civitai, engine, jobs, library, models, settings, store, tags
+from . import auth, civitai, generation, jobs, library, models, settings, store, tags
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -44,8 +43,8 @@ def _job(job_id: str) -> jobs.Job:
 
 
 @app.get("/api/health")
-def health() -> engine.DeviceInfo:
-    return engine.device_info()
+def health() -> models.DeviceInfo:
+    return generation.device_info()
 
 
 @app.get("/api/settings")
@@ -60,14 +59,13 @@ def update_settings(body: settings.SystemSettings) -> settings.SystemSettings:
 
 @app.post("/api/gc", status_code=204)
 def collect_garbage() -> None:
-    engine.free_memory()
+    generation.free_memory()
 
 
 def stop_work() -> None:
     for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
         jobs.cancel(job)
     civitai.shutdown()
-    abort_xet_session()
 
 
 # DELETE, not POST: a cross-site page cannot send it without a CORS preflight, which this app never allows
@@ -247,7 +245,7 @@ def refresh_danbooru_tags() -> tags.TagList:
 
 
 @app.post("/api/jobs")
-def create_job(params: engine.GenerateParams) -> jobs.Job:
+def create_job(params: models.GenerateParams) -> jobs.Job:
     try:
         models.resolve_components(params.architecture, params.components, allow_missing_defaults=True)
     except (FileNotFoundError, ValueError) as e:
@@ -264,9 +262,6 @@ def get_job(job_id: str) -> jobs.Job:
 def cancel_job(job_id: str) -> jobs.Job:
     job = _job(job_id)
     jobs.cancel(job)
-    # hf_xet ignores exceptions from its progress callback, so a running model download must be aborted here
-    if job.status == "running":
-        abort_xet_session()
     return job
 
 

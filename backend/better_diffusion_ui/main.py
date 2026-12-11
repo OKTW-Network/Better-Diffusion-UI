@@ -190,9 +190,6 @@ def run(argv: list[str] | None = None) -> None:
             "260 characters. To enable it, run this in an administrator Command Prompt: "
             "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"
         )
-    log.info("Loading PyTorch...")
-    import torch  # noqa: F401
-
     if sys.platform == "win32" and use_tinycc_without_msvc():
         log.warning(
             "MSVC / Windows SDK not found; Triton will use its bundled TinyCC instead of ROCm's clang-cl. "
@@ -203,10 +200,13 @@ def run(argv: list[str] | None = None) -> None:
             "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile and linear-attention "
             "models. Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
         )
-    log.info("Loading diffusion libraries and web server...")
-    from . import server
+    from . import generation
 
-    info = server.engine.device_info()
+    generation.start()  # after CC is set, which the child inherits; it loads the GPU stack while the server loads
+    log.info("Loading diffusion libraries and web server...")
+    from . import server  # noqa: F401
+
+    info = generation.device_info()
     log.info("Loaded in %.1fs (PyTorch %s).", time.perf_counter() - t0, info.torch)
     if not info.gpus:
         log.warning("No GPU detected.")

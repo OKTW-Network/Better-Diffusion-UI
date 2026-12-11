@@ -13,10 +13,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 import torch
 from PIL import Image
-from pydantic import BaseModel, Field, model_validator
 from torch._dynamo.callback import callback_handler
 
 from . import DATA, model_downloads, models, pipelines, preview, settings
+from .models import DeviceInfo, GenerateParams, GpuInfo
 
 log = logging.getLogger(__name__)
 
@@ -46,14 +46,6 @@ def _xpu_available() -> bool:
     return hasattr(torch, "xpu") and torch.xpu.is_available()
 
 
-class GpuInfo(BaseModel):
-    index: int
-    name: str
-    memory: int = Field(description="bytes")
-    integrated: bool
-    bf16: bool = Field(description="native bf16; without it models run in fp16")
-
-
 @functools.cache
 def _gpus() -> tuple[GpuInfo, ...]:
     accel = torch.cuda if torch.cuda.is_available() else torch.xpu if _xpu_available() else None
@@ -74,14 +66,7 @@ def gpus() -> list[GpuInfo]:
 
 
 def _device_index(s: settings.SystemSettings | None = None) -> int | None:
-    """The configured GPU, or the discrete GPU with the most memory (APU / iGPU may enumerate first)."""
-    found = gpus()
-    if not found:
-        return None
-    wanted = (settings.load() if s is None else s).device_index
-    if wanted is not None and wanted < len(found):
-        return wanted
-    return max(found, key=lambda g: (not g.integrated, g.memory)).index
+    return models.pick_gpu((settings.load() if s is None else s).device_index, gpus())
 
 
 def _device(s: settings.SystemSettings | None = None) -> str:
@@ -103,100 +88,12 @@ def _dtype(s: settings.SystemSettings | None = None) -> torch.dtype:
     return torch.float16 if idx is not None and not gpus()[idx].bf16 else torch.bfloat16
 
 
-class GenerateParams(models.SamplingOptions):
-    """Omitted sampler, schedule type and sampling options are filled with the architecture defaults."""
-
-    architecture: models.ArchitectureId = "sdxl"
-    components: dict[str, str] = Field(default_factory=dict)
-    loras: list[models.LoraRef] = Field(default_factory=list)
-    prompt: str = Field(min_length=1)
-    negative_prompt: str = ""
-    width: int = Field(1024, ge=256, le=2048, multiple_of=8)
-    height: int = Field(1024, ge=256, le=2048, multiple_of=8)
-    steps: int = Field(25, ge=1, le=150)
-    cfg: float = Field(7.0, ge=0, le=30)
-    sampler: str | None = None
-    scheduler: str | None = Field(None, description="Schedule type, e.g. Karras")
-    seed: models.Seed | None = Field(None, description="random if omitted")
-
-    @model_validator(mode="after")
-    def _validate_model_selection(self):
-        self.components = {k: models.validate_component_relpath(v) for k, v in self.components.items() if v.strip()}
-        for lora in self.loras:
-            lora.file = models.validate_safetensors_relpath(lora.file)
-        if len({lora.file for lora in self.loras}) != len(self.loras):
-            raise ValueError("each LoRA can only be added once")
-
-        self.sampler = (self.sampler or "").strip() or None
-        self.scheduler = (self.scheduler or "").strip() or None
-
-        arch = models.ARCHITECTURES[self.architecture]
-        if arch.samplers:
-            self.sampler = self.sampler or arch.default_sampler
-            if self.sampler not in arch.samplers:
-                raise ValueError(
-                    f"{arch.label} does not support sampler '{self.sampler}'; choose one of: {', '.join(arch.samplers)}"
-                )
-            schedules = arch.schedulers[self.sampler]
-            self.scheduler = self.scheduler or schedules[0]
-            if self.scheduler not in schedules:
-                raise ValueError(
-                    f"{self.sampler} does not support schedule type '{self.scheduler}'; choose one of: {', '.join(schedules)}"
-                )
-        elif self.sampler is not None:
-            raise ValueError(f"{arch.label} does not support custom samplers")
-        else:
-            self.scheduler = None
-
-        for name, default in arch.defaults.model_dump().items():
-            if default is None:
-                setattr(self, name, None)
-            elif getattr(self, name) is None:
-                setattr(self, name, default)
-        if self.skip_layer_start is not None and self.skip_layer_start > self.skip_layer_stop:
-            raise ValueError("skip_layer_start must not exceed skip_layer_stop")
-        if self.prediction == "v_prediction" and self.sampler in arch.v_pred_unsupported_samplers:
-            raise ValueError(f"{self.sampler} does not support v-prediction models")
-        if self.prediction == "v_prediction" and self.scheduler in arch.v_pred_unsupported_schedules:
-            raise ValueError(f"The {self.scheduler} schedule does not support v-prediction models")
-        if arch.dit_layers is not None:
-            for layer in (*(self.skip_layers or ()), *(self.slg_layers or ())):
-                if layer >= arch.dit_layers:
-                    raise ValueError(f"{arch.label} skip layers must be 0-{arch.dit_layers - 1}, got {layer}")
-
-        mult = arch.dimension_multiple
-        if self.width % mult != 0 or self.height % mult != 0:
-            raise ValueError(
-                f"{arch.label} requires width and height divisible by {mult}, got {self.width}x{self.height}"
-            )
-        return self
-
-    def model_summary(self) -> str:
-        primary = (
-            self.components.get("checkpoint")
-            or self.components.get("diffusion_model")
-            or next(iter(self.components.values()), "")
-        )
-        return f"{self.architecture}: {primary}" if primary else self.architecture
-
-
-class DeviceInfo(BaseModel):
-    torch: str
-    cuda: str | None
-    hip: str | None
-    xpu: str | None
-    gpu: str | None
-    device_index: int | None = Field(description="GPU in use, after resolving the automatic choice")
-    gpus: list[GpuInfo]
-    triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
-
-
 _pipe = None
 _loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, bool, bool] | None = None
 
 
-def device_info() -> DeviceInfo:
-    s = settings.load()
+def device_info(s: settings.SystemSettings | None = None) -> DeviceInfo:
+    s = settings.load() if s is None else s
     found = gpus()
     index = _device_index(s)
     return DeviceInfo(

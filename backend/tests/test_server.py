@@ -41,21 +41,6 @@ def test_shutdown_cancels_jobs_and_stops_server(monkeypatch):
     assert srv.should_exit and job.cancel
 
 
-def test_cancel_aborts_xet_download_only_for_running_job(monkeypatch):
-    params = engine.GenerateParams(architecture="sdxl", prompt="x")
-    running = jobs.Job(id="r", params=params, status="running")
-    queued = jobs.Job(id="q", params=params)
-    monkeypatch.setattr(jobs, "jobs", {"r": running, "q": queued})
-    aborts: list[None] = []
-    monkeypatch.setattr(server, "abort_xet_session", lambda: aborts.append(None))
-    client = _client()
-
-    assert client.delete("/api/jobs/q").json()["status"] == "cancelled"
-    assert queued.cancel and aborts == []
-    client.delete("/api/jobs/r")
-    assert running.cancel and running.status == "running" and len(aborts) == 1
-
-
 def test_auth_token_creates_and_reloads_file(tmp_path, monkeypatch):
     monkeypatch.undo()  # undo the autouse fixed_token fixture to test the real auth.token()
     token_path = tmp_path / "token"
