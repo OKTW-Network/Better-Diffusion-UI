@@ -17,8 +17,7 @@ torch and torchvision are not in uv.lock; they are installed per GPU vendor (Win
 On Linux, torch pulls its own Triton; Windows NVIDIA / AMD get the triton-windows extra.
 
 Use --gpu nvidia, --gpu amd, or --gpu intel to override automatic GPU vendor selection.
-Use --no-triton to skip (and remove) Triton; the app then disables torch.compile
-and linear-attention models fall back to a slower PyTorch implementation.
+Use --no-triton to skip (and remove) Triton; the app then disables torch.compile.
 """
 
 import argparse
@@ -469,7 +468,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--no-triton",
         action="store_true",
-        help="Skip Triton (and remove an installed one); disables torch.compile and slows linear-attention models",
+        help="Skip Triton (and remove an installed one); disables torch.compile",
     )
     args, _ = parser.parse_known_args(argv)
 

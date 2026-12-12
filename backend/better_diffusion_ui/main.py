@@ -197,8 +197,8 @@ def run(argv: list[str] | None = None) -> None:
         )
     if sys.platform == "linux" and triton_without_c_compiler():
         log.warning(
-            "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile and linear-attention "
-            "models. Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
+            "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile. "
+            "Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
         )
     from . import generation
 

@@ -37,8 +37,7 @@ When adding or updating dependencies, always resolve the latest compatible versi
 
 - `torch`, `torchvision` and Triton are not in `uv.lock`; `install_torch.py` installs them per GPU vendor, one vendor per venv. **`uv sync` and `uv remove` delete them**: use `uv sync --inexact` or re-run `install_torch.py`. `uv run` and `uv add` are safe.
 - `triton-windows` (NVIDIA / AMD) and `triton-xpu` (Intel) share the `triton/` package directory and cannot coexist.
-- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` and `fla` hide the real error; the result gates `torch.compile` and INT8 / FP8 Matmul.
-- `fla` runs Triton kernels for linear-attention text encoders even with `torch.compile` off, and transformers silently falls back to a slower implementation without it.
+- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` hides the real error; the result gates `torch.compile` and INT8 / FP8 Matmul.
 - GTX 16 / RTX 20 are supported GPUs but outside Triton's official support, so `torch.compile` may fail there.
 
 ## Backend Constraints

@@ -79,10 +79,10 @@ Linux / WSL2 顯示卡前置設定
 
 Triton
 ------
-torch.compile 與使用 linear attention 的模型會用到 Triton，它需要 C 編譯器（gcc 或 clang），
-找不到時啟動會顯示警告。Debian / Ubuntu 可執行：
+torch.compile 會用到 Triton，它需要 C 編譯器（gcc 或 clang），找不到時啟動會顯示警告。
+Debian / Ubuntu 可執行：
   sudo apt install build-essential
-若不想安裝，可加上 --no-triton 不安裝 Triton（會停用 torch.compile，linear attention 模型也會變慢）：
+若不想安裝，可加上 --no-triton 不安裝 Triton（會停用 torch.compile）：
   ./setup.sh --no-triton
 
 模型與輸出資料夾（data/）

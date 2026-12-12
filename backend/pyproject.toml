@@ -13,7 +13,6 @@ dependencies = [
     "accelerate>=1.16.0",
     "safetensors>=0.8.0",
     "pillow>=13.0.0",
-    "flash-linear-attention>=0.6.0",
     "scipy>=1.18.1",
     "torchsde>=0.2.6",
     "segno>=1.6",

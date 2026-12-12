@@ -151,7 +151,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 <details>
 <summary><strong>開啟 torch.compile 失敗，或出現 Triton / 編譯器錯誤</strong></summary>
 
-`torch.compile`、低精度 Matmul 加速與部分模型（如 MOSS-Image）會用到 Triton，需要對應的系統元件：
+`torch.compile` 與低精度 Matmul 加速會用到 Triton，需要對應的系統元件：
 
 - **NVIDIA / AMD（Windows）**：請安裝最新版 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe)。NVIDIA 不需另裝 MSVC；AMD 若遇編譯失敗，建議安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。
 - **Intel（Windows）**：需安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)（勾選「使用 C++ 的桌面開發」），並從「**x64 Native Tools Command Prompt for VS**」執行 `start.bat`。
@@ -163,7 +163,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 - Windows：`%USERPROFILE%\.triton\cache\`、`%TEMP%\torchinductor_<使用者名稱>\`
 - Linux / WSL2：`~/.triton/cache/`、`/tmp/torchinductor_<使用者名稱>/`
 
-若環境仍無法使用 Triton，可執行 `setup.bat --no-triton`（Linux / WSL2 為 `./setup.sh --no-triton`）停用 Triton。所有模型仍可正常生成，僅會停用 `torch.compile` 並讓部分模型較慢。
+若環境仍無法使用 Triton，可執行 `setup.bat --no-triton`（Linux / WSL2 為 `./setup.sh --no-triton`）停用 Triton。所有模型仍可正常生成，僅會停用 `torch.compile`。
 
 </details>
 

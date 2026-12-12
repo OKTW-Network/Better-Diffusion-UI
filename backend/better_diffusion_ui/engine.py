@@ -130,7 +130,7 @@ def _triton_available(s: settings.SystemSettings | None = None) -> bool:
 
 @functools.cache
 def _triton_works(device: str) -> bool:
-    # torch's has_triton() and flash-linear-attention swallow Triton's real error and silently fall back
+    # torch's has_triton() swallows Triton's real error
     try:
         import triton
         import triton.language as tl
