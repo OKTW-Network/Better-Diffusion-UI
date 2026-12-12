@@ -12,7 +12,7 @@ from accelerate import cpu_offload, cpu_offload_with_hook
 from diffusers import CosmosTransformer3DModel
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
-from diffusers.models import AnimaTextConditioner
+from diffusers.models import AnimaTextConditioner, embeddings
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
 from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
@@ -34,6 +34,27 @@ _TEXT_ENCODER_CONFIG = {
     "num_key_value_heads": 8,
     "rope_parameters": {"rope_theta": 1000000.0, "rope_type": "default"},
 }
+
+_orig_apply_rotary_emb = embeddings.apply_rotary_emb
+
+
+def _apply_rotary_emb(x: torch.Tensor, freqs_cis: Any, **kwargs: Any) -> torch.Tensor:
+    """diffusers' rotary embedding, without torch.cat for CosmosTransformer3DModel's calls on XPU.
+
+    shortcut: torch.cat holds untracked driver memory on XPU until it has run, over 10 GB with a whole step queued;
+    drop once PyTorch fixes it.
+    """
+    if x.device.type != "xpu" or kwargs != {"use_real": True, "use_real_unbind_dim": -2}:
+        return _orig_apply_rotary_emb(x, freqs_cis, **kwargs)
+    cos, sin = (freqs[None, None].to(x.device) for freqs in freqs_cis)
+    real, imag = x.chunk(2, dim=-1)
+    rotated = torch.empty_like(x)
+    rotated[..., : real.shape[-1]].copy_(-imag)
+    rotated[..., real.shape[-1] :].copy_(real)
+    return (x.float() * cos + rotated.float() * sin).to(x.dtype)
+
+
+embeddings.apply_rotary_emb = _apply_rotary_emb  # CosmosTransformer3DModel imports it on every attention call
 
 
 def split_diffusion_state_dict(

@@ -12,6 +12,7 @@ It includes code adapted from the projects below, which remain under their own l
 | [madebyollin/taesd](https://github.com/madebyollin/taesd) | `backend/better_diffusion_ui/preview.py` (TAESD decoder layout) | MIT | Copyright (c) 2023 Ollin Boer Bohan |
 | [madebyollin/taehv](https://github.com/madebyollin/taehv) | `backend/better_diffusion_ui/preview.py` (TAEHV decoder layout) | MIT | Copyright (c) 2025 Ollin Boer Bohan |
 | [Comfy-Org/comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) | `backend/better_diffusion_ui/pipelines/quant.py` (quantized weight decoders, modified) | Apache-2.0 | Copyright (c) 2025 Comfy Org |
+| [huggingface/diffusers](https://github.com/huggingface/diffusers) | `backend/better_diffusion_ui/pipelines/anima.py` (rotary embedding, modified) | Apache-2.0 | Copyright 2026 The HuggingFace Team |
 | [GumGum10/comfyui-anima-3-8B](https://github.com/GumGum10/comfyui-anima-3-8B) | `backend/better_diffusion_ui/pipelines/anima_3_8b.py` (Semantic Connector v2, modified) | MIT | Copyright (c) 2026 GumGum10 contributors |
 | [OpenMOSS-Team/MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT) | `backend/better_diffusion_ui/vendor/pipeline_moss_image.py` (MOSS-Image modeling and pipeline, modified) | Apache-2.0 | OpenMOSS Team (no copyright line given upstream) |
 

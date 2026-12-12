@@ -159,6 +159,33 @@ def test_group_offload_fp16_vae_upcast():
     vae.decode(torch.randn(1, 4, 8, 8, device="cuda"))
 
 
+@pytest.mark.skipif(not torch.xpu.is_available(), reason="needs an Intel GPU")
+def test_anima_transformer_avoids_rotary_cat_on_xpu(monkeypatch):
+    with torch.device("xpu"):
+        model = anima.CosmosTransformer3DModel(**anima._TRANSFORMER_CONFIG, num_layers=1).to(torch.bfloat16)
+        inputs = {
+            "hidden_states": torch.randn(1, 16, 1, 16, 16, dtype=torch.bfloat16),
+            "timestep": torch.tensor([0.5], dtype=torch.bfloat16),
+            "encoder_hidden_states": torch.randn(1, 8, 1024, dtype=torch.bfloat16),
+            "padding_mask": torch.zeros(1, 1, 128, 128, dtype=torch.bfloat16),
+        }
+    cat = torch.cat
+    callers = set()
+
+    def spy(*args, **kwargs):
+        callers.add(sys._getframe(1).f_code.co_name)
+        return cat(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "cat", spy)
+    with torch.inference_mode():
+        actual = model(**inputs).sample
+        assert "apply_rotary_emb" not in callers
+        monkeypatch.setattr(anima.embeddings, "apply_rotary_emb", anima._orig_apply_rotary_emb)
+        expected = model(**inputs).sample
+    assert "apply_rotary_emb" in callers  # the spy does see diffusers' own version
+    assert torch.equal(actual, expected)
+
+
 def test_anima_offload_and_runner_cleanup():
     class CompositeModule(torch.nn.Sequential):
         @property

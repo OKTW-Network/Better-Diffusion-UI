@@ -79,6 +79,15 @@ def _validate_skip_layers(layers, depth, name='skip_layers'):
 
 
 def _rotate(x, rope):
+    if x.device.type == 'xpu':
+        # shortcut: torch.cat holds untracked driver memory on XPU until it has run; drop once PyTorch fixes it
+        sin, cos = rope.unsqueeze(-2).chunk(2, -1)
+        a, b = x.chunk(2, -1)
+        first = a * cos - b * sin
+        out = first.new_empty(x.shape)
+        out[..., :a.shape[-1]].copy_(first)
+        out[..., a.shape[-1]:].copy_(b * cos + a * sin)
+        return out
     sin, cos = rope.chunk(2, -1)
     sin = torch.cat((sin, sin), -1).unsqueeze(-2)
     cos = torch.cat((cos, cos), -1).unsqueeze(-2)
@@ -255,11 +264,12 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
             skips = [_validate_skip_layers(s, len(self.layers), 'sample_skip_layers') for s in sample_skip_layers]
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
         times = times.expand(batch)
-        # Training computes the sinusoid in float64 and feeds float32 into its MLP.
+        # Training computes the sinusoid in float64 and feeds float32 into its MLP. Intel Arc A-Series lacks float64.
+        wide = (times.cpu() if times.device.type == 'xpu' else times).double()
         half = self.config.freq_dim // 2
-        freq = 10000 ** (-torch.arange(half, device=times.device, dtype=torch.float64) / half)
-        phase = times.double()[:, None] * freq
-        embedding = torch.cat((phase.cos(), phase.sin()), -1).float()
+        freq = 10000 ** (-torch.arange(half, device=wide.device, dtype=torch.float64) / half)
+        phase = wide[:, None] * freq
+        embedding = torch.cat((phase.cos(), phase.sin()), -1).float().to(times.device)
         time = self.time_embedding(embedding.to(self.time_embedding[0].weight.dtype)).float()
         mod = self.shared_block_modulation(time.to(self.shared_block_modulation.weight.dtype)).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self.video_head_modulation.weight.dtype)).view(batch, 2, -1)

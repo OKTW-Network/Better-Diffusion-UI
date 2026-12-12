@@ -1,6 +1,22 @@
+import pytest
 import torch
 
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImagePipeline, MOSSImageScheduler, MOSSImageTransformer
+
+
+@pytest.mark.skipif(not torch.xpu.is_available(), reason="needs an Intel GPU")
+def test_transformer_on_xpu_matches_cpu() -> None:
+    torch.manual_seed(0)
+    model = MOSSImageTransformer(
+        dim=16, ffn_dim=32, num_heads=2, num_layers=2, text_dim=8, freq_dim=4, latent_channels=4
+    ).eval()
+    latents, t, text = torch.randn(1, 4, 3, 2), torch.tensor([700.0]), torch.randn(1, 5, 8)
+
+    with torch.no_grad():
+        expected = model(latents, t, text).sample
+        actual = model.to("xpu")(latents.to("xpu"), t.to("xpu"), text.to("xpu")).sample
+
+    torch.testing.assert_close(actual.cpu(), expected, rtol=1e-4, atol=1e-4)
 
 
 def test_guidance_branches_in_one_forward_match_separate_forwards() -> None:
