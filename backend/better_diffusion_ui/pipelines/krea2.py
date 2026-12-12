@@ -133,6 +133,7 @@ def load(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -155,7 +156,7 @@ def load(
         "Krea 2 Qwen3-VL Text Encoder",
     )
 
-    vae = common.load_qwen_image_vae(paths["vae"], dtype, "Krea 2 VAE")
+    vae = common.load_qwen_image_vae(paths["vae"], vae_dtype, "Krea 2 VAE")
 
     pipe = Krea2Pipeline(
         scheduler=FlowMatchEulerDiscreteScheduler(),

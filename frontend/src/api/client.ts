@@ -4,6 +4,7 @@ import type { components } from './schema'
 export type ArchitectureInfo = components['schemas']['ArchitectureInfo']
 export type SystemSettings = components['schemas']['SystemSettings']
 export type CpuOffloadMode = SystemSettings['cpu_offload']
+export type Precision = SystemSettings['compute_dtype']
 export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
 export type Job = components['schemas']['Job']

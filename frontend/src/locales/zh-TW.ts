@@ -106,6 +106,11 @@ const zhTW: Locale = {
   language: '語言',
   device: '裝置',
   gpuAutoDesc: '自動選擇 VRAM 最大的獨立顯示卡',
+  computePrecision: '計算精度',
+  computePrecisionDesc:
+    '用於擴散模型與文字編碼器。自動使用 bf16（SDXL 除非權重為 bf16，否則使用 fp16）。fp16 會讓部分新模型輸出全黑圖片，fp32 需要兩倍 VRAM',
+  vaePrecision: 'VAE 精度',
+  vaePrecisionDesc: '自動使用 bf16。若解碼很慢或圖片異常，可改用 fp32',
   memory: '記憶體',
   cpuOffload: 'CPU Offload',
   vaeTiling: 'VAE 分塊（px）',

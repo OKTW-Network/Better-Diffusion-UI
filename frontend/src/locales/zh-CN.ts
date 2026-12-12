@@ -106,6 +106,11 @@ const zhCN: Locale = {
   language: '语言',
   device: '设备',
   gpuAutoDesc: '自动选择显存最大的独立显卡',
+  computePrecision: '计算精度',
+  computePrecisionDesc:
+    '用于扩散模型和文本编码器。自动使用 bf16（SDXL 除非权重为 bf16，否则使用 fp16）。fp16 会让部分新模型输出全黑图片，fp32 需要两倍显存',
+  vaePrecision: 'VAE 精度',
+  vaePrecisionDesc: '自动使用 bf16。如果解码很慢或图片异常，可尝试 fp32',
   memory: '显存',
   cpuOffload: 'CPU 卸载',
   vaeTiling: 'VAE 分块（px）',

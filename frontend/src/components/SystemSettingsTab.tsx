@@ -8,6 +8,7 @@ import {
   type CpuOffloadMode,
   type DeviceInfo,
   type ModelsCatalog,
+  type Precision,
   type SystemSettings,
 } from '@/api/client'
 import { GroupHeading } from '@/components/GenerationSettingsTab'
@@ -51,6 +52,11 @@ const CPU_OFFLOAD_OPTIONS = [
   { value: 'group', label: 'offloadGroup', description: 'offloadGroupDesc' },
   { value: 'sequential', label: 'offloadSequential', description: 'offloadSequentialDesc' },
 ] as const satisfies ReadonlyArray<{ value: CpuOffloadMode; label: string; description: string }>
+
+const PRECISION_SETTINGS = [
+  { key: 'compute_dtype', label: 'computePrecision', description: 'computePrecisionDesc' },
+  { key: 'vae_dtype', label: 'vaePrecision', description: 'vaePrecisionDesc' },
+] as const
 
 function SwitchSetting({
   id,
@@ -130,6 +136,13 @@ export function SystemSettingsTab({
     })),
   ]
 
+  const precisionItems: { value: Precision; label: string }[] = [
+    { value: 'auto', label: t('auto') },
+    { value: 'bf16', label: 'bf16' },
+    { value: 'fp16', label: 'fp16' },
+    { value: 'fp32', label: 'fp32' },
+  ]
+
   const offloadItems = CPU_OFFLOAD_OPTIONS.map((opt) => ({
     value: opt.value,
     label: t(opt.label),
@@ -201,6 +214,34 @@ export function SystemSettingsTab({
           {t('gpuAutoDesc')}
         </p>
       </section>
+
+      {PRECISION_SETTINGS.map(({ key, label, description }) => (
+        <section key={key} className="grid gap-1.5">
+          <Label htmlFor={`${id}-${key}`} className="text-xs text-muted-foreground">
+            {t(label)}
+          </Label>
+          <Select
+            value={systemSettings[key]}
+            items={precisionItems}
+            disabled={settingsDisabled}
+            onValueChange={(v) => {
+              if (v) onSystemSettingsChange({ ...systemSettings, [key]: v })
+            }}
+          >
+            <SelectTrigger id={`${id}-${key}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {precisionItems.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground">{t(description)}</p>
+        </section>
+      ))}
 
       <GroupHeading>{t('memory')}</GroupHeading>
       <section className="grid gap-1.5">

@@ -253,6 +253,8 @@ export default function App() {
     settingsMutation.isPending && settingsMutation.variables
       ? settingsMutation.variables
       : (settingsQuery.data ?? {
+          compute_dtype: 'auto',
+          vae_dtype: 'auto',
           cpu_offload: 'off',
           vae_tiling: true,
           vae_tile_size: 512,

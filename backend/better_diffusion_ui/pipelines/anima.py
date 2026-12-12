@@ -189,6 +189,7 @@ def load(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -212,7 +213,7 @@ def load(
         "Anima Text Conditioner",
     )
     pipe, hooks = build_pipe(
-        paths, config_dir, dtype, device, offload, loras, module_paths, transformer, text_conditioner
+        paths, config_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
     )
     return AnimaRunner(pipe, device, offload_hooks=hooks)
 
@@ -221,6 +222,7 @@ def build_pipe(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -237,7 +239,7 @@ def build_pipe(
         "Anima Qwen3 Text Encoder",
     )
 
-    vae = common.load_qwen_image_vae(paths["vae"], dtype, "Anima VAE")
+    vae = common.load_qwen_image_vae(paths["vae"], vae_dtype, "Anima VAE")
 
     tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder")
     t5_tokenizer = T5TokenizerFast.from_pretrained(

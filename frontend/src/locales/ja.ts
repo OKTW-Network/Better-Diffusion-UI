@@ -106,6 +106,11 @@ const ja: Locale = {
   language: '言語',
   device: 'デバイス',
   gpuAutoDesc: '自動ではメモリが最も多いディスクリート GPU を選択します',
+  computePrecision: '計算精度',
+  computePrecisionDesc:
+    '拡散モデルとテキストエンコーダーの精度です。自動では bf16 を使用します（SDXL は重みが bf16 の場合を除き fp16）。fp16 では一部の新しいモデルで画像が真っ黒になり、fp32 は 2 倍の VRAM が必要です',
+  vaePrecision: 'VAE 精度',
+  vaePrecisionDesc: '自動では bf16 を使用します。デコードが遅い場合や画像がおかしい場合は fp32 をお試しください',
   memory: 'メモリ',
   cpuOffload: 'CPU オフロード',
   vaeTiling: 'VAE タイリング（px）',

@@ -55,9 +55,18 @@ def _gpus() -> tuple[GpuInfo, ...]:
     for i in range(accel.device_count()):
         p = accel.get_device_properties(i)
         with torch.accelerator.device_index(i):  # is_bf16_supported only checks the current device
-            bf16 = accel.is_bf16_supported(including_emulation=False)
+            # not asked on XPU, which answers False whenever ocloc is not installed
+            if accel is torch.cuda and not accel.is_bf16_supported():
+                log.warning("GPU %d (%s) cannot run bf16; auto precision uses fp16 instead.", i, p.name)
+            elif accel is torch.cuda and not accel.is_bf16_supported(including_emulation=False):
+                log.warning(
+                    "GPU %d (%s) has no hardware bf16 and emulates it, which may be slow. If so, change the compute or "
+                    "VAE precision in the System tab.",
+                    i,
+                    p.name,
+                )
         integrated = bool(getattr(p, "is_integrated", False))
-        out.append(GpuInfo(index=i, name=p.name, memory=p.total_memory, integrated=integrated, bf16=bf16))
+        out.append(GpuInfo(index=i, name=p.name, memory=p.total_memory, integrated=integrated))
     return tuple(out)
 
 
@@ -81,15 +90,19 @@ def _device(s: settings.SystemSettings | None = None) -> str:
     return kind if idx is None else f"{kind}:{idx}"
 
 
-def _dtype(s: settings.SystemSettings | None = None) -> torch.dtype:
-    # bf16 avoids SDXL VAE fp16 overflow and matches Flux; fall back to fp16 on GPUs without native bf16
-    # (e.g. NVIDIA Turing / RTX 20 / GTX 16, where diffusers auto-upcasts SDXL's VAE via force_upcast)
-    idx = _device_index(s)
-    return torch.float16 if idx is not None and not gpus()[idx].bf16 else torch.bfloat16
+_DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
+
+
+def _dtype(precision: models.Precision) -> torch.dtype:
+    """auto is bf16 even when emulated, since newer models and SDXL's VAE overflow in fp16; fp16 if bf16 cannot run."""
+    if precision != "auto":
+        return _DTYPES[precision]
+    # checks the current device, which generate() sets; XPU always runs bf16
+    return torch.float16 if torch.cuda.is_available() and not torch.cuda.is_bf16_supported() else torch.bfloat16
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, bool, bool] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, str, str, bool, bool] | None = None
 
 
 def device_info(s: settings.SystemSettings | None = None) -> DeviceInfo:
@@ -157,7 +170,8 @@ def _load(
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
     s = settings.load() if s is None else s
     device = _device(s)
-    dtype = _dtype(s)
+    dtype = _dtype(s.compute_dtype)
+    vae_dtype = _dtype(s.vae_dtype)
     loras = [(models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras]
     offload = s.cpu_offload
     compile_ = s.torch_compile and _triton_available(s)
@@ -167,6 +181,8 @@ def _load(
         tuple(sorted((k, str(v)) for k, v in paths.items())),
         tuple((str(path), strength) for path, strength in loras),  # unfused strengths change in place
         device,
+        s.compute_dtype,
+        s.vae_dtype,
         offload,
         compile_,
         quant_matmul,
@@ -196,7 +212,9 @@ def _load(
     if on_status:
         compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
         on_status("loading_model", name=arch.label, offload=offload, compile=compile_mode)
-    pipe = pipelines.load_pipeline(p.architecture, paths, config_dir, dtype, device, cpu_offload=offload, loras=loras)
+    pipe = pipelines.load_pipeline(
+        p.architecture, paths, config_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
+    )
     if compile_:
         pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
@@ -241,7 +259,7 @@ def _generate(
         pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
-    decode = preview.decoder(p.architecture, device, _dtype(s), on_status) if on_preview else None
+    decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), on_status) if on_preview else None
     if on_status:
         on_status("preparing")
 

@@ -5,6 +5,7 @@ import os
 import sys
 import sysconfig
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -70,7 +71,7 @@ def test_triton_import_failure_is_logged(monkeypatch, caplog):
 @pytest.mark.parametrize(("wanted", "expected"), [(None, 1), (2, 2), (5, 1)])
 def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected):
     def gpu(i, memory, integrated):
-        return engine.GpuInfo(index=i, name=f"gpu{i}", memory=memory, integrated=integrated, bf16=True)
+        return engine.GpuInfo(index=i, name=f"gpu{i}", memory=memory, integrated=integrated)
 
     # an APU with lots of shared memory enumerates first; a stale index (GPU removed) falls back to auto
     found = [gpu(0, 64 << 30, True), gpu(1, 16 << 30, False), gpu(2, 8 << 30, False)]
@@ -78,6 +79,34 @@ def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=wanted))
 
     assert engine._device_index() == expected
+
+
+@pytest.mark.parametrize(
+    ("backend", "major", "runs_bf16", "warning", "auto"),
+    [
+        ("cuda", 8, True, "", torch.bfloat16),
+        ("cuda", 7, True, "emulates it", torch.bfloat16),
+        ("cuda", 7, False, "cannot run bf16", torch.float16),
+        ("xpu", 0, True, "", torch.bfloat16),
+    ],
+)
+def test_auto_precision_and_bf16_warning(monkeypatch, caplog, backend, major, runs_bf16, warning, auto):
+    # has_bfloat16_conversions is False on every Intel GPU without ocloc, so it must not count as emulation
+    props = SimpleNamespace(name="gpu", total_memory=8 << 30, major=major, has_bfloat16_conversions=False)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "_check_bf16_tensor_supported", lambda _device: runs_bf16)
+    monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
+    for name in ("cuda", "xpu"):
+        accel = getattr(torch, name)
+        monkeypatch.setattr(accel, "is_available", lambda name=name: name == backend)
+        monkeypatch.setattr(accel, "device_count", lambda: 1)
+        monkeypatch.setattr(accel, "current_device", lambda: 0)
+        monkeypatch.setattr(accel, "get_device_properties", lambda _i=0: props)
+
+    assert len(engine._gpus.__wrapped__()) == 1
+    assert warning in caplog.text and bool(caplog.text) is bool(warning)
+    assert engine._dtype("auto") == auto
+    assert engine._dtype("bf16") == torch.bfloat16  # an explicit choice is obeyed
 
 
 def test_system_settings_persistence(tmp_path, monkeypatch):
@@ -281,7 +310,6 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_pipe", None)
     monkeypatch.setattr(engine, "_loaded_key", None)
     monkeypatch.setattr(engine, "_device", lambda _s=None: "cuda")
-    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float16)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(engine, "_xpu_available", lambda: False)
 
@@ -303,8 +331,11 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
 
     loads: list[tuple[str, str]] = []
 
-    def fake_load_pipeline(arch, _paths, _cfg, _dtype, _device, cpu_offload="off", loras=None):
+    dtypes: list[tuple[torch.dtype, torch.dtype]] = []
+
+    def fake_load_pipeline(arch, _paths, _cfg, dtype, vae_dtype, _device, cpu_offload="off", loras=None):
         loads.append((arch, cpu_offload))
+        dtypes.append((dtype, vae_dtype))
         return object()
 
     monkeypatch.setattr(pipelines, "load_pipeline", fake_load_pipeline)
@@ -329,6 +360,11 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     assert lora_pipe is not first and len(loads) == 2  # a new LoRA file reloads
     stronger = params.model_copy(update={"loras": [models.LoraRef(file="style.safetensors", weight=1.5)]})
     assert engine._load(stronger) is lora_pipe and len(loads) == 2  # a strength change does not
+    loads.pop()
+
+    settings.save(settings.SystemSettings(compute_dtype="fp16", vae_dtype="fp32"))
+    assert engine._load(params) is not lora_pipe
+    assert dtypes[0] == (torch.bfloat16, torch.bfloat16) and dtypes[-1] == (torch.float16, torch.float32)
     loads.pop()
 
     settings.save(settings.SystemSettings(cpu_offload="model"))
@@ -1288,16 +1324,23 @@ def test_flow_ersde_beta_high_shift_and_steps_stays_finite(shift: float, steps: 
 
 def test_generate_snapshots_settings_before_download(monkeypatch):
     found = [
-        engine.GpuInfo(index=0, name="gpu0", memory=8 << 30, integrated=False, bf16=False),
-        engine.GpuInfo(index=1, name="gpu1", memory=16 << 30, integrated=False, bf16=True),
+        engine.GpuInfo(index=0, name="gpu0", memory=8 << 30, integrated=False),
+        engine.GpuInfo(index=1, name="gpu1", memory=16 << 30, integrated=False),
     ]
+    precisions = ["fp16", "auto"]
     current_idx = [0]
     seen: dict[str, object] = {}
 
     monkeypatch.setattr(engine, "gpus", lambda: found)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
-    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=current_idx[0]))
+    monkeypatch.setattr(
+        settings,
+        "load",
+        lambda: settings.SystemSettings(
+            device_index=(i := current_idx[0]), compute_dtype=precisions[i], vae_dtype=precisions[i]
+        ),
+    )
     monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
     monkeypatch.setattr(engine, "_tunable_op", lambda *_a, **_k: contextlib.nullcontext())
     monkeypatch.setattr(engine, "free_memory", lambda: None)
@@ -1307,7 +1350,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     monkeypatch.setattr(model_downloads, "ensure_config", lambda *_a, **_k: None)
 
     def fake_ensure_components(*_a, **_k):
-        current_idx[0] = 1  # user changes GPU during model download
+        current_idx[0] = 1  # user changes GPU and precision during model download
         return {}
 
     class FakeRunner:
@@ -1318,7 +1361,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
         def generate(self, p, on_step, cancelled, **_kw):
             return Image.new("RGB", (8, 8)), "Euler"
 
-    def fake_load_pipeline(_arch, _paths, _cfg, dtype, device, **_kw):
+    def fake_load_pipeline(_arch, _paths, _cfg, dtype, _vae_dtype, device, **_kw):
         seen["load_dtype"] = dtype
         seen["load_device"] = device
         seen["load_inference_mode"] = torch.is_inference_mode_enabled()
@@ -1354,7 +1397,6 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
             return Image.new("RGB", (8, 8)), "Euler"
 
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
-    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float32)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
     monkeypatch.setattr(
         engine.preview, "decoder", lambda *_a, **_k: lambda _latents: (_ for _ in ()).throw(RuntimeError("oom"))
@@ -1398,7 +1440,6 @@ def test_generate_drops_queued_preview_once_cancelled(monkeypatch):
     published: list[str] = []
     monkeypatch.setattr(torch, "Event", FakeEvent)
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
-    monkeypatch.setattr(engine, "_dtype", lambda _s=None: torch.float32)
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
     monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: lambda latents: latents)
     monkeypatch.setattr(engine.preview, "to_data_url", lambda _image: "data:")
@@ -1471,8 +1512,10 @@ def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():
     torch.testing.assert_close(out_cached, expected, atol=1e-5, rtol=1e-5)
 
 
-def test_sdxl_denoiser_dtype_and_mixed_vae_decode():
+def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch):
     from diffusers import AutoencoderKL
+
+    monkeypatch.setattr(settings, "load", settings.SystemSettings)
 
     class _FakeQuantWeight:
         @property
@@ -1501,13 +1544,34 @@ def test_sdxl_denoiser_dtype_and_mixed_vae_decode():
         == torch.bfloat16
     )
 
-    # Non-bf16 system dtype (non-bf16 GPUs) or explicit fp32 are preserved unchanged
+    # Explicit fp16 or fp32 are preserved unchanged
     assert sdxl._denoiser_dtype(bf16_ckpt, torch.float16) == torch.float16
     assert sdxl._denoiser_dtype(bf16_ckpt, torch.float32) == torch.float32
+    # ...and so is bf16 the user picked instead of "auto"
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(compute_dtype="bf16"))
+    assert sdxl._denoiser_dtype(fp16_ckpt, torch.bfloat16) == torch.bfloat16
 
     vae = AutoencoderKL(block_out_channels=(8, 8), norm_num_groups=8, sample_size=16).to(torch.bfloat16).eval()
     sdxl._wrap_vae_decode_cast(vae)
+    for dtype in (torch.bfloat16, torch.float32):  # diffusers upcasts an fp16 VAE after it is wrapped
+        with torch.no_grad():
+            out = vae.to(dtype).decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
+        assert out.dtype == dtype
+        assert torch.isfinite(out).all()
+
+
+def test_sdxl_fp16_vae_decodes_after_a_failed_decode_left_it_in_fp32(monkeypatch, tmp_path):
+    from diffusers import AutoencoderKL
+
+    for name in ("StableDiffusionXLPipeline", "CLIPTokenizer", "_optimize_unet"):
+        monkeypatch.setattr(sdxl, name, MagicMock())
+    monkeypatch.setattr(sdxl.lora, "load", lambda *_a: None)
+    monkeypatch.setattr(common, "apply_diffusion_pipeline_offload", lambda *_a: None)
+    vae = AutoencoderKL(block_out_channels=(8, 8), norm_num_groups=8, sample_size=16).to(torch.float16).eval()
+    unet = SimpleNamespace(dtype=torch.float16)
+    sdxl._build_pipeline(unet, None, None, vae, tmp_path, "cpu", "model", False, [])
+
+    vae.to(torch.float32)  # diffusers upcasts before decoding and only casts back when decoding succeeds
     with torch.no_grad():
         out = vae.decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
-    assert out.dtype == torch.bfloat16
     assert torch.isfinite(out).all()

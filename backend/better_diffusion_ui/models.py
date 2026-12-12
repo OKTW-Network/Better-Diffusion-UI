@@ -42,6 +42,7 @@ class OnStatus(Protocol):
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
+Precision = Literal["auto", "bf16", "fp16", "fp32"]
 
 _SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "Beta", "SGM Uniform"]
 _SPACING_SCHEDULES = ["Automatic", "SGM Uniform"]
@@ -249,7 +250,6 @@ class GpuInfo(BaseModel):
     name: str
     memory: int = Field(description="bytes")
     integrated: bool
-    bf16: bool = Field(description="native bf16; without it models run in fp16")
 
 
 def pick_gpu(wanted: int | None, found: list[GpuInfo]) -> int | None:

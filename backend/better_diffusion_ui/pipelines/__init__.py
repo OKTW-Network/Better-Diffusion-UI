@@ -12,7 +12,8 @@ from . import anima, anima_3_8b, krea2, lora, moss_image, sdxl
 from .common import PipelineRunner, compile_denoiser, set_vae_tiling
 
 _Loader = Callable[
-    [dict[str, Path], Path, torch.dtype, str, models.CpuOffloadMode, list[tuple[Path, float | None]]], PipelineRunner
+    [dict[str, Path], Path, torch.dtype, torch.dtype, str, models.CpuOffloadMode, list[tuple[Path, float | None]]],
+    PipelineRunner,
 ]
 
 _LOADERS: dict[models.ArchitectureId, _Loader] = {
@@ -31,12 +32,13 @@ def load_pipeline(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     cpu_offload: models.CpuOffloadMode = "off",
     loras: list[tuple[Path, float | None]] | None = None,
 ) -> PipelineRunner:
     """Load and configure the pipeline runner for the given model architecture."""
-    runner = _LOADERS[architecture](paths, config_dir, dtype, device, cpu_offload, loras or [])
+    runner = _LOADERS[architecture](paths, config_dir, dtype, vae_dtype, device, cpu_offload, loras or [])
     runner.pipe.set_progress_bar_config(disable=True)
     return runner
 

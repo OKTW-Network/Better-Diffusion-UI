@@ -104,6 +104,11 @@ const en = {
   language: 'Language',
   device: 'Device',
   gpuAutoDesc: 'Auto picks the discrete GPU with the most memory',
+  computePrecision: 'Compute Precision',
+  computePrecisionDesc:
+    'For the diffusion model and text encoders. Auto uses bf16 (SDXL: fp16 unless its weights are bf16). fp16 gives black images with some newer models; fp32 needs twice the VRAM',
+  vaePrecision: 'VAE Precision',
+  vaePrecisionDesc: 'Auto uses bf16. Try fp32 if decoding is slow or images look wrong',
   memory: 'Memory',
   cpuOffload: 'CPU Offload',
   vaeTiling: 'VAE Tiling (px)',

@@ -136,6 +136,7 @@ def load(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -164,8 +165,7 @@ def load(
             decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **common.vae_image_channels(vae_sd)
         ),
         lambda m: adapt_flux2_vae_state_dict(vae_sd, m.config),
-        # upstream uses fp32, doubling decode VRAM; bf16 decodes fine, fp16 may overflow so keep fp32 there
-        dtype if dtype == torch.bfloat16 else torch.float32,
+        vae_dtype,  # upstream uses fp32, doubling decode VRAM; bf16 decodes fine
         "MOSS-Image FLUX.2 VAE",
     )
 

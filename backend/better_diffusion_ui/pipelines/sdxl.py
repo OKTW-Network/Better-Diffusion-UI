@@ -48,7 +48,7 @@ from transformers import (
     CLIPTokenizer,
 )
 
-from .. import models
+from .. import models, settings
 from . import common, lora
 from .schedulers import (
     AsyncUniPCMultistepScheduler,
@@ -411,8 +411,8 @@ _UNET_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
 
 
 def _denoiser_dtype(raw_sd: dict[str, Any], dtype: torch.dtype) -> torch.dtype:
-    """Pick fp16 vs bf16 for SDXL UNet and CLIP encoders from UNet weights (VAE stays in dtype)."""
-    if dtype != torch.bfloat16:
+    """Pick fp16 vs bf16 for SDXL UNet and CLIP encoders from UNet weights, unless the user chose a precision."""
+    if dtype != torch.bfloat16 or settings.load().compute_dtype != "auto":
         return dtype
     has_prefix = any(k.startswith(_UNET_PREFIXES) for k in raw_sd)
     bf16 = 0
@@ -432,11 +432,10 @@ def _denoiser_dtype(raw_sd: dict[str, Any], dtype: torch.dtype) -> torch.dtype:
 def _wrap_vae_decode_cast(vae: AutoencoderKL) -> None:
     """Cast latents to the VAE's dtype (e.g. fp16 UNet -> bf16 VAE) while keeping @apply_forward_hook intact."""
     orig_decode = vae._decode
-    target_dtype = vae.dtype
 
     @functools.wraps(orig_decode)
     def cast_decode(z: torch.Tensor, *args: Any, **kwargs: Any):
-        return orig_decode(z.to(target_dtype), *args, **kwargs)
+        return orig_decode(z.to(vae.dtype), *args, **kwargs)  # read per call: diffusers upcasts an fp16 VAE to fp32
 
     vae._decode = cast_decode  # type: ignore[method-assign]
 
@@ -633,8 +632,7 @@ def _build_pipeline(
     loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     tokenizer_dir = str(config_dir / "text_encoder")
-    if vae.dtype != unet.dtype:
-        _wrap_vae_decode_cast(vae)
+    _wrap_vae_decode_cast(vae)
     pipe = StableDiffusionXLPipeline(
         vae=vae,
         text_encoder=text_encoder,
@@ -669,6 +667,7 @@ def load(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -680,7 +679,7 @@ def load(
         _load_unet(ckpt, model_dtype),
         _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
         _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, dtype),
+        _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype),
         config_dir,
         device,
         offload,
@@ -693,6 +692,7 @@ def load_split(
     paths: dict[str, Path],
     config_dir: Path,
     dtype: torch.dtype,
+    vae_dtype: torch.dtype,
     device: str,
     offload: models.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
@@ -707,7 +707,7 @@ def load_split(
         unet,
         _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
         _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(common.load_safetensors(paths["vae"]), dtype),
+        _load_vae(common.load_safetensors(paths["vae"]), vae_dtype),
         config_dir,
         device,
         offload,

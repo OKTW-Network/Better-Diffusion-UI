@@ -260,7 +260,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Cancel Download */
+        /**
+         * Cancel Download
+         * @description Cancel a running download, or dismiss a finished one from the list.
+         */
         delete: operations["cancel_download_api_civitai_downloads__download_id__delete"];
         options?: never;
         head?: never;
@@ -746,11 +749,6 @@ export interface components {
             memory: number;
             /** Integrated */
             integrated: boolean;
-            /**
-             * Bf16
-             * @description native bf16; without it models run in fp16
-             */
-            bf16: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1048,6 +1046,19 @@ export interface components {
              * @description GPU to run on; null picks the largest discrete GPU
              */
             device_index?: number | null;
+            /**
+             * Compute Dtype
+             * @description diffusion model and text encoders
+             * @default auto
+             * @enum {string}
+             */
+            compute_dtype: "auto" | "bf16" | "fp16" | "fp32";
+            /**
+             * Vae Dtype
+             * @default auto
+             * @enum {string}
+             */
+            vae_dtype: "auto" | "bf16" | "fp16" | "fp32";
             /**
              * Cpu Offload
              * @default off
@@ -1569,6 +1580,7 @@ export interface operations {
                 sort?: string;
                 nsfw?: boolean;
                 cursor?: string | null;
+                period?: "AllTime" | "Year" | "Month" | "Week" | "Day";
             };
             header?: never;
             path?: never;

@@ -14,6 +14,8 @@ _pinned: "SystemSettings | None" = None
 
 class SystemSettings(BaseModel):
     device_index: int | None = Field(None, ge=0, description="GPU to run on; null picks the largest discrete GPU")
+    compute_dtype: models.Precision = Field("auto", description="diffusion model and text encoders")
+    vae_dtype: models.Precision = "auto"
     cpu_offload: models.CpuOffloadMode = "off"
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
