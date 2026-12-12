@@ -173,6 +173,36 @@ def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("prefetch", [True, False])
+def test_stream_blocks_keeps_the_cpu_at_most_two_blocks_ahead(prefetch: bool) -> None:
+    device = torch.accelerator.current_accelerator()
+    x = torch.rand(2048, 2048, device=device)
+    events: list[torch.Event] = []
+    two_back_done: list[bool] = []
+
+    class _SlowBlock(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.ones(8))
+
+        def forward(self, y: torch.Tensor) -> torch.Tensor:
+            if len(events) > 1:
+                two_back_done.append(events[-2].query())
+            for _ in range(50):
+                _ = x @ x
+            event = torch.Event(device)
+            event.record()
+            events.append(event)
+            return y * self.weight
+
+    model = torch.nn.Sequential(*[_SlowBlock() for _ in range(5)])
+    stream_blocks(list(model), device, prefetch)
+    with torch.inference_mode():
+        model(torch.ones(8, device=device))
+    assert two_back_done == [True] * 3
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
 def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph() -> None:
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
@@ -286,6 +316,7 @@ def test_reset_streamed_blocks_restores_cpu_weights_after_error(monkeypatch) -> 
             return self.linear(x)
 
     monkeypatch.setattr(torch.Tensor, "record_stream", lambda self, _stream: None)
+    monkeypatch.setattr(torch, "Event", lambda _device: SimpleNamespace(record=lambda: None))
     block = _BoomBlock()
     orig_ptr = block.linear.weight.untyped_storage().data_ptr()
     orig_values = block.linear.weight.detach().clone()
