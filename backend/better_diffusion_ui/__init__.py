@@ -21,6 +21,11 @@ os.environ.setdefault("GPU_MAX_RESOURCE_CACHE_SIZE", "0")
 # HIP maps every stream onto 4 hardware queues by default; once offload, preview and PyTorch's pooled streams outnumber
 # them, the offload copy stream can share a queue with work waiting on the denoiser and stop overlapping with it
 os.environ.setdefault("GPU_MAX_HW_QUEUES", "8")
+# Under WSL2, Intel's driver caps each allocation at 1 GiB, below MOSS-Image's 1.9 GiB text embedding, so it runs out of
+# memory in every offload mode; use the 4 GiB limit Windows has. The driver ignores the override without the first key.
+if os.path.exists("/dev/dxg"):
+    os.environ.setdefault("NEOReadDebugKeys", "1")
+    os.environ.setdefault("NEO_OverrideMaxMemAllocSizeMb", "4095")
 # Triton 3.9 warns when this is unset; adopt the 3.10 default (fusion off) now
 os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "0")
 
