@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import sysconfig
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -1454,6 +1455,48 @@ def test_generate_drops_queued_preview_once_cancelled(monkeypatch):
         None,
     )
     assert published == []
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_preview_publishes_while_the_next_step_runs(monkeypatch):
+    device = torch.accelerator.current_accelerator()
+    published = threading.Event()
+    in_time = []
+
+    class FakeRunner:
+        pipe = SimpleNamespace()
+
+        def __init__(self):
+            self.device = device
+
+        def generate(self, p, on_step, cancelled, on_latents=None, **_kw):
+            weight = torch.ones(4096, 4096, device=device, dtype=torch.float16)
+            for _ in range(300):  # still running when the next step is queued, like a real denoising step
+                weight @ weight
+            on_latents(torch.zeros(8, 8, 3, dtype=torch.uint8, device=device))
+            for _ in range(500):
+                weight @ weight
+            step_done = torch.Event(device)
+            step_done.record()
+            while not published.wait(0.005) and not step_done.query():
+                pass
+            in_time.append(published.is_set() and not step_done.query())
+            return Image.new("RGB", (8, 8)), "Euler"
+
+    monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
+    monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: lambda latents: latents)
+
+    engine._generate(
+        engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
+        lambda _: None,
+        lambda: False,
+        None,
+        None,
+        lambda _url: published.set(),
+        None,
+    )
+    assert in_time == [True]
 
 
 def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():

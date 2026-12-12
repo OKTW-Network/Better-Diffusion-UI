@@ -273,9 +273,7 @@ def _generate(
             if image.device.type != "cpu":
                 # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
                 # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
-                stream = pipelines.common.side_stream(image.device)
-                stream.wait_event(decoded)
-                with stream:
+                with pipelines.common.side_stream(image.device):
                     image = image.cpu()
             on_preview(preview.to_data_url(image))  # type: ignore[misc]
         except Exception:  # a broken preview must never fail the generation itself
