@@ -212,7 +212,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
   const [navSection, setNavSection] = useState<NavSection | null>('history')
-  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
   const [mobileToast, setMobileToast] = useState<string | null>(null)
   const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
 
