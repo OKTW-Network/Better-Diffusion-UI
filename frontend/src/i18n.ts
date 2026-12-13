@@ -68,19 +68,6 @@ type PhaseArgs = NonNullable<Job['phase_args']>
 export const formatBytes = (n: number) =>
   n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`
 
-const OFFLOAD_KEYS = {
-  model: 'offloadModel',
-  group: 'offloadGroup',
-  sequential: 'offloadSequential',
-} as const
-
-const COMPILE_LABELS: Record<string, string> = {
-  compile: 'torch.compile',
-  quant_matmul: 'torch.compile, INT8 / FP8 Matmul',
-}
-
-const paren = (text: string) => i18n.t('paren', { text })
-
 const PHASES: Record<Phase, (a: PhaseArgs) => [string, string | null]> = {
   downloading: (a) => {
     let detail: string | null = null
@@ -91,12 +78,7 @@ const PHASES: Record<Phase, (a: PhaseArgs) => [string, string | null]> = {
     return [i18n.t('statusDownloading', { name: a.name }), detail]
   },
   downloading_tokenizer: (a) => [i18n.t('statusDownloadingTokenizer', { name: a.name }), null],
-  loading_model: (a) => {
-    const offload = OFFLOAD_KEYS[a.offload as keyof typeof OFFLOAD_KEYS]
-    const compile = COMPILE_LABELS[String(a.compile)]
-    const suffix = (offload ? paren(i18n.t(offload)) : '') + (compile ? paren(compile) : '')
-    return [i18n.t('statusLoading', { name: a.name }) + suffix, null]
-  },
+  loading_model: (a) => [i18n.t('statusLoading', { name: a.name }), null],
   loading_preview_decoder: () => [i18n.t('statusPreviewDecoder'), null],
   preparing: () => [i18n.t('statusPreparing'), null],
   compiling: (a) => [i18n.t('statusCompiling'), i18n.t('statusGraphs', { count: Number(a.graphs) })],
