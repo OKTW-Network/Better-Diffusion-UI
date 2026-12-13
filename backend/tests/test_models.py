@@ -139,13 +139,13 @@ def test_resolve_components_and_create_job_validation(model_root):
     anima_resolved = models.resolve_components(
         "anima",
         {
-            "diffusion_model": "anima-turbo-v1.1.safetensors",
+            "diffusion_model": "anima-turbo-v1.2.safetensors",
             "text_encoder": "qwen_3_06b_base.safetensors",
             "vae": "qwen_image_vae.safetensors",
         },
         allow_missing_defaults=True,
     )
-    assert anima_resolved["diffusion_model"].name == "anima-turbo-v1.1.safetensors"
+    assert anima_resolved["diffusion_model"].name == "anima-turbo-v1.2.safetensors"
 
     with pytest.raises(FileNotFoundError):
         models.resolve_components(
@@ -229,14 +229,14 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
 
         return cancelled
 
-    turbo = {"architecture": "anima", "slot_key": "diffusion_model", "filename": "anima-turbo-v1.1.safetensors"}
+    turbo = {"architecture": "anima", "slot_key": "diffusion_model", "filename": "anima-turbo-v1.2.safetensors"}
     with pytest.raises(InterruptedError):
         model_downloads.download_default_weight(**turbo, cancelled=cancel_after(3))
-    turbo_target = anima_dir / "anima-turbo-v1.1.safetensors"
+    turbo_target = anima_dir / "anima-turbo-v1.2.safetensors"
     assert not turbo_target.exists()
 
     # Cancel after the transfer finished keeps the file hidden in staging and reuses it on retry
-    staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.1"
+    staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.2"
     with pytest.raises(InterruptedError):
         model_downloads.download_default_weight(**turbo, cancelled=cancel_after(5))
     assert not turbo_target.exists()

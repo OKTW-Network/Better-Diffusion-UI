@@ -420,9 +420,14 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             repo_file="split_files/diffusion_models/anima-aesthetic-v1.1.safetensors",
         ),
         DefaultWeightSource(
-            filename="anima-turbo-v1.1.safetensors",
+            filename="anima-turbo-v1.2.safetensors",
             repo_id="circlestone-labs/Anima",
-            repo_file="split_files/diffusion_models/anima-turbo-v1.1.safetensors",
+            repo_file="split_files/diffusion_models/anima-turbo-v1.2.safetensors",
+        ),
+        DefaultWeightSource(
+            filename="anima-turbo-v1.2b.safetensors",
+            repo_id="circlestone-labs/Anima",
+            repo_file="split_files/diffusion_models/anima-turbo-v1.2b.safetensors",
         ),
         DefaultWeightSource(
             filename="anima-base-v1.0.safetensors",
