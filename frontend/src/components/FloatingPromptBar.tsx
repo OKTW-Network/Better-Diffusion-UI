@@ -66,7 +66,9 @@ export function FloatingPromptBar({
     if (assist.onKeyDown(e)) return
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      if (!busy && !submitting) onGenerate()
+      if (busy || submitting) return
+      assist.tidy(e.currentTarget)
+      onGenerate(assistSettings.settings)
     }
   }
 
@@ -87,7 +89,7 @@ export function FloatingPromptBar({
     <Button
       type="button"
       variant={busy ? 'destructive' : 'default'}
-      onClick={busy ? onCancel : onGenerate}
+      onClick={busy ? onCancel : () => onGenerate(assistSettings.settings)}
       disabled={cancelling || submitting}
       aria-label={actionLabel}
       className={cn(

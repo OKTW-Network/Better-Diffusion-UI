@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import i18n, { phaseText } from '@/i18n'
+import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { availableSamplers, availableSchedules, clampDimension, resolveAspectRatio } from '@/lib/utils'
 import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
@@ -591,9 +592,11 @@ export default function App() {
     }
   }
 
-  async function generate() {
+  async function generate(assistSettings: PromptAssistSettings) {
     if (busy || submittingRef.current) return
-    if (!prompt.trim()) {
+    const tidiedPrompt = tidyPrompt(prompt, assistSettings)
+    const tidiedNegative = tidyPrompt(negativePrompt, assistSettings)
+    if (!tidiedPrompt.trim()) {
       if (promptMode === 'collapsed') setPromptMode('default')
       setSubmitError(t('enterPromptFirst'))
       return
@@ -624,10 +627,12 @@ export default function App() {
       seed: genParams.seed == null ? null : String(genParams.seed),
     }
     setGenParams(sanitizedGen)
+    setPrompt(tidiedPrompt)
+    setNegativePrompt(tidiedNegative)
     const sanitized: GenerateParams = {
       ...sanitizedGen,
-      prompt,
-      negative_prompt: negativePrompt,
+      prompt: tidiedPrompt,
+      negative_prompt: tidiedNegative,
     }
     submittingRef.current = true
     setSubmitting(true)

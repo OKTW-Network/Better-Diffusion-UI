@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { applySuggestion, currentToken, suggest, type PromptAssistSettings } from '../src/lib/promptAssist.ts'
+import {
+  applySuggestion,
+  currentToken,
+  suggest,
+  tidyPrompt,
+  type PromptAssistSettings,
+} from '../src/lib/promptAssist.ts'
 
 const allOn: PromptAssistSettings = {
   sources: { quality: true, general: true, artist: true, copyright: true, character: true, meta: true },
   autoSpaceAfterComma: true,
+  removeTrailingComma: true,
+  removeExtraSpaces: true,
+}
+
+function accept(text: string, cursor: number, name = 'long_hair') {
+  const r = applySuggestion(text, cursor, { name, category: 'general' }, true)
+  return text.slice(0, r.start) + r.insert + text.slice(r.end)
 }
 
 describe('prompt autocomplete', () => {
@@ -23,6 +36,26 @@ describe('prompt autocomplete', () => {
       end: 2,
       insert: 'score_9,',
     })
+  })
+
+  it('keeps text after the cursor that is not part of the accepted tag', () => {
+    assert.equal(accept('1girl, loblue eyes, x', 9), '1girl, long hair, blue eyes, x')
+    assert.equal(accept('lo blue eyes, x', 2), 'long hair, blue eyes, x')
+    assert.equal(accept('long hair, x', 2), 'long hair, x')
+    assert.equal(accept('(1girl, lo:1.2)', 10), '(1girl, long hair:1.2)')
+    assert.equal(accept('focsolo, x', 3, 'solo_focus'), 'solo focus, solo, x')
+    assert.equal(accept('blue eyblue, x', 7, 'blue_eyes'), 'blue eyes, blue, x')
+    assert.equal(accept('(1girl, saber), x', 13, 'saber_(fate)'), '(1girl, saber (fate)), x')
+  })
+
+  it('tidies only what the settings ask for', () => {
+    const text = ' a ,  b  c\n  d , ,\n'
+    const commaOnly = { ...allOn, removeExtraSpaces: false }
+    const spacesOnly = { ...allOn, removeTrailingComma: false }
+    assert.equal(tidyPrompt(text, allOn), 'a, b c\nd')
+    assert.equal(tidyPrompt(text, commaOnly), ' a ,  b  c\n  d')
+    assert.equal(tidyPrompt(text, spacesOnly), 'a, b c\nd,,')
+    assert.equal(tidyPrompt('a ', commaOnly), 'a ')
   })
 
   it('ranks prefix matches before substring matches and honors disabled sources', () => {

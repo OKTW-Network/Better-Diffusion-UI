@@ -150,6 +150,18 @@ export function PromptAssistMenu({ settings, setSettings, danbooruQuery }: Assis
               checked={settings.autoSpaceAfterComma}
               onChange={(v) => setSettings({ ...settings, autoSpaceAfterComma: v })}
             />
+            <SwitchRow
+              id="prompt-assist-trailing-comma"
+              label={t('removeTrailingComma')}
+              checked={settings.removeTrailingComma}
+              onChange={(v) => setSettings({ ...settings, removeTrailingComma: v })}
+            />
+            <SwitchRow
+              id="prompt-assist-extra-spaces"
+              label={t('removeExtraSpaces')}
+              checked={settings.removeExtraSpaces}
+              onChange={(v) => setSettings({ ...settings, removeExtraSpaces: v })}
+            />
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-muted-foreground">{t('autocomplete')}</span>
               {TAG_CATEGORIES.map((c) => (

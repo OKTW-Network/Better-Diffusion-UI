@@ -14,6 +14,8 @@ export const DANBOORU_KEY = ['danbooru-tags']
 export interface PromptAssistSettings {
   sources: Record<TagCategory, boolean>
   autoSpaceAfterComma: boolean
+  removeTrailingComma: boolean
+  removeExtraSpaces: boolean
 }
 
 export interface Suggestion {
@@ -56,6 +58,8 @@ const STORAGE_KEY = 'better-diffusion-ui:prompt-assist:v1'
 const DEFAULTS: PromptAssistSettings = {
   sources: Object.fromEntries(TAG_CATEGORIES.map((c) => [c, true])) as Record<TagCategory, boolean>,
   autoSpaceAfterComma: true,
+  removeTrailingComma: true,
+  removeExtraSpaces: false,
 }
 
 export function loadPromptAssistSettings(): PromptAssistSettings {
@@ -149,15 +153,35 @@ export function suggest(
 // shortcut: emoticon tags like ^_^ also lose their underscore; add an exception list if users hit it
 export const tagText = (t: Suggestion) => (t.category === 'quality' ? t.name : t.name.replaceAll('_', ' '))
 
-/** Text and caret after accepting `tag` for the token at `cursor`; adds a comma unless one already follows. */
+/**
+ * The edit that accepts `tag` for the token at `cursor`. Text after the cursor is replaced only when it is part of
+ * `tag`; a comma is added unless one or a closing bracket / weight already follows.
+ */
 export function applySuggestion(
   text: string,
   cursor: number,
   tag: Suggestion,
   autoSpace: boolean,
 ): { start: number; end: number; insert: string } {
-  const { start, end } = currentToken(text, cursor)
-  let suffix = autoSpace ? ', ' : ','
-  if (/^\s*,/.test(text.slice(end))) suffix = ''
-  return { start, end, insert: tagText(tag) + suffix }
+  const token = currentToken(text, cursor)
+  const name = normalize(tag.name)
+  const rest = normalize(text.slice(cursor, token.end))
+  const partOfTag = name.includes(normalize(token.query) + rest) || (rest.startsWith('_') && name.includes(rest))
+  const end = partOfTag ? token.end : cursor
+  const after = text.slice(end)
+  let suffix = autoSpace && !after.startsWith(' ') ? ', ' : ','
+  if (/^\s*[,:)\]}]/.test(after)) suffix = ''
+  return { start: token.start, end, insert: tagText(tag) + suffix }
+}
+
+/** The prompt as it is sent for generation, cleaned up according to `settings`. */
+export function tidyPrompt(text: string, settings: PromptAssistSettings): string {
+  if (settings.removeTrailingComma) text = text.replace(/\s*,[\s,]*$/, '')
+  if (settings.removeExtraSpaces) {
+    text = text
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/ (?=[,\n])|(?<=\n) /g, '')
+      .trim()
+  }
+  return text
 }

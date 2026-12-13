@@ -165,6 +165,8 @@ const zhCN: Locale = {
   negShort: '负面',
   promptAssist: '提示词输入选项',
   autoSpaceAfterComma: '逗号后自动加空格',
+  removeTrailingComma: '生成时删除末尾逗号',
+  removeExtraSpaces: '生成时删除多余空格',
   autocomplete: '自动补全',
   qualityTags: '质量标签',
   tagQuality: '质量',

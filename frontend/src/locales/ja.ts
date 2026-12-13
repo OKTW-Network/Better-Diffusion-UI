@@ -167,6 +167,8 @@ const ja: Locale = {
   negShort: 'ネガ',
   promptAssist: 'プロンプト入力オプション',
   autoSpaceAfterComma: 'カンマの後に自動でスペースを入れる',
+  removeTrailingComma: '生成時に末尾のカンマを削除',
+  removeExtraSpaces: '生成時に余分なスペースを削除',
   autocomplete: '自動補完',
   qualityTags: '品質タグ',
   tagQuality: '品質',

@@ -1,4 +1,5 @@
 import type { GenerateParams } from '@/api/client'
+import type { PromptAssistSettings } from '@/lib/promptAssist'
 
 export type PromptMode = 'collapsed' | 'default' | 'expanded'
 export type SettingsTab = 'generation' | 'system'
@@ -19,7 +20,7 @@ export interface FloatingPromptBarProps {
   statusDetail: string | null
   error: string | null
   onDismissError: () => void
-  onGenerate: () => void
+  onGenerate: (assistSettings: PromptAssistSettings) => void
   submitting: boolean
   cancelling: boolean
   onCancel: () => void

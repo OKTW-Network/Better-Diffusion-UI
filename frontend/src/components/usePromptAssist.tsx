@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { getDanbooruTags } from '@/api/client'
 import { SuggestionList } from '@/components/PromptAssist'
 import {
@@ -11,6 +11,7 @@ import {
   loadPromptAssistSettings,
   savePromptAssistSettings,
   suggest,
+  tidyPrompt,
   type PromptAssistSettings,
   type Suggestion,
 } from '@/lib/promptAssist'
@@ -57,6 +58,24 @@ export function usePromptAssist({ settings, danbooru }: AssistSettings) {
     index: number
   } | null>(null)
 
+  const autoSpacedAt = useRef<number | null>(null)
+
+  const insertTag = (el: HTMLTextAreaElement, start: number, end: number, text: string) => {
+    insert(el, start, end, text)
+    if (!settings.autoSpaceAfterComma || !/, ?$/.test(text)) return
+    if (text.endsWith(',')) el.setSelectionRange(el.selectionStart + 1, el.selectionStart + 1)
+    autoSpacedAt.current = el.selectionStart
+  }
+
+  const tidy = (el: HTMLTextAreaElement) => {
+    const text = tidyPrompt(el.value, settings)
+    if (text === el.value) return
+    const caret = text.length - tidyPrompt(el.value.slice(el.selectionEnd), settings).length
+    insert(el, 0, el.value.length, text)
+    el.setSelectionRange(caret, caret)
+    setOpen(null)
+  }
+
   const update = (el: HTMLTextAreaElement) => {
     if (el.selectionStart !== el.selectionEnd) return setOpen(null)
     const items = suggest(currentToken(el.value, el.selectionStart).query, settings, danbooru)
@@ -67,7 +86,7 @@ export function usePromptAssist({ settings, danbooru }: AssistSettings) {
     if (!open) return
     const { el } = open
     const r = applySuggestion(el.value, el.selectionStart, tag, settings.autoSpaceAfterComma)
-    insert(el, r.start, r.end, r.insert)
+    insertTag(el, r.start, r.end, r.insert)
     setOpen(null)
   }
 
@@ -98,8 +117,17 @@ export function usePromptAssist({ settings, danbooru }: AssistSettings) {
       e.preventDefault()
       const el = e.currentTarget
       const { selectionStart, selectionEnd } = el
-      insert(el, selectionStart, selectionEnd, el.value[selectionEnd] === ' ' ? ',' : ', ')
+      insertTag(el, selectionStart, selectionEnd, el.value[selectionEnd] === ' ' ? ',' : ', ')
       return true
+    }
+    if (e.key === ' ' && plain) {
+      const { selectionStart, selectionEnd, value } = e.currentTarget
+      const atAutoSpace = selectionStart === autoSpacedAt.current && value[selectionStart - 1] === ' '
+      if (selectionStart === selectionEnd && atAutoSpace) {
+        e.preventDefault()
+        autoSpacedAt.current = null
+        return true
+      }
     }
     return false
   }
@@ -116,8 +144,12 @@ export function usePromptAssist({ settings, danbooru }: AssistSettings) {
   return {
     popup,
     onKeyDown,
+    tidy,
     textareaProps: {
-      onInput: (e: { currentTarget: HTMLTextAreaElement }) => update(e.currentTarget),
+      onInput: (e: { currentTarget: HTMLTextAreaElement }) => {
+        autoSpacedAt.current = null
+        update(e.currentTarget)
+      },
       onBlur: () => setOpen(null),
       onClick: () => setOpen(null),
     },

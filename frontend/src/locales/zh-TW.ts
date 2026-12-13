@@ -165,6 +165,8 @@ const zhTW: Locale = {
   negShort: '負面',
   promptAssist: '提示詞輸入選項',
   autoSpaceAfterComma: '逗號後自動加空格',
+  removeTrailingComma: '生成時刪除結尾逗號',
+  removeExtraSpaces: '生成時刪除多餘空格',
   autocomplete: '自動補完',
   qualityTags: '品質標籤',
   tagQuality: '品質',

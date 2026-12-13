@@ -168,6 +168,8 @@ const en = {
   negShort: 'Neg',
   promptAssist: 'Prompt input options',
   autoSpaceAfterComma: 'Add space after comma',
+  removeTrailingComma: 'Remove trailing comma on generate',
+  removeExtraSpaces: 'Remove extra spaces on generate',
   autocomplete: 'Autocomplete',
   qualityTags: 'Quality tags',
   tagQuality: 'Quality',
