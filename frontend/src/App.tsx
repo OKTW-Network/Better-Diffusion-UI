@@ -781,14 +781,10 @@ export default function App() {
       selectedId={selectedHistoryId}
       onDelete={handleDeleteImage}
       models={modelsNode}
-      onSelect={
-        isDesktop
-          ? setSelectedHistoryId
-          : (id) => {
-              setSelectedHistoryId(id)
-              setMobilePanel('none')
-            }
-      }
+      onSelect={(id) => {
+        setSelectedHistoryId((cur) => (cur === id ? null : id))
+        setMobilePanel('none')
+      }}
       onClose={isDesktop ? undefined : () => setMobilePanel('none')}
       className={isDesktop ? undefined : 'max-w-full'}
     />
