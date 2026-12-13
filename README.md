@@ -6,7 +6,7 @@
 
 | 電腦版 | 手機版 |
 | :---: | :---: |
-| <img src="docs/app-screenshot.webp" alt="Better Diffusion UI 電腦版介面截圖" width="604" /> | <img src="docs/app-screenshot-mobile.webp" alt="Better Diffusion UI 手機版介面截圖" width="157" /> |
+| <img src="https://github.com/user-attachments/assets/d48c666b-f52e-4e14-8638-f8db6b160a67" alt="Better Diffusion UI 電腦版介面截圖" width="604" /> | <img src="https://github.com/user-attachments/assets/c1ac8211-11ce-4d60-a7df-0cae6d17fbae" alt="Better Diffusion UI 手機版介面截圖" width="157" /> |
 
 ## 特色
 
