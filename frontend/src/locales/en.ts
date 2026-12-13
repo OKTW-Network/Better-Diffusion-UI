@@ -283,6 +283,11 @@ const en = {
   noSafetensorsFiles: 'No .safetensors files in this version',
   downloaded: 'Downloaded',
 
+  statusConverting: 'Converting weight precision',
+  statusMovingToGpu: 'Moving model to GPU',
+  statusApplyingLoras: 'Applying LoRAs',
+  statusSettingUpOffload: 'Setting up CPU offload',
+  statusEncodingPrompt: 'Encoding prompt',
   statusPreparing: 'Preparing',
   statusSaving: 'Saving image',
   statusDecoding: 'Decoding image',

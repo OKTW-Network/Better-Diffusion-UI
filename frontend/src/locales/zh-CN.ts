@@ -278,6 +278,11 @@ const zhCN: Locale = {
   noSafetensorsFiles: '此版本没有 .safetensors 文件',
   downloaded: '已下载',
 
+  statusConverting: '正在转换权重精度',
+  statusMovingToGpu: '正在将模型移至 GPU',
+  statusApplyingLoras: '正在应用 LoRA',
+  statusSettingUpOffload: '正在设置 CPU 卸载',
+  statusEncodingPrompt: '正在编码提示词',
   statusPreparing: '准备中',
   statusSaving: '正在保存图片',
   statusDecoding: '正在解码图片',

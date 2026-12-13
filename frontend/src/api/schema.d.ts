@@ -883,7 +883,7 @@ export interface components {
              * Phase
              * @description Current non-step phase; the UI turns it into localized text
              */
-            phase?: ("downloading" | "downloading_tokenizer" | "loading_model" | "loading_preview_decoder" | "preparing" | "compiling" | "tuning" | "decoding" | "saving") | null;
+            phase?: ("downloading" | "downloading_tokenizer" | "loading_model" | "converting_weights" | "moving_to_gpu" | "applying_loras" | "setting_up_offload" | "loading_preview_decoder" | "encoding_prompt" | "preparing" | "compiling" | "tuning" | "decoding" | "saving") | null;
             /**
              * Phase Args
              * @description Values for `phase`, e.g. model name or bytes downloaded

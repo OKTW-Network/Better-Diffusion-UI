@@ -192,6 +192,7 @@ def load(
     """
     if not loras:
         return
+    common.report_phase("applying_loras")
     transformers_logging.disable_progress_bar()  # text encoder adapters print a "Loading weights" bar each
     biases: list[dict[str, torch.Tensor]] = []
     for i, (path, _) in enumerate(loras):

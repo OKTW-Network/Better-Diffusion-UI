@@ -622,6 +622,9 @@ def test_load_sdxl_clip_l_and_clip_g_formats():
 class _DummyScheduler:
     order = 1
 
+    def set_timesteps(self, num_inference_steps):
+        pass
+
     def step(self, pred, t, latents, return_dict=False):
         return (latents + 1,)
 
@@ -679,9 +682,9 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     pipe = _DummyMossPipe()
     runner = moss_image.MossImageRunner(pipe, "cpu")
     params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42, shift=2.5, slg_layers=[24])
-    steps: list[int] = []
-    _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
-    assert steps == [1, 2, 3]
+    events: list[int | str] = []
+    _, sampler = runner.generate(params, on_step=events.append, cancelled=lambda: False, on_status=events.append)
+    assert events == ["preparing", 1, 2, 3, "decoding"]
     assert sampler == "Euler"
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"

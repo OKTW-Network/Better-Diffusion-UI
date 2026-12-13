@@ -278,6 +278,11 @@ const zhTW: Locale = {
   noSafetensorsFiles: '此版本沒有 .safetensors 檔案',
   downloaded: '已下載',
 
+  statusConverting: '正在轉換權重精度',
+  statusMovingToGpu: '正在將模型移至 GPU',
+  statusApplyingLoras: '正在套用 LoRA',
+  statusSettingUpOffload: '正在設定 CPU Offload',
+  statusEncodingPrompt: '正在編碼提示詞',
   statusPreparing: '準備中',
   statusSaving: '正在儲存圖片',
   statusDecoding: '正在解碼圖片',

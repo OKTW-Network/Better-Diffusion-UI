@@ -209,12 +209,13 @@ def _load(
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
-    if on_status:
-        compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
-        on_status("loading_model", name=arch.label, offload=offload, compile=compile_mode)
-    pipe = pipelines.load_pipeline(
-        p.architecture, paths, config_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
-    )
+    compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
+    with pipelines.common.report_load(
+        paths.values(), on_status, on_progress, name=arch.label, offload=offload, compile=compile_mode
+    ):
+        pipe = pipelines.load_pipeline(
+            p.architecture, paths, config_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
+        )
     if compile_:
         pipelines.compile_denoiser(pipe, device, quant_matmul)
     _pipe, _loaded_key = pipe, cache_key
@@ -261,7 +262,7 @@ def _generate(
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
     decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), on_status) if on_preview else None
     if on_status:
-        on_status("preparing")
+        on_status("encoding_prompt")
 
     previews = ThreadPoolExecutor(1, "preview") if decode is not None and on_preview is not None else None
     pending: list[Future] = []

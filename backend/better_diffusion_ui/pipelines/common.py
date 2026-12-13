@@ -10,6 +10,7 @@ import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Protocol
@@ -66,6 +67,58 @@ def _merge_metadata(dst: dict[str, str], src: dict[str, str] | None) -> None:
             dst[key] = val
 
 
+class _LoadReport:
+    """Progress of load_safetensors over every weight file of a model, with the work around the reads as phases."""
+
+    def __init__(
+        self,
+        paths: Iterable[Path],
+        on_status: models.OnStatus,
+        on_progress: Callable[[float | None], None] | None,
+        args: dict[str, str | int],
+    ) -> None:
+        self.on_status = on_status
+        self.on_progress = on_progress or (lambda _: None)
+        self.args = args
+        self.total = sum(shard.stat().st_size for path in paths for shard in models.shard_paths(path))
+        self.done = self.percent = 0
+
+    def read(self, size: int) -> None:
+        self.done += size
+        if (percent := self.done * 100 // self.total) != self.percent:
+            self.percent = percent
+            self.on_progress(percent / 100)
+
+
+_load_report: ContextVar[_LoadReport | None] = ContextVar("load_report", default=None)
+
+
+@contextmanager
+def report_load(
+    paths: Iterable[Path],
+    on_status: models.OnStatus | None,
+    on_progress: Callable[[float | None], None] | None,
+    **args: str | int,
+) -> Generator[None]:
+    """Report the loaders run in this block; `args` go with the "loading_model" phase."""
+    token = _load_report.set(_LoadReport(paths, on_status, on_progress, args) if on_status else None)
+    try:
+        yield
+    finally:
+        _load_report.reset(token)
+        if on_progress:
+            on_progress(None)
+
+
+def report_phase(phase: models.Phase) -> None:
+    """Report a loading phase to the surrounding report_load, if any."""
+    if (report := _load_report.get()) is None:
+        return
+    if phase != "converting_weights":  # happens between reads; the others start once every file is read
+        report.on_progress(None)
+    report.on_status(phase)
+
+
 def load_safetensors(path: Path) -> dict[str, Any]:
     """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
@@ -73,14 +126,20 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     if not models.component_ready(path):
         raise FileNotFoundError(f"missing .safetensors file or shard in {path}")
     shards = [str(shard) for shard in models.shard_paths(path)]
+    if report := _load_report.get():
+        report.on_status("loading_model", **report.args)
     if settings.load().fast_safetensors:
         # mmap page faults read at queue depth 1; fastsafetensors reads in parallel and bypasses the page cache
         loader = SafeTensorsFileLoader(None, "cpu", nogds=True)
         try:
             loader.add_filenames({0: shards})
-            buffer = loader.copy_files_to_device()
+            buffer = loader.copy_files_to_device(allow_inflight=True)  # get_tensor waits for its own bytes only
             try:
-                state_dict = {k: buffer.get_tensor(k) for k in buffer.key_to_rank_lidx}
+                for k in buffer.key_to_rank_lidx:
+                    state_dict[k] = buffer.get_tensor(k)
+                    if report:
+                        start, end = loader.frames[k].data_offsets
+                        report.read(end - start)
             finally:
                 buffer.close()
             for meta, _ in loader.meta.values():
@@ -88,7 +147,7 @@ def load_safetensors(path: Path) -> dict[str, Any]:
         finally:
             loader.close()
     else:
-        for shard in shards:
+        for shard in shards:  # no progress: mmap reads the data only when a later step touches it
             with safe_open(shard, "pt", device="cpu") as f:
                 _merge_metadata(metadata, f.metadata())
                 state_dict.update({k: f.get_tensor(k) for k in f.keys()})  # noqa: SIM118
@@ -181,12 +240,17 @@ def instantiate_and_load(
         raise ValueError(f"{label} weights missing {len(missing_meta)} parameter(s), e.g.: {sample}")
 
     # diffusers' ModelMixin.to() warns on every dtype cast, so honor _keep_in_fp32_modules here instead
+    converting = False
     for name, tensor in [*model.named_parameters(), *model.named_buffers()]:
         module, _, attr = name.rpartition(".")
         if module in swapped and attr != "bias":
             continue  # quantized storage and its scales stay as loaded
-        if tensor.is_floating_point():
-            tensor.data = tensor.data.to(torch.float32 if keep(name) else dtype)
+        target = torch.float32 if keep(name) else dtype
+        if tensor.is_floating_point() and tensor.dtype != target:
+            if not converting:
+                converting = True
+                report_phase("converting_weights")
+            tensor.data = tensor.data.to(target)
     return model
 
 
@@ -197,6 +261,8 @@ def apply_diffusion_pipeline_offload(
 
     Under sequential or group offload, `streamed` (in execution order) goes through stream_blocks instead.
     """
+    if offload != "off":
+        report_phase("setting_up_offload")
     if offload == "model" and hasattr(pipe, "enable_model_cpu_offload"):
         pipe.enable_model_cpu_offload(device=device)
     elif offload == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
@@ -651,6 +717,7 @@ def track_scheduler_steps(
     """Wrap scheduler.step to report normalized step progress, previews, and cancellation."""
     prepare_async_scheduler(scheduler, device)
     orig_step = scheduler.step
+    orig_set_timesteps = scheduler.set_timesteps
     pacer = StepPacer(
         expected_steps,
         on_step,
@@ -670,7 +737,14 @@ def track_scheduler_steps(
             raise InterruptedError("cancelled")
         return result
 
+    @wraps(orig_set_timesteps)
+    def set_timesteps_wrapper(*args, **kwargs):
+        if on_status is not None:
+            on_status("preparing")  # every pipeline calls this once its prompts are encoded
+        return orig_set_timesteps(*args, **kwargs)
+
     scheduler.step = step_wrapper
+    scheduler.set_timesteps = set_timesteps_wrapper
     try:
         yield
         if not pacer.flush():
@@ -678,3 +752,4 @@ def track_scheduler_steps(
     finally:
         pacer.close()
         scheduler.step = orig_step
+        scheduler.set_timesteps = orig_set_timesteps

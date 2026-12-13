@@ -600,6 +600,8 @@ class SDXLRunner:
                 )
                 kv_input = kv_input.to(device=self.device, dtype=self.pipe.unet.dtype)
                 kv_cache = _precompute_cross_attn_kv(self._cross_attns, kv_input)
+            if on_status is not None:
+                on_status("preparing")
             image = self.pipe(
                 width=p.width,
                 height=p.height,
@@ -646,6 +648,7 @@ def _build_pipeline(
         scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
     )
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        common.report_phase("moving_to_gpu")
         pipe.to(device)
     lora.load(pipe, loras, device)
     cross_attns = _optimize_unet(unet)

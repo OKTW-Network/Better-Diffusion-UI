@@ -20,6 +20,8 @@ from better_diffusion_ui.pipelines.common import (
     load_safetensors,
     pin_packed,
     prepare_async_scheduler,
+    report_load,
+    report_phase,
     reset_streamed_blocks,
     side_stream,
     stream_blocks,
@@ -45,6 +47,28 @@ def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, 
     assert loaded.keys() == {*plain, "x.weight"}
     assert all(loaded[k].dtype == v.dtype and torch.equal(loaded[k], v) for k, v in plain.items())
     assert isinstance(loaded["x.weight"], QuantWeight)  # shard 2's header metadata was read
+
+
+def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    paths = [tmp_path / "a.safetensors", tmp_path / "b.safetensors"]
+    for path in paths:
+        save_file({"x": torch.zeros(4096), "y": torch.zeros(4096)}, path)
+    events: list[object] = []
+
+    with report_load(paths, lambda phase, /, **args: events.append((phase, args)), events.append, name="SDXL"):
+        load_safetensors(paths[0])
+        report_phase("converting_weights")
+        load_safetensors(paths[1])
+        report_phase("moving_to_gpu")
+
+    loading = ("loading_model", {"name": "SDXL"})
+    assert [e if isinstance(e, tuple) or e is None else round(e, 1) for e in events] == [
+        *(loading, 0.2, 0.5),
+        ("converting_weights", {}),
+        *(loading, 0.7, 1.0),
+        *(None, ("moving_to_gpu", {}), None),
+    ]
 
 
 class _Block(torch.nn.Module):

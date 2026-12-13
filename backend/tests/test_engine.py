@@ -37,6 +37,9 @@ from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
 
 
 class _DummyScheduler:
+    def set_timesteps(self, num_inference_steps):
+        pass
+
     def step(self, pred, t, latents, return_dict=False):
         return (latents + 1,)
 
@@ -600,7 +603,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     )
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["decoding"]
+    assert statuses == ["preparing", "decoding"]
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
@@ -623,7 +626,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     assert pipe2._interrupt is True
     assert pipe2.completed_iters == 2
     assert cancel_steps == [1]
-    assert cancel_statuses == []
+    assert cancel_statuses == ["preparing"]
 
 
 class _FakeClipTokenizer:

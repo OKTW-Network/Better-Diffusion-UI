@@ -166,6 +166,7 @@ def load(
         transformer=transformer,
     )
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        common.report_phase("moving_to_gpu")
         pipe.to(device)
     lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
     streamed = transformer.transformer_blocks if offload in ("group", "sequential") else ()

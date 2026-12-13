@@ -68,7 +68,7 @@ type PhaseArgs = NonNullable<Job['phase_args']>
 export const formatBytes = (n: number) =>
   n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`
 
-const PHASES: Record<Phase, (a: PhaseArgs) => [string, string | null]> = {
+const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string, string | null]> = {
   downloading: (a) => {
     let detail: string | null = null
     if (typeof a.done === 'number') {
@@ -78,8 +78,16 @@ const PHASES: Record<Phase, (a: PhaseArgs) => [string, string | null]> = {
     return [i18n.t('statusDownloading', { name: a.name }), detail]
   },
   downloading_tokenizer: (a) => [i18n.t('statusDownloadingTokenizer', { name: a.name }), null],
-  loading_model: (a) => [i18n.t('statusLoading', { name: a.name }), null],
+  loading_model: (a, progress) => [
+    i18n.t('statusLoading', { name: a.name }),
+    progress == null ? null : `${Math.round(progress * 100)}%`,
+  ],
+  converting_weights: () => [i18n.t('statusConverting'), null],
+  moving_to_gpu: () => [i18n.t('statusMovingToGpu'), null],
+  applying_loras: () => [i18n.t('statusApplyingLoras'), null],
+  setting_up_offload: () => [i18n.t('statusSettingUpOffload'), null],
   loading_preview_decoder: () => [i18n.t('statusPreviewDecoder'), null],
+  encoding_prompt: () => [i18n.t('statusEncodingPrompt'), null],
   preparing: () => [i18n.t('statusPreparing'), null],
   compiling: (a) => [i18n.t('statusCompiling'), i18n.t('statusGraphs', { count: Number(a.graphs) })],
   tuning: (a) => [i18n.t('statusTuning'), i18n.t('statusTuned', { n: a.tuned })],
@@ -89,7 +97,7 @@ const PHASES: Record<Phase, (a: PhaseArgs) => [string, string | null]> = {
 
 /** Localized [text, detail] for the job's current non-step phase, or null outside one. */
 export function phaseText(job: Job): [string, string | null] | null {
-  return job.phase ? PHASES[job.phase](job.phase_args ?? {}) : null
+  return job.phase ? PHASES[job.phase](job.phase_args ?? {}, job.progress) : null
 }
 
 export default i18n

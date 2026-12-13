@@ -119,9 +119,11 @@ def _apply_offload(
     if offload == "off":
         pipe.to(device)
         for mod in extra.values():
+            common.report_phase("moving_to_gpu")
             mod.to(device)
         return []
 
+    common.report_phase("setting_up_offload")
     dev = torch.device(device)
     exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
     modules = [*extra.values(), *(getattr(pipe, name, None) for name in _OFFLOAD_ORDER)]
@@ -280,6 +282,7 @@ def build_pipe(
     )
     disable_progress_bars(pipe)
     if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
+        common.report_phase("moving_to_gpu")
         pipe.to(device)
     lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
     return pipe, _apply_offload(pipe, device, offload, extra)

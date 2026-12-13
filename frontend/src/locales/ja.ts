@@ -280,6 +280,11 @@ const ja: Locale = {
   noSafetensorsFiles: 'このバージョンに .safetensors ファイルはありません',
   downloaded: 'ダウンロード済み',
 
+  statusConverting: '重みの精度を変換中',
+  statusMovingToGpu: 'モデルを GPU に移動中',
+  statusApplyingLoras: 'LoRA を適用中',
+  statusSettingUpOffload: 'CPU オフロードを設定中',
+  statusEncodingPrompt: 'プロンプトをエンコード中',
   statusPreparing: '準備中',
   statusSaving: '画像を保存中',
   statusDecoding: '画像をデコード中',
