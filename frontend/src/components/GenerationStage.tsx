@@ -120,33 +120,35 @@ export function GenerationStage({
     <main
       ref={mainRef}
       aria-label={t('generationStage')}
-      className="canvas-grid @container/stage relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      className="canvas-grid relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div className="pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] z-10 flex items-center justify-between gap-2">
-        <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Button
             type="button"
             variant="secondary"
             size="icon-sm"
             aria-label={t('menu')}
             title={t('menu')}
-            className={cn(ACTION_CLASS, 'desktop:hidden')}
+            className={cn(ACTION_CLASS, 'pointer-events-auto desktop:hidden')}
             onClick={onOpenMobileMenu}
           >
             <Menu className="size-3.5" />
           </Button>
 
           {info && (
-            <div className="flex min-w-0 items-center gap-2 overflow-hidden rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
-              <span className="hidden shrink-0 font-medium whitespace-nowrap @xl/stage:inline">{info.label}</span>
-              <span className="truncate text-muted-foreground tabular-nums">
-                {info.width} × {info.height}
-              </span>
-              {info.seed != null && (
-                <span className="hidden shrink-0 text-muted-foreground tabular-nums whitespace-nowrap @lg/stage:inline">
-                  · {t('seedValue', { seed: info.seed })}
+            <div className="@container min-w-0 flex-1">
+              <div className="pointer-events-auto flex w-fit max-w-full items-center gap-2 overflow-hidden rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
+                <span className="truncate font-medium @min-[14rem]:shrink-0">{info.label}</span>
+                <span className="hidden shrink-0 text-muted-foreground tabular-nums whitespace-nowrap @sm:inline">
+                  {info.width} × {info.height}
                 </span>
-              )}
+                {info.seed != null && (
+                  <span className="hidden truncate text-muted-foreground tabular-nums @min-[14rem]:inline">
+                    · {t('seedValue', { seed: info.seed })}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
