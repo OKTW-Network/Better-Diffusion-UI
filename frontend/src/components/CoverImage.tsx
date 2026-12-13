@@ -1,11 +1,11 @@
 import { Boxes, EyeOff } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { cn } from '@/lib/utils'
 
 const LONG_PRESS_MS = 400
-const isMouse = (e: PointerEvent) => e.pointerType === 'mouse'
+const isTouch = (e: PointerEvent) => e.pointerType === 'touch'
 
-/** Model cover; NSFW covers stay blurred unless a mouse hovers them or a finger long-presses them.
+/** Model cover; NSFW covers stay blurred unless a mouse hovers them or a finger touches them.
  * Driven by pointer type instead of CSS :hover, which touch screens emulate on tap and leave stuck. */
 export function CoverImage({
   src,
@@ -20,9 +20,7 @@ export function CoverImage({
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const [peeking, setPeeking] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
-  const longPressed = useRef(false)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const touchedAt = useRef(Infinity)
 
   if (!src || src === failedSrc) {
     return (
@@ -33,33 +31,20 @@ export function CoverImage({
   }
 
   const press = nsfw && {
-    onPointerEnter: (e: PointerEvent) => isMouse(e) && setPeeking(true),
-    onPointerLeave: (e: PointerEvent) => isMouse(e) && setPeeking(false),
+    onPointerEnter: (e: PointerEvent) => !isTouch(e) && setPeeking(true),
+    onPointerLeave: (e: PointerEvent) => !isTouch(e) && setPeeking(false),
     onPointerDown: (e: PointerEvent) => {
-      longPressed.current = false
-      window.clearTimeout(timer.current) // a second finger must not leave the first one's timer running
-      if (isMouse(e)) return
-      timer.current = window.setTimeout(() => {
-        longPressed.current = true
-        setPeeking(true)
-      }, LONG_PRESS_MS)
+      touchedAt.current = isTouch(e) ? e.timeStamp : Infinity
     },
-    onPointerUp: (e: PointerEvent) => {
-      if (isMouse(e)) return
-      window.clearTimeout(timer.current)
-      setPeeking(false)
-    },
-    onPointerCancel: () => {
-      window.clearTimeout(timer.current)
-      // the system took over a long press (image menu, callout): stay revealed until the next touch anywhere
-      if (longPressed.current) {
-        document.addEventListener('pointerdown', () => setPeeking(false), { once: true, capture: true })
-      }
-    },
+    // touch events, unlike pointer events, keep going while the finger scrolls
+    onTouchStart: () => setPeeking(true),
+    onTouchEnd: () => setPeeking(false),
+    // the system took over a long press (image menu, callout): stay revealed until the next touch anywhere
+    onTouchCancel: () =>
+      document.addEventListener('pointerdown', () => setPeeking(false), { once: true, capture: true }),
     // a long press must not also open the card it sits in
     onClickCapture: (e: MouseEvent) => {
-      if (!longPressed.current) return
-      longPressed.current = false
+      if (e.timeStamp - touchedAt.current < LONG_PRESS_MS) return
       e.preventDefault()
       e.stopPropagation()
     },
