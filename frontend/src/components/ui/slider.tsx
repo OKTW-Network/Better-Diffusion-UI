@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 import { cn } from "cn"
 
@@ -9,6 +10,8 @@ function Slider({
   max = 100,
   ...props
 }: SliderPrimitive.Root.Props) {
+  // Base UI only observes resizes if "edge" is set after the control mounts; otherwise thumbs mounted hidden stay hidden.
+  const [control, setControl] = useState<HTMLDivElement | null>(null)
   let values: readonly number[] = [min, max]
   if (Array.isArray(value)) {
     values = value
@@ -24,10 +27,10 @@ function Slider({
       value={value}
       min={min}
       max={max}
-      thumbAlignment="edge"
+      thumbAlignment={control ? "edge" : "center"}
       {...props}
     >
-      <SliderPrimitive.Control className="relative flex w-full touch-none items-center py-2 select-none data-disabled:opacity-50 desktop:py-1 data-vertical:h-full data-vertical:min-h-40 data-vertical:w-auto data-vertical:flex-col">
+      <SliderPrimitive.Control ref={setControl} className="relative flex w-full touch-none items-center py-2 select-none data-disabled:opacity-50 desktop:py-1 data-vertical:h-full data-vertical:min-h-40 data-vertical:w-auto data-vertical:flex-col">
         <SliderPrimitive.Track
           data-slot="slider-track"
           className="relative grow overflow-hidden rounded-full bg-muted select-none data-horizontal:h-1.5 desktop:data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1"
