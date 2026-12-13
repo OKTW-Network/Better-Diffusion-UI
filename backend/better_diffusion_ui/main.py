@@ -110,17 +110,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
 
     from . import server
 
-    # ProactorEventLoop closes the listening socket when a client resets before accept (WinError 64),
-    # leaving the server unreachable. Fixed upstream by gh-93821 (first 3.14 release after 3.14.10); drop this once the runtime has it.
-    srv = uvicorn.Server(
-        uvicorn.Config(
-            server.app,
-            host=host,
-            port=port,
-            loop="asyncio:SelectorEventLoop",
-            log_config=build_log_config(),
-        )
-    )
+    srv = uvicorn.Server(uvicorn.Config(server.app, host=host, port=port, log_config=build_log_config()))
     server.app.state.uvicorn_server = srv
     handle_exit = srv.handle_exit
 

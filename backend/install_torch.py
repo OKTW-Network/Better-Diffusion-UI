@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.14"
+# requires-python = ">=3.14.11"
 # dependencies = ["rocm-bootstrap"]
 # ///
 """Install dependencies plus the PyTorch build matching this GPU (use instead of plain uv sync).
