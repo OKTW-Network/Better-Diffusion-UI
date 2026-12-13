@@ -744,6 +744,7 @@ export default function App() {
     navSection === 'models' ? (
       <Suspense fallback={<Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}>
         <ModelLibrary
+          architectures={models.data?.architectures ?? []}
           downloads={downloads}
           identifyAll={identifyAll}
           currentImageId={(selectedHistory ?? activeImage)?.id ?? null}

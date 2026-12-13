@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Globe,
   ImageMinus,
   ImagePlus,
@@ -25,6 +26,7 @@ import {
   modelCoverUrl,
   setModelCover,
   updateModelMeta,
+  type ArchitectureInfo,
   type ModelDownload,
   type ModelEntry,
 } from '@/api/client'
@@ -43,12 +45,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DOWNLOADS_KEY, entryKey, LIBRARY_KEY, type IdentifyAll } from '@/components/useModelLibrary'
 import { formatBytes } from '@/i18n'
 import { cn } from '@/lib/utils'
+
+const COLLAPSED_KEY = 'better-diffusion-ui:model-library-collapsed'
 
 const stripExt = (name: string) => name.replace(/\.safetensors$/i, '')
 
@@ -97,6 +102,7 @@ function DownloadRow({ d }: { d: ModelDownload }) {
 }
 
 interface ModelLibraryProps {
+  architectures: ArchitectureInfo[]
   downloads: ModelDownload[]
   identifyAll: IdentifyAll
   currentImageId: string | null
@@ -107,6 +113,7 @@ interface ModelLibraryProps {
 }
 
 export function ModelLibrary({
+  architectures,
   downloads,
   identifyAll,
   currentImageId,
@@ -123,6 +130,7 @@ export function ModelLibrary({
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [browserOpen, setBrowserOpen] = useState(false)
   const [browserMounted, setBrowserMounted] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => (localStorage.getItem(COLLAPSED_KEY) ?? '').split(','))
   const { progress: identifying, error, notFound } = identifyAll
 
   const entries = library.data ?? []
@@ -144,14 +152,18 @@ export function ModelLibrary({
         ].some((s) => s.toLowerCase().includes(q)),
       )
     : entries
-  const groups = new Map<string, ModelEntry[]>()
+  const groups = new Map<string, Map<string, ModelEntry[]>>()
   for (const e of visible) {
-    let list = groups.get(e.folder)
-    if (!list) {
-      list = []
-      groups.set(e.folder, list)
-    }
+    const [root] = e.folder.split('/')
+    const folders = groups.get(root) ?? new Map<string, ModelEntry[]>()
+    const list = folders.get(e.folder) ?? []
     list.push(e)
+    groups.set(root, folders.set(e.folder, list))
+  }
+  const setGroupOpen = (root: string, open: boolean) => {
+    const next = open ? collapsed.filter((r) => r !== root) : [...collapsed, root]
+    setCollapsed(next)
+    localStorage.setItem(COLLAPSED_KEY, next.join(','))
   }
   const shownDownloads = downloads.filter((d) => d.status !== 'done' && d.status !== 'cancelled')
 
@@ -248,34 +260,65 @@ export function ModelLibrary({
             {entries.length ? t('noMatchingModels') : t('noModelsYet')}
           </p>
         )}
-        {[...groups].map(([folder, items]) => (
-          <section key={folder} aria-label={folder} className="mb-2">
-            <h3 className="px-1.5 pt-1 pb-1 font-mono text-[11px] text-muted-foreground">{folder}</h3>
-            {items.map((e) => (
-              <button
-                key={e.name}
-                type="button"
-                onClick={() => setSelectedKey(entryKey(e))}
-                className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left [content-visibility:auto] [contain-intrinsic-size:auto_52px] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <CoverImage
-                  src={e.cover != null ? modelCoverUrl(e) : null}
-                  nsfw={e.meta.cover_nsfw}
-                  alt=""
-                  className="size-10 shrink-0 rounded-md"
-                />
-                <span className="grid min-w-0 flex-1">
-                  <span className="truncate text-xs font-medium" title={e.name}>
-                    {stripExt(e.name)}
+        {[...groups].map(([root, folders]) => {
+          const label = architectures.filter((a) => a.folder === root).map((a) => a.label).join(' / ') || root
+          return (
+            <Collapsible
+              key={root}
+              open={q !== '' || !collapsed.includes(root)}
+              onOpenChange={(open) => setGroupOpen(root, open)}
+              disabled={q !== ''}
+              className="mb-1"
+            >
+              <h3>
+                <CollapsibleTrigger className="group/arch flex w-full cursor-pointer items-center gap-1.5 rounded-lg p-1.5 text-left text-xs font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-disabled:cursor-default data-disabled:hover:bg-transparent">
+                  <ChevronDown className="size-3.5 shrink-0 -rotate-90 text-muted-foreground transition-transform group-data-panel-open/arch:rotate-0" />
+                  <span className="min-w-0 flex-1 truncate" title={label}>
+                    {label}
                   </span>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {e.meta.civitai ? `${e.meta.civitai.model_name} · ${e.meta.civitai.base_model}` : formatBytes(e.size)}
+                  <span className="font-normal text-muted-foreground tabular-nums">
+                    {[...folders.values()].reduce((n, items) => n + items.length, 0)}
                   </span>
-                </span>
-              </button>
-            ))}
-          </section>
-        ))}
+                </CollapsibleTrigger>
+              </h3>
+              {/* -mx-2/px-2/pb-1 leave room for the focus ring the overflow clip would cut off */}
+              <CollapsibleContent className="-mx-2 h-(--collapsible-panel-height) overflow-hidden px-2 transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0">
+                {[...folders].map(([folder, items]) => (
+                  <section key={folder} aria-label={folder} className="pb-1">
+                    <h4 className="px-1.5 py-1 font-mono text-[11px] text-muted-foreground" title={folder}>
+                      {folder.slice(root.length + 1)}
+                    </h4>
+                    {items.map((e) => (
+                      <button
+                        key={e.name}
+                        type="button"
+                        onClick={() => setSelectedKey(entryKey(e))}
+                        className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left [content-visibility:auto] [contain-intrinsic-size:auto_52px] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      >
+                        <CoverImage
+                          src={e.cover != null ? modelCoverUrl(e) : null}
+                          nsfw={e.meta.cover_nsfw}
+                          alt=""
+                          className="size-10 shrink-0 rounded-md"
+                        />
+                        <span className="grid min-w-0 flex-1">
+                          <span className="truncate text-xs font-medium" title={e.name}>
+                            {stripExt(e.name)}
+                          </span>
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {e.meta.civitai
+                              ? `${e.meta.civitai.model_name} · ${e.meta.civitai.base_model}`
+                              : formatBytes(e.size)}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </section>
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
+          )
+        })}
       </div>
       {browser}
     </div>
