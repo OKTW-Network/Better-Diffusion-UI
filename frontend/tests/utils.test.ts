@@ -2,11 +2,23 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   SIZE_PRESETS,
+  ignoresNegativePrompt,
   lockedDimensionBounds,
   matchesSizePreset,
   resolveAspectRatio,
   scaleLockedDimensions,
 } from '../src/lib/utils.ts'
+
+it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
+  for (const arch of ['sdxl', 'krea2_turbo', 'anima', 'moss_image'] as const) {
+    assert.equal(ignoresNegativePrompt(arch, 1), true)
+    assert.equal(ignoresNegativePrompt(arch, 1.5), false)
+  }
+  assert.equal(ignoresNegativePrompt('sdxl', 0), true)
+  assert.equal(ignoresNegativePrompt('krea2_turbo', 0), true)
+  assert.equal(ignoresNegativePrompt('anima', 0), false)
+  assert.equal(ignoresNegativePrompt('moss_image', 0.5), false)
+})
 
 describe('dimension aspect ratio locking', () => {
   it('scales both axes, preserves presets, and snaps to multiple', () => {

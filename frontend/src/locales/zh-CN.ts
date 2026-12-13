@@ -189,6 +189,7 @@ const zhCN: Locale = {
   collapse: '折叠',
   promptPlaceholder: '描述你想生成的图片…',
   negativePlaceholder: '想避免的元素…',
+  negativeNoEffect: 'CFG {{cfg}} 时无效',
 
   applied: '已应用',
   apply: '应用',

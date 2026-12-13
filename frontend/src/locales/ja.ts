@@ -191,6 +191,7 @@ const ja: Locale = {
   collapse: '折りたたむ',
   promptPlaceholder: '生成したい画像を説明してください…',
   negativePlaceholder: '避けたい要素…',
+  negativeNoEffect: 'CFG {{cfg}} で無効',
 
   applied: '適用済み',
   apply: '適用',

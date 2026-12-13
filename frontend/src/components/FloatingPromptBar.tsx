@@ -30,6 +30,7 @@ export function FloatingPromptBar({
   negativePrompt,
   onPromptChange,
   onNegativePromptChange,
+  negativeOffReason,
   mode,
   onModeChange,
   showNegative,
@@ -123,7 +124,10 @@ export function FloatingPromptBar({
     </div>
   )
 
-  const hasNegativeContent = negativePrompt.trim().length > 0
+  const negativeInUse = !negativeOffReason && negativePrompt.trim().length > 0
+  const negativeLabel = negativeOffReason
+    ? `${t('negativePrompt')}${t('paren', { text: negativeOffReason })}`
+    : t('negativePrompt')
   const promptHighlighted = highlightField === 'prompt' || highlightField === 'all'
   const negativeHighlighted =
     highlightField === 'negative_prompt' || highlightField === 'all'
@@ -186,7 +190,7 @@ export function FloatingPromptBar({
                     <span className="text-muted-foreground">{t('enterPromptHint')}</span>
                   )}
                 </span>
-                {hasNegativeContent && (
+                {negativeInUse && (
                   <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
                     {t('negShort')}
                   </span>
@@ -276,8 +280,8 @@ export function FloatingPromptBar({
                     ) : (
                       <ChevronRight className="size-3.5" />
                     )}
-                    <span>{t('negativePrompt')}</span>
-                    {!showNegative && hasNegativeContent && (
+                    <span className="text-left">{negativeLabel}</span>
+                    {!showNegative && negativeInUse && (
                       <span className="size-1.5 rounded-full bg-primary" />
                     )}
                   </button>
@@ -287,8 +291,9 @@ export function FloatingPromptBar({
                 {showNegative && (
                   <>
                     <Textarea
-                      aria-label={t('negativePrompt')}
+                      aria-label={negativeLabel}
                       placeholder={t('negativePlaceholder')}
+                      disabled={negativeOffReason != null}
                       value={negativePrompt}
                       onChange={(e) => onNegativePromptChange(e.target.value)}
                       onKeyDown={(e) => handleKeyDown(e, negativeAssist)}

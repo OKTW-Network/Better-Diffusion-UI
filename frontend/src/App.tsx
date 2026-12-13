@@ -45,7 +45,13 @@ import { Sheet, SheetContent } from '@/components/ui/sheet'
 import i18n, { phaseText } from '@/i18n'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { availableSamplers, availableSchedules, clampDimension, resolveAspectRatio } from '@/lib/utils'
+import {
+  availableSamplers,
+  availableSchedules,
+  clampDimension,
+  ignoresNegativePrompt,
+  resolveAspectRatio,
+} from '@/lib/utils'
 import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
 
 const EMPTY_IMAGES: ImageMeta[] = []
@@ -863,6 +869,9 @@ export default function App() {
           negativePrompt,
           onPromptChange: setPrompt,
           onNegativePromptChange: setNegativePrompt,
+          negativeOffReason: ignoresNegativePrompt(genParams.architecture, genParams.cfg)
+            ? t('negativeNoEffect', { cfg: genParams.cfg })
+            : null,
           mode: promptMode,
           onModeChange: setPromptMode,
           showNegative,

@@ -189,6 +189,7 @@ const zhTW: Locale = {
   collapse: '收合',
   promptPlaceholder: '描述你想生成的圖片…',
   negativePlaceholder: '想避免的元素…',
+  negativeNoEffect: 'CFG {{cfg}} 時無效',
 
   applied: '已套用',
   apply: '套用',

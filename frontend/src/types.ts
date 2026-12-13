@@ -10,6 +10,7 @@ export interface FloatingPromptBarProps {
   negativePrompt: string
   onPromptChange: (v: string) => void
   onNegativePromptChange: (v: string) => void
+  negativeOffReason: string | null
   mode: PromptMode
   onModeChange: (m: PromptMode) => void
   showNegative: boolean

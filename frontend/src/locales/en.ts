@@ -192,6 +192,7 @@ const en = {
   collapse: 'Collapse',
   promptPlaceholder: 'Describe the image you want to generate…',
   negativePlaceholder: 'Elements to avoid…',
+  negativeNoEffect: 'off at CFG {{cfg}}',
 
   applied: 'Applied',
   apply: 'Apply',

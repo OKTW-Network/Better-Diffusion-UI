@@ -1,6 +1,15 @@
-import type { ArchitectureInfo } from '@/api/client'
+import type { ArchitectureInfo, GenerateParams } from '@/api/client'
 
 export { cn } from 'cn'
+
+/** Below 1, Anima and MOSS steer toward the negative prompt; the other architectures skip it. */
+export function ignoresNegativePrompt(
+  architecture: GenerateParams['architecture'],
+  cfg: number,
+): boolean {
+  const guidesBelowOne = ['anima', 'anima_3_8b', 'moss_image'].includes(architecture)
+  return cfg === 1 || (cfg < 1 && !guidesBelowOne)
+}
 
 export function availableSamplers(
   arch: ArchitectureInfo | undefined,
