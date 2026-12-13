@@ -178,9 +178,9 @@ export function ModelLibrary({
     </Suspense>
   ) : null
 
-  if (selected) {
-    return (
-      <>
+  return (
+    <div className={cn('relative flex min-h-0 flex-1 flex-col', selected && 'invisible')}>
+      {selected && (
         <ModelDetail
           key={selectedKey}
           entry={selected}
@@ -200,13 +200,7 @@ export function ModelLibrary({
           onUse={() => onUse(selected)}
           onInsertPrompt={onInsertPrompt}
         />
-        {browser}
-      </>
-    )
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
+      )}
       <div className="grid gap-2 border-b p-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -418,7 +412,7 @@ function ModelDetail({
   const useLabel = isLora ? t('addToLoras') : t('useModel')
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="visible absolute inset-0 flex flex-col">
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t('back')} title={t('back')} onClick={onBack}>
           <ArrowLeft />

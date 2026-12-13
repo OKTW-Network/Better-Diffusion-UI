@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { formatBytes } from '@/i18n'
+import { cn } from '@/lib/utils'
 
 const SFW_MAX_LEVEL = 2
 const NSFW_KEY = 'better-diffusion-ui:civitai-nsfw'
@@ -185,15 +186,16 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
             ))}
         </div>
 
-        {selected ? (
-          <ModelView
-            model={selected}
-            library={library}
-            downloads={downloads}
-            onBack={() => setSelected(null)}
-          />
-        ) : (
-          <>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {selected && (
+            <ModelView
+              model={selected}
+              library={library}
+              downloads={downloads}
+              onBack={() => setSelected(null)}
+            />
+          )}
+          <div className={cn('flex min-h-0 flex-1 flex-col', selected && 'invisible')}>
             <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
               <div className="relative min-w-48 flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -284,8 +286,8 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
                 </div>
               )}
             </div>
-          </>
-        )}
+          </div>
+        </div>
       </SheetContent>
     </Sheet>
   )
@@ -320,7 +322,7 @@ function ModelView({
   }
 
   return (
-    <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 *:shrink-0">
+    <div className="thin-scrollbar absolute inset-0 flex flex-col gap-4 overflow-y-auto p-4 *:shrink-0">
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t('back')} title={t('back')} onClick={onBack}>
           <ArrowLeft />
