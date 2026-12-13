@@ -2,7 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Loader2,
+  Hourglass,
   Maximize2,
   Minimize2,
   Sparkles,
@@ -74,13 +74,13 @@ export function FloatingPromptBar({
   let actionIcon = <Sparkles className="size-4" />
   if (cancelling) {
     actionLabel = t('cancelling')
-    actionIcon = <Loader2 className="size-3.5 animate-spin" />
+    actionIcon = <Hourglass className="size-3.5" />
   } else if (busy) {
     actionLabel = t('cancel')
     actionIcon = <Square className="size-3.5 fill-current" />
   } else if (submitting) {
     actionLabel = t('starting')
-    actionIcon = <Loader2 className="size-3.5 animate-spin" />
+    actionIcon = <Hourglass className="size-3.5" />
   }
 
   const renderActionButton = (inline: boolean) => (
@@ -115,7 +115,7 @@ export function FloatingPromptBar({
         value={progress}
         className="absolute inset-x-0 bottom-0 *:data-[slot=progress-track]:h-0.5 *:data-[slot=progress-track]:rounded-none"
       />
-      <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+      <Hourglass className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate">{statusText}</span>
       {statusDetail && <span className="shrink-0 text-muted-foreground">{statusDetail}</span>}
     </div>
