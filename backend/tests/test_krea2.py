@@ -29,6 +29,15 @@ def _pipe(vae=None) -> Krea2Pipeline:
     return Krea2Pipeline(FlowMatchEulerDiscreteScheduler(), vae, None, None, transformer)
 
 
+@pytest.mark.skipif(not torch.xpu.is_available(), reason="needs an Intel GPU")
+def test_rotary_table_on_xpu_matches_cpu() -> None:
+    rope = _pipe().transformer.rotary_emb
+    for height, width in ((4, 6), (6, 4)):  # same token count, so a stale table would go unnoticed by shape
+        ids = Krea2Pipeline.prepare_position_ids(5, height, width, torch.device("xpu"))
+        for actual, expected in zip(rope(ids), rope(ids.cpu()), strict=True):
+            assert torch.equal(actual.cpu(), expected)
+
+
 def test_unscaled_fp8_checkpoint_keeps_fp8_storage() -> None:
     config = _pipe().transformer.config
     sd = {k: v.to(torch.float8_e4m3fn) if v.dim() == 2 else v for k, v in _pipe().transformer.state_dict().items()}

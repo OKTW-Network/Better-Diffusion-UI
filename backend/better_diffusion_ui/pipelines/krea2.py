@@ -10,6 +10,7 @@ from typing import Any
 import torch
 from diffusers import FlowMatchEulerDiscreteScheduler, Krea2Pipeline, Krea2Transformer2DModel
 from diffusers.loaders.single_file_utils import convert_krea2_transformer_checkpoint_to_diffusers
+from diffusers.models.transformers.transformer_krea2 import Krea2RotaryPosEmbed
 from diffusers.pipelines.krea2.pipeline_krea2 import calculate_shift
 from PIL import Image
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
@@ -32,6 +33,25 @@ _TEXT_ENCODER_CONFIG = {
 # Krea2Pipeline's resolution-aware shift for the undistilled checkpoint, and the fixed one for Turbo
 _BASE_SEQ_LEN, _MAX_SEQ_LEN, _BASE_SHIFT, _MAX_SHIFT = 256, 6400, 0.5, 1.15
 _TURBO_MU = 1.15
+
+_orig_rope_forward = Krea2RotaryPosEmbed.forward
+
+
+@torch.compiler.disable
+def _rope_forward(self: Krea2RotaryPosEmbed, ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """diffusers' rotary table, computed on the CPU on XPU: Arc A-Series GPUs have no float64.
+
+    Cached because ids.cpu() waits for the GPU and Krea2Pipeline passes the same tensor on every step.
+    """
+    if ids.device.type != "xpu":
+        return _orig_rope_forward(self, ids)
+    if getattr(self, "_table_ids", None) is not ids:
+        self._table = tuple(freqs.to(ids.device) for freqs in _orig_rope_forward(self, ids.cpu()))
+        self._table_ids = ids
+    return self._table
+
+
+Krea2RotaryPosEmbed.forward = _rope_forward
 
 
 def shift_for(arch: str, width: int, height: int) -> float:
