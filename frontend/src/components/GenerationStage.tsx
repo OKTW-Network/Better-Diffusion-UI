@@ -249,7 +249,7 @@ export function GenerationStage({
           const dy = touch.clientY - start.y
           if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) onNavigate(dx > 0 ? -1 : 1)
         }}
-        className="flex min-h-0 flex-1 items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(var(--prompt-bar-space,8rem)+0.75rem)] desktop:pt-4"
+        className="flex min-h-0 flex-1 items-center justify-center px-4 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(4.125rem+max(0.75rem,env(safe-area-inset-bottom)))] desktop:pt-4"
       >
         {stageContent}
       </div>
