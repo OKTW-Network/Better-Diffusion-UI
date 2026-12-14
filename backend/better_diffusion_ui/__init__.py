@@ -21,6 +21,8 @@ os.environ.setdefault("GPU_MAX_RESOURCE_CACHE_SIZE", "0")
 # HIP maps every stream onto 4 hardware queues by default; once offload, preview and PyTorch's pooled streams outnumber
 # them, the offload copy stream can share a queue with work waiting on the denoiser and stop overlapping with it
 os.environ.setdefault("GPU_MAX_HW_QUEUES", "8")
+# One denoising step can overfill CUDA's default launch queue, which makes the CPU busy-wait; 4x is the maximum
+os.environ.setdefault("CUDA_SCALE_LAUNCH_QUEUES", "4x")
 # Under WSL2, Intel's driver caps each allocation at 1 GiB, below MOSS-Image's 1.9 GiB text embedding, so it runs out of
 # memory in every offload mode; use the 4 GiB limit Windows has. The driver ignores the override without the first key.
 if os.path.exists("/dev/dxg"):
