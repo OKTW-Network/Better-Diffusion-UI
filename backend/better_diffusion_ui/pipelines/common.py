@@ -732,7 +732,10 @@ def track_scheduler_steps(
             raise InterruptedError("cancelled")
         result = orig_step(*args, **kwargs)
         if on_latents is not None and not cancelled():
-            on_latents(result[0])  # tuple or SchedulerOutput; both index to prev_sample
+            # the clean image predicted at this step: prev_sample still holds most of its noise until the last steps.
+            # Every tracked scheduler is flow matching on timesteps = sigma * 1000
+            velocity, t, sample = args[:3]
+            on_latents(sample - t / 1000 * velocity)
         if not pacer.step_end(scheduler) or cancelled():
             raise InterruptedError("cancelled")
         return result

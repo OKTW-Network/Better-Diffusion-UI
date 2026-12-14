@@ -407,6 +407,25 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     return cls(**kwargs)
 
 
+def _preview_x0(scheduler: Any, on_latents: Callable[[torch.Tensor], None]) -> None:
+    """Report the clean latents predicted at each step; the stepped ones stay mostly noise until the last steps."""
+    orig_step = scheduler.step
+    alphas_cumprod = scheduler.alphas_cumprod.double().numpy()
+
+    @functools.wraps(orig_step)  # the pipeline inspects the signature for `eta` and `generator`
+    def step(model_output, timestep, sample, *args, **kwargs):
+        # scaled to what the UNet saw, every sampler's latents are sqrt(alpha) * x0 + sqrt(1 - alpha) * noise
+        x = scheduler.scale_model_input(sample, timestep).float()
+        alpha = float(np.interp(float(timestep), np.arange(len(alphas_cumprod)), alphas_cumprod))
+        if scheduler.config.prediction_type == "v_prediction":
+            on_latents(alpha**0.5 * x - (1 - alpha) ** 0.5 * model_output)
+        else:
+            on_latents((x - (1 - alpha) ** 0.5 * model_output) / alpha**0.5)
+        return orig_step(model_output, timestep, sample, *args, **kwargs)
+
+    scheduler.step = step
+
+
 _UNET_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
 
 
@@ -564,6 +583,8 @@ class SDXLRunner:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
         self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
+        if on_latents is not None:
+            _preview_x0(scheduler, on_latents)  # before prepare_async_scheduler, which hands step() a CPU timestep
         common.prepare_async_scheduler(scheduler, self.device)
 
         pacer = common.StepPacer(
@@ -579,8 +600,6 @@ class SDXLRunner:
             if cancelled():
                 pipe._interrupt = True  # diffusers' built-in interrupt flag
                 return kwargs
-            if on_latents is not None and (latents := kwargs.get("latents")) is not None:
-                on_latents(latents)
             if not pacer.step_end(pipe.scheduler):
                 pipe._interrupt = True
             return kwargs

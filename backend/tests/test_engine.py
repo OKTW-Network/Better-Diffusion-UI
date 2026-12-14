@@ -1418,6 +1418,44 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     }
 
 
+def test_previews_are_the_predicted_clean_latents():
+    """Decoding the stepped latents instead showed noise until the last steps."""
+    gen = torch.Generator().manual_seed(0)
+    x0 = torch.randn(1, 4, 16, 16, generator=gen)
+    noise = torch.randn(1, 4, 16, 16, generator=gen)
+
+    for name in models.FLOW_SAMPLERS:
+        sched = schedulers.make_shifted_flow_scheduler(name, "Simple", 5.0, torch.Generator().manual_seed(1))
+        previews: list[torch.Tensor] = []
+        with common.track_scheduler_steps(sched, lambda _: None, lambda: False, on_latents=previews.append):
+            retrieve_timesteps(sched, sigmas=np.linspace(1.0, 0.1, 10))
+            latents = noise
+            for t in sched.timesteps:
+                latents = sched.step((latents - x0) / (t / 1000), t, latents, return_dict=False)[0]
+        assert len(previews) == len(sched.timesteps), name
+        assert all(torch.allclose(p, x0, atol=1e-3) for p in previews), name
+
+    cases = [(name, schedule, False) for name, schedules in models.SDXL_SAMPLERS.items() for schedule in schedules]
+    cases += [("Euler", "Automatic", True), ("DDIM", "Automatic", True), ("DPM++ 2M", "Automatic", True)]
+    for name, schedule, v_pred in cases:
+        sched = sdxl._make_scheduler(name, schedule, v_pred, seed=1)
+        previews = []
+        sdxl._preview_x0(sched, previews.append)
+        sched.set_timesteps(10)
+        abar = sched.alphas_cumprod.double().numpy()
+        latents = noise * sched.init_noise_sigma
+        for t in sched.timesteps:
+            a = float(np.interp(float(t), np.arange(len(abar)), abar))
+            x = sched.scale_model_input(latents, t)
+            if v_pred:  # v = sqrt(a) * eps - sqrt(1 - a) * x0, with eps = (x - sqrt(a) * x0) / sqrt(1 - a)
+                out = (a**0.5 * x - x0) / (1 - a) ** 0.5
+            else:
+                out = (x - a**0.5 * x0) / (1 - a) ** 0.5
+            latents = sched.step(out, t, latents, return_dict=False)[0]
+        assert len(previews) == len(sched.timesteps), (name, schedule, v_pred)
+        assert all(torch.allclose(p, x0, atol=1e-2) for p in previews), (name, schedule, v_pred)
+
+
 def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
     class FakeRunner:
         pipe = SimpleNamespace()
