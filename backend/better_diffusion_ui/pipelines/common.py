@@ -22,6 +22,7 @@ from diffusers.hooks import apply_group_offloading
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
 from diffusers.utils.torch_utils import randn_tensor as _orig_randn_tensor
 from fastsafetensors import SafeTensorsFileLoader
+from fastsafetensors.copier import nogds
 from PIL import Image
 from safetensors import safe_open
 from transformers import Qwen2Tokenizer
@@ -129,6 +130,9 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     if report := _load_report.get():
         report.on_status("loading_model", **report.args)
     if settings.load().fast_safetensors:
+        if sys.platform == "linux":
+            # shortcut: skips the hint for libcudart.so, which pip wheels lack; drop once fastsafetensors ships its PR 148
+            nogds.load_library_func()
         # mmap page faults read at queue depth 1; fastsafetensors reads in parallel and bypasses the page cache
         loader = SafeTensorsFileLoader(None, "cpu", nogds=True)
         try:

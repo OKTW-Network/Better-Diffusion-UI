@@ -7,10 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from fastsafetensors.copier import nogds
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
 
 from better_diffusion_ui import settings
+from better_diffusion_ui.pipelines import common
 from better_diffusion_ui.pipelines.common import (
     StepPacer,
     apply_group_offload,
@@ -47,6 +49,16 @@ def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, 
     assert loaded.keys() == {*plain, "x.weight"}
     assert all(loaded[k].dtype == v.dtype and torch.equal(loaded[k], v) for k, v in plain.items())
     assert isinstance(loaded["x.weight"], QuantWeight)  # shard 2's header metadata was read
+
+
+def test_load_safetensors_works_on_linux_without_an_unversioned_libcudart(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(common, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(nogds, "_loaded_library", False)
+    monkeypatch.setattr(nogds, "resolve_runtime_lib_name", lambda fw=None: "libcudart-missing.so" if fw else "")
+    save_file({"a": torch.arange(7)}, tmp_path / "m.safetensors")
+
+    assert torch.equal(load_safetensors(tmp_path / "m.safetensors")["a"], torch.arange(7))
 
 
 def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, monkeypatch) -> None:
