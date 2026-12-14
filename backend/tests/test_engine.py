@@ -419,6 +419,10 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
     fifth = engine._load(params)
     assert compiled == [(fourth, False), (fifth, True)]
+    settings.save(
+        settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True, fast_safetensors=False)
+    )
+    assert engine._load(params) is not fifth  # weights already in RAM do not become file-backed
 
     class Denoiser(torch.nn.Module):
         def forward(self, x):

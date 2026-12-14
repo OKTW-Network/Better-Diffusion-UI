@@ -102,7 +102,9 @@ def _dtype(precision: models.Precision) -> torch.dtype:
 
 
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, str, str, bool, bool] | None = None
+_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, str, str, bool, bool, bool] | None = (
+    None
+)
 
 
 def device_info(s: settings.SystemSettings | None = None) -> DeviceInfo:
@@ -186,6 +188,7 @@ def _load(
         offload,
         compile_,
         quant_matmul,
+        s.fast_safetensors,
     )
     if _loaded_key == cache_key and _pipe is not None:
         return _pipe
