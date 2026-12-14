@@ -95,6 +95,8 @@ CI pins CPU torch to `install_torch.py`'s versions; bump both together.
 uv run --no-project scripts/package.py  # both targets into build/; --target windows-x64 | linux-x64 for one
 ```
 
+Pushing a `v<version>` tag makes CI create a draft GitHub release with both packages; the tag must match the version in `backend/pyproject.toml`.
+
 ## Documentation
 
 - Keep `README.md` concise, well-formatted, and prioritized for end users (avoid spec-sheet lists of every UI switch, sampler, internal quantization tag, or env var).

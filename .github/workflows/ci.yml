@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -70,3 +71,23 @@ jobs:
         with:
           path: build/*-linux-x64.tar.gz
           archive: false
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, lint, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+          "dist/better-diffusion-ui-${GITHUB_REF_NAME#v}-windows-x64.zip"
+          "dist/better-diffusion-ui-${GITHUB_REF_NAME#v}-linux-x64.tar.gz"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
