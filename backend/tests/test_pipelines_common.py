@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from accelerate import cpu_offload_with_hook
 from fastsafetensors.copier import nogds
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
@@ -169,6 +170,27 @@ def test_group_offload_onloads_text_encoder_weights_read_without_calling_module(
     apply_group_offload(SimpleNamespace(components={"text_encoder": encoder}), device)
     with torch.inference_mode():
         assert encoder(torch.ones(1, 4, 5, device=device)).device.type == device.type
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_model_offload_puts_mmap_weights_back(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.save(settings.SystemSettings(fast_safetensors=False))
+    device = torch.device(torch.accelerator.current_accelerator().type, 0)
+    models = [torch.nn.Linear(4, 4), torch.nn.Linear(4, 4)]
+    loaded = [m.weight.data_ptr() for m in models]
+    with torch.inference_mode():
+        _, first = cpu_offload_with_hook(models[0], device)
+        _, second = cpu_offload_with_hook(models[1], device, prev_module_hook=first)
+        for _ in range(2):
+            models[1](models[0](torch.ones(1, 4)))
+            assert models[0].weight.data_ptr() == loaded[0]  # offloaded by the second model's forward
+            assert models[1].weight.device == device
+            second.offload()
+            assert models[1].weight.data_ptr() == loaded[1]
+        models[1](torch.ones(1, 4))
+        second.remove()  # how diffusers ends every generation
+        assert models[1].weight.data_ptr() == loaded[1]
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

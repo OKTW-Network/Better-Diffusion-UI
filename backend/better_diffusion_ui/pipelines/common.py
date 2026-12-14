@@ -15,8 +15,10 @@ from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Protocol
 
+import accelerate
 import torch
 from accelerate import init_empty_weights
+from accelerate.hooks import CpuOffload
 from diffusers import AutoencoderKLQwenImage
 from diffusers.hooks import apply_group_offloading
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
@@ -256,6 +258,31 @@ def instantiate_and_load(
                 report_phase("converting_weights")
             tensor.data = tensor.data.to(target)
     return model
+
+
+class _MmapOffload(CpuOffload):
+    """Model offload that puts mmap-loaded weights back instead of copying them from the GPU into private RAM."""
+
+    cpu_weights: dict[torch.nn.Parameter, torch.Tensor] | None = None
+
+    @torch.compiler.disable
+    def pre_forward(self, module: torch.nn.Module, *args: Any, **kwargs: Any) -> Any:
+        if self.cpu_weights is None and not settings.load().fast_safetensors:
+            self.cpu_weights = {p: p.data for p in module.parameters() if p.device.type == "cpu"}
+        return super().pre_forward(module, *args, **kwargs)
+
+    def init_hook(self, module: torch.nn.Module) -> torch.nn.Module:
+        for p, cpu in (self.cpu_weights or {}).items():
+            if p.dtype == cpu.dtype:  # diffusers casts an fp16 SDXL VAE while it is on the GPU
+                p.data = cpu
+        self.cpu_weights = None
+        return super().init_hook(module)
+
+    def detach_hook(self, module: torch.nn.Module) -> torch.nn.Module:
+        return self.init_hook(module)  # diffusers removes the hooks before it moves the pipeline to the CPU
+
+
+accelerate.big_modeling.CpuOffload = _MmapOffload  # what cpu_offload_with_hook creates, for diffusers too
 
 
 def apply_diffusion_pipeline_offload(
