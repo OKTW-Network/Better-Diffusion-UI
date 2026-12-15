@@ -6,10 +6,10 @@ license = "Apache-2.0"
 requires-python = ">=3.14.11"
 # torch is not listed: each vendor ships it from its own index; install_torch.py installs it per GPU
 dependencies = [
-    "fastapi>=0.165.0",
-    "uvicorn>=0.55.0",
+    "fastapi>=0.168.1",
+    "uvicorn>=0.57.0",
     "diffusers>=0.43.0",
-    "transformers>=5.24.1",
+    "transformers>=5.27.1",
     "accelerate>=1.16.0",
     "safetensors>=0.8.0",
     "pillow>=13.0.0",

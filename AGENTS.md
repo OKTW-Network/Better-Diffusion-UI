@@ -33,6 +33,8 @@ cd frontend && pnpm lint && pnpm exec tsc -b
 
 When adding or updating dependencies, always resolve the latest compatible version from the registry (e.g. via `uv add`, `pnpm add`, or `pnpm view` when constrained to a specific major line — never hardcode stale versions from memory). After changing dependencies, run `uv audit` in `backend/` and/or `pnpm audit` in `frontend/` and resolve any reported vulnerabilities.
 
+Keep `@babel/core` (and `@types/babel__core`) on Babel 7: with Babel 8, `babel-plugin-react-compiler@1.0.0` skips components with destructured default props (`AssignmentPattern`). A build without `[react-compiler]` warnings shows a newer combination works.
+
 ## PyTorch & Triton
 
 - `torch`, `torchvision` and Triton are not in `uv.lock`; `install_torch.py` installs them per GPU vendor, one vendor per venv. **`uv sync` and `uv remove` delete them**: use `uv sync --inexact` or re-run `install_torch.py`. `uv run` and `uv add` are safe.
