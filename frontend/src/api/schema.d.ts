@@ -333,6 +333,8 @@ export interface paths {
         /**
          * Job Events
          * @description SSE: push the Job JSON whenever it changes; close once the job is finished.
+         *
+         *     `preview` is only included when it changed since the last message; clients keep the previous one otherwise.
          */
         get: operations["job_events_api_jobs__job_id__events_get"];
         put?: never;
@@ -369,6 +371,23 @@ export interface paths {
         };
         /** Get Image */
         get: operations["get_image_api_images__image_id__png_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/images/{image_id}.thumb.webp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Thumbnail */
+        get: operations["get_thumbnail_api_images__image_id__thumb_webp_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1877,6 +1896,35 @@ export interface operations {
         };
     };
     get_image_api_images__image_id__png_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thumbnail_api_images__image_id__thumb_webp_get: {
         parameters: {
             query?: never;
             header?: never;

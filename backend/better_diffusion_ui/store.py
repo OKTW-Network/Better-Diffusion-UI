@@ -1,5 +1,6 @@
 """Image storage: parameters live in PNG metadata (A1111-compatible `parameters` + our `better_diffusion_ui` JSON)."""
 
+import io
 import os
 import re
 import secrets
@@ -12,6 +13,7 @@ from PIL.PngImagePlugin import PngInfo
 from . import DATA, models
 
 OUTPUTS = DATA / "outputs"
+THUMB_SIDE = 256  # history tiles are ~112 CSS px squares; covers 2x DPR
 _ID = re.compile(r"(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}")
 
 
@@ -93,6 +95,21 @@ def read(path: Path) -> ImageMeta | None:
         return ImageMeta.model_validate_json(raw) if raw else None
     except (OSError, ValueError):  # skip broken or foreign PNGs instead of failing the whole gallery
         return None
+
+
+def thumbnail(path: Path) -> bytes:
+    """Lossless WebP with the short side at THUMB_SIDE, made on every request; decoding the PNG is most of the cost."""
+    with Image.open(path) as im:
+        # keep alpha (e.g. RGBA VAEs); convert before resizing, which would use nearest-neighbor on palette images
+        im = im.convert("RGBA" if im.has_transparency_data else "RGB")
+        # short side, not long side: tiles crop to a square, so a portrait image must stay sharp across its width
+        scale = THUMB_SIDE / min(im.size)
+        if scale < 1:
+            im = im.resize((round(im.width * scale), round(im.height * scale)), reducing_gap=2.0)
+        buf = io.BytesIO()
+        # method 0 + quality 0 (lowest effort): higher efforts shrink the file little and cost far more time
+        im.save(buf, format="WEBP", lossless=True, method=0, quality=0)
+    return buf.getvalue()
 
 
 def list_images() -> list[ImageMeta]:

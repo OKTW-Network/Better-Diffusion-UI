@@ -123,3 +123,4 @@ export const getDownloads = () => api<ModelDownload[]>('/civitai/downloads')
 export const startDownload = (r: DownloadRequest) => api<ModelDownload>('/civitai/downloads', jsonInit('POST', r))
 export const cancelDownload = (id: string) => api<ModelDownload>(`/civitai/downloads/${id}`, { method: 'DELETE' })
 export const imageUrl = (id: string) => `/api/images/${id}.png`
+export const thumbnailUrl = (id: string) => `/api/images/${id}.thumb.webp`

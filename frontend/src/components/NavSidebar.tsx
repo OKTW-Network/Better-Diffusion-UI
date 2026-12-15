@@ -1,7 +1,7 @@
 import { Boxes, History, Layers, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { imageUrl, type ImageMeta } from '@/api/client'
+import { thumbnailUrl, type ImageMeta } from '@/api/client'
 import { HistoryImageContextMenu } from '@/components/HistoryImageContextMenu'
 import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { Button } from '@/components/ui/button'
@@ -105,7 +105,7 @@ export function NavSidebar({
               )}
             >
               <img
-                src={imageUrl(m.id)}
+                src={thumbnailUrl(m.id)}
                 alt={m.prompt}
                 loading="lazy"
                 decoding="async"

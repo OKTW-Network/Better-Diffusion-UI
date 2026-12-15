@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from better_diffusion_ui import auth, engine, jobs, server
+from better_diffusion_ui import auth, engine, jobs, server, store
+from tests.test_store import FIELDS
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +28,17 @@ def test_api_requires_cookie_set_by_auth():
 
     assert client.post("/api/auth", headers={"Authorization": "Bearer secret"}).status_code == 204
     assert client.get("/api/settings").status_code == 200
+
+
+def test_truncated_image_thumbnail_is_404_not_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    meta = store.save(Image.effect_noise((64, 64), 64), FIELDS)
+    path = store.path_of(meta.id)
+    path.write_bytes(path.read_bytes()[:-200])  # metadata intact, pixel data cut off
+    client = _client()
+
+    assert [m["id"] for m in client.get("/api/images").json()] == [meta.id]
+    assert client.get(f"/api/images/{meta.id}.thumb.webp").status_code == 404
 
 
 def test_shutdown_cancels_jobs_and_stops_server(monkeypatch):

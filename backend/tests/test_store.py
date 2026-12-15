@@ -1,3 +1,5 @@
+import io
+
 from PIL import Image
 
 from better_diffusion_ui import store
@@ -34,6 +36,27 @@ def test_save_roundtrip(tmp_path, monkeypatch):
         "Steps: 4, Sampler: EulerAncestralDiscreteScheduler, CFG scale: 0.0, Seed: 42, "
         "Size: 64x64, Model: sdxl: sdxl-turbo.safetensors, VAE: sdxl-vae.safetensors"
     )
+
+
+def test_thumbnail_scales_short_side_never_enlarges_and_keeps_alpha(tmp_path):
+    def thumb(source):
+        path = tmp_path / "source.png"
+        source.save(path)
+        im = Image.open(io.BytesIO(store.thumbnail(path)))
+        assert im.format == "WEBP"
+        return im.convert(source.mode)
+
+    # tiles crop to squares: the width must stay 256; a transparent background must not turn black
+    big = thumb(Image.new("RGBA", (832, 1216), (255, 0, 0, 0)))
+    assert big.size == (256, 374) and big.getpixel((0, 0))[3] == 0
+
+    small = Image.effect_noise((200, 100), 64).convert("RGB")
+    assert thumb(small).tobytes() == small.tobytes()  # not enlarged, and lossless
+
+    small.putalpha(Image.linear_gradient("L").resize(small.size))  # alpha 0 (top) to 255 (bottom)
+    # compare as shown on a background: WebP may change the invisible color under alpha 0
+    bg = Image.new("RGBA", small.size, (0, 255, 0, 255))
+    assert Image.alpha_composite(bg, thumb(small)).tobytes() == Image.alpha_composite(bg, small).tobytes()
 
 
 def test_a1111_parameters_sampling_options():

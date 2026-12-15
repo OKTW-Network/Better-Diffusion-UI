@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL.Image import DecompressionBombError, UnidentifiedImageError
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
@@ -18,6 +18,7 @@ from . import auth, civitai, generation, jobs, library, models, settings, store,
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+_IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 
 
 @asynccontextmanager
@@ -131,7 +132,7 @@ def model_cover(folder: str, name: str):
     cover = library.cover_path(_model(folder, name))
     if cover is None:
         raise HTTPException(404, "no cover")
-    return FileResponse(cover, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return FileResponse(cover, headers=_IMMUTABLE)
 
 
 @app.put("/api/models/cover")
@@ -307,7 +308,20 @@ def get_image(image_id: str):
     if not path or not path.is_file():
         raise HTTPException(404, "image not found")
     # ids are never reused and images are never rewritten, so the browser may keep them forever
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return FileResponse(path, media_type="image/png", headers=_IMMUTABLE)
+
+
+@app.get("/api/images/{image_id}.thumb.webp", response_class=Response)
+def get_thumbnail(image_id: str):
+    path = store.path_of(image_id)
+    if not path or not path.is_file():
+        raise HTTPException(404, "image not found")
+    try:
+        # made on every request, never stored; the browser cache keeps it, so each image is decoded once per browser
+        data = store.thumbnail(path)
+    except (DecompressionBombError, OSError, ValueError) as e:  # e.g. truncated: the listing reads only the header
+        raise HTTPException(404, f"image not readable: {e}") from e
+    return Response(data, media_type="image/webp", headers=_IMMUTABLE)
 
 
 @app.delete("/api/images/{image_id}", status_code=204)
