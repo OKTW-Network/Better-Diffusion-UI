@@ -299,7 +299,8 @@ def get_image(image_id: str):
     path = store.path_of(image_id)
     if not path or not path.is_file():
         raise HTTPException(404, "image not found")
-    return FileResponse(path, media_type="image/png")
+    # ids are never reused and images are never rewritten, so the browser may keep them forever
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @app.delete("/api/images/{image_id}", status_code=204)
