@@ -129,7 +129,7 @@ const en = {
     'Benchmark GPU matrix kernels and use the fastest for faster generation. The first image at each size is slower while it benchmarks. NVIDIA/AMD only',
   fastLoading: 'Fast Model Loading',
   fastLoadingDesc:
-    'Read model files with parallel reads that bypass the OS file cache, up to several times faster from fast SSDs. Turn off to use memory-mapped loading',
+    'Read model files with parallel reads, up to several times faster from fast SSDs. Turn off to use memory-mapped loading',
   reproducibility: 'Reproducibility',
   cpuRandom: 'CPU Random',
   cpuRandomDesc:

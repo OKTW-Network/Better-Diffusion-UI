@@ -127,7 +127,7 @@ const zhCN: Locale = {
   tunableOpDesc:
     '对 GPU 矩阵运算内核进行基准测试，并使用最快的版本以加快生成。每种尺寸的第一张图会因测试而较慢。仅限 NVIDIA/AMD',
   fastLoading: '快速加载模型',
-  fastLoadingDesc: '并行读取模型文件并绕过系统文件缓存，在高速 SSD 上可快数倍。关闭则改用内存映射加载',
+  fastLoadingDesc: '并行读取模型文件，在高速 SSD 上可快数倍。关闭则改用内存映射加载',
   reproducibility: '可复现性',
   cpuRandom: 'CPU 随机数',
   cpuRandomDesc: '在 CPU 上生成种子噪声，使相同种子在任何 GPU 上得到相同图片。关闭则使用 GPU 生成器',

@@ -135,7 +135,8 @@ def load_safetensors(path: Path) -> dict[str, Any]:
         if sys.platform == "linux":
             # shortcut: skips the hint for libcudart.so, which pip wheels lack; drop once fastsafetensors ships its PR 148
             nogds.load_library_func()
-        # mmap page faults read at queue depth 1; fastsafetensors reads in parallel and bypasses the page cache
+        # mmap page faults read at queue depth 1; fastsafetensors reads in parallel
+        # (O_DIRECT on local Linux filesystems, through the page cache on Windows, which lacks os.O_DIRECT)
         loader = SafeTensorsFileLoader(None, "cpu", nogds=True)
         try:
             loader.add_filenames({0: shards})

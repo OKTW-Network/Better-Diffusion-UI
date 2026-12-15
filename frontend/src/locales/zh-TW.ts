@@ -127,7 +127,7 @@ const zhTW: Locale = {
   tunableOpDesc:
     '對 GPU 矩陣運算 kernel 做基準測試，並使用最快的版本以加快生成。每種尺寸的第一張圖會因測試而較慢。僅限 NVIDIA/AMD',
   fastLoading: '快速載入模型',
-  fastLoadingDesc: '平行讀取模型檔並繞過系統檔案快取，在高速 SSD 上可快數倍。關閉則改用 mmap 載入',
+  fastLoadingDesc: '平行讀取模型檔，在高速 SSD 上可快數倍。關閉則改用 mmap 載入',
   reproducibility: '可重現性',
   cpuRandom: 'CPU 亂數',
   cpuRandomDesc: '在 CPU 產生種子雜訊，讓相同種子在任何 GPU 上都得到相同圖片。關閉則使用 GPU 產生器',
