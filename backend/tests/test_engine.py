@@ -1153,6 +1153,33 @@ def test_job_events_emits_final_status_during_yield(monkeypatch):
         _run_sync(it.__anext__())
 
 
+def test_job_events_sends_each_preview_once(monkeypatch):
+    params = engine.GenerateParams(
+        architecture="sdxl", components={"checkpoint": "sdxl.safetensors"}, prompt="cat", steps=3, seed=1
+    )
+    job = jobs.Job(id="sse-preview-test", params=params, status="running", step=1, total_steps=3, preview="data:a")
+    monkeypatch.setitem(jobs.jobs, job.id, job)
+
+    async def _noop(_):
+        return None
+
+    monkeypatch.setattr(server.asyncio, "sleep", _noop)
+    it = _run_sync(server.job_events(job.id)).body_iterator
+
+    def next_payload():
+        return json.loads(_run_sync(it.__anext__()).removeprefix("data: ").strip())
+
+    assert next_payload()["preview"] == "data:a"
+    job.step = 2  # a step without a new preview must not resend the old one
+    assert "preview" not in next_payload()
+    job.preview = "data:b"
+    assert next_payload()["preview"] == "data:b"
+    job.preview, job.status = None, "done"  # clearing it is a change too
+    final = next_payload()
+    assert final["status"] == "done"
+    assert final["preview"] is None
+
+
 def test_jobs_submit_and_worker_lifecycle(monkeypatch):
     class _StopWorker(BaseException):
         pass

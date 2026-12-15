@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -267,17 +268,23 @@ def cancel_job(job_id: str) -> jobs.Job:
 
 @app.get("/api/jobs/{job_id}/events", response_class=StreamingResponse)
 async def job_events(job_id: str):
-    """SSE: push the Job JSON whenever it changes; close once the job is finished."""
+    """SSE: push the Job JSON whenever it changes; close once the job is finished.
+
+    `preview` is only included when it changed since the last message; clients keep the previous one otherwise.
+    """
     job = _job(job_id)
 
     async def stream():
-        last = None
+        last, sent = None, object()  # sentinel: the first message always carries the preview
         while True:
             final = job.status in jobs.FINAL
-            data = job.model_dump_json()
-            if data != last:
-                yield f"data: {data}\n\n"
-                last = data
+            preview = job.preview
+            state = job.model_dump(mode="json", exclude={"preview"})
+            if state != last or preview != sent:
+                # steps and previews arrive separately; resending the JPEG with every step doubled the traffic
+                msg = state if preview == sent else state | {"preview": preview}
+                yield f"data: {json.dumps(msg, separators=(',', ':'), ensure_ascii=False)}\n\n"
+                last, sent = state, preview
             if final:
                 return
             await asyncio.sleep(0.05)

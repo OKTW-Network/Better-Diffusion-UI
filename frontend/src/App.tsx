@@ -385,7 +385,8 @@ export default function App() {
     let stopped = false
 
     const update = (j: Job) => {
-      setJob(j)
+      // SSE messages omit `preview` when it is unchanged; keep the one already shown
+      setJob((cur) => (cur?.id === j.id ? { ...cur, ...j } : j))
       if (!FINAL.includes(j.status)) return
       stopped = true
       es?.close()
