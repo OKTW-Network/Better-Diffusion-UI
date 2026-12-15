@@ -323,7 +323,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/events": {
+    "/api/events": {
         parameters: {
             query?: never;
             header?: never;
@@ -331,12 +331,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Job Events
-         * @description SSE: push the Job JSON whenever it changes; close once the job is finished.
+         * Server Events
+         * @description SSE, one JSON message per event: `snapshot` on connect, then `job`, `downloads`, `image_deleted`,
+         *     `model_entry` (one changed library entry), `settings` (the saved settings), `invalidate` (query keys to
+         *     refetch), `ping`, and `shutdown` before the server stops. Messages caused by a request carry its X-Client-Id as `origin`.
          *
-         *     `preview` is only included when it changed since the last message; clients keep the previous one otherwise.
+         *     `client` is the tab's X-Client-Id. Previews of a job only go to the tab that submitted it, or that follows
+         *     it as `job` (a job submitted before a reload); a `job` message only includes `preview` when it changed,
+         *     and clients keep the previous one otherwise.
          */
-        get: operations["job_events_api_jobs__job_id__events_get"];
+        get: operations["server_events_api_events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1846,13 +1850,14 @@ export interface operations {
             };
         };
     };
-    job_events_api_jobs__job_id__events_get: {
+    server_events_api_events_get: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: string;
+            query?: {
+                client?: string | null;
+                job?: string | null;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

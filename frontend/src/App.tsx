@@ -3,7 +3,6 @@ import { Check, Loader2 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  FINAL,
   cancelJob,
   createJob,
   deleteImage,
@@ -12,7 +11,6 @@ import {
   getJob,
   getModels,
   getSettings,
-  jobEventsUrl,
   SAMPLING_OPTION_KEYS,
   updateSettings,
   type ArchitectureInfo,
@@ -23,6 +21,7 @@ import {
   type ModelsCatalog,
   type SystemSettings,
 } from '@/api/client'
+import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
 import { GenerationStage } from '@/components/GenerationStage'
 import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
 const ModelLibrary = lazy(() =>
@@ -31,6 +30,7 @@ const ModelLibrary = lazy(() =>
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
 import { SettingsSidebar } from '@/components/SettingsSidebar'
 import { entryKey, useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
+import { useServerEvents } from '@/components/useServerEvents'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,7 +42,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
-import i18n, { phaseText } from '@/i18n'
+import { phaseText } from '@/i18n'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import {
@@ -150,6 +150,12 @@ function defaultComponentForSlot(
   return localDefault ?? defaults[0] ?? localFiles[0]
 }
 
+function jobProgress(j: Job) {
+  const total = j.total_steps ?? j.params.steps
+  const ratio = j.progress ?? (total > 0 ? j.step / total : 0)
+  return Math.min(100, Math.max(0, ratio * 100))
+}
+
 type MobilePanel = 'none' | 'menu' | 'settings' | 'inspector'
 
 const FIELD_LABELS = {
@@ -167,23 +173,17 @@ const FIELD_LABELS = {
 export default function App() {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const health = useQuery({
-    queryKey: ['health'],
-    queryFn: getHealth,
-    refetchInterval: 5000,
-    staleTime: 4000,
-    retry: false,
-  })
-  const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings })
+  // device info only; whether the backend is reachable comes from the /api/events connection
+  const health = useQuery({ queryKey: ['health'], queryFn: getHealth, staleTime: Infinity, retry: false })
+  // /api/events keeps settings and history fresh; no refetch on window focus (the history rescans every image).
+  // Models keep it: files can be copied into the model folders by hand
+  const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: Infinity })
   const models = useQuery({ queryKey: ['models'], queryFn: getModels })
-  const images = useQuery({ queryKey: ['images'], queryFn: getImages })
+  const images = useQuery({ queryKey: ['images'], queryFn: getImages, staleTime: Infinity })
   const downloads = useDownloads()
   const identifyAll = useIdentifyAll()
   const { refetch: refetchModels } = models
 
-  useEffect(() => {
-    if (health.isSuccess) void qc.refetchQueries({ predicate: (q) => q.state.status === 'error' })
-  }, [health.isSuccess, qc])
   useEffect(() => {
     if (health.error?.message.startsWith('401')) location.reload()
   }, [health.error])
@@ -223,12 +223,17 @@ export default function App() {
   const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
 
   const submittingRef = useRef(false)
+  const createdJobIdRef = useRef<string | null>(null) // set before the render that shows the job
+  const resumeSeqRef = useRef(0) // a newer snapshot supersedes an earlier one's pending resume
   const feedbackTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
   const settingsMutation = useMutation({
     mutationFn: updateSettings,
-    onSuccess: (saved) => qc.setQueryData(['settings'], saved),
+    onSuccess: (saved) => {
+      qc.setQueryData(['settings'], saved)
+      void qc.invalidateQueries({ queryKey: ['health'] }) // the GPU in use follows device_index
+    },
   })
   const deleteImageMutation = useMutation({
     mutationFn: deleteImage,
@@ -273,7 +278,8 @@ export default function App() {
           cpu_rng: true,
         })
 
-  const activeJobId = job && !FINAL.includes(job.status) ? job.id : restoringJobId
+  const unfinished = job !== null && !isFinal(job)
+  const activeJobId = unfinished ? job.id : restoringJobId
   useEffect(() => {
     saveSessionState({
       params: { ...genParams, prompt, negative_prompt: negativePrompt },
@@ -286,28 +292,60 @@ export default function App() {
     })
   }, [genParams, prompt, negativePrompt, lockedRatio, promptMode, showNegative, settingsTab, darkMode, activeJobId])
 
-  // Resume tracking a job that was running before a reload (e.g. tab discarded while sleeping)
-  useEffect(() => {
-    const id = initialSession.jobId
-    if (!id) return
-    let stopped = false
-    let retryTimer: number | undefined
-    const load = async () => {
-      try {
-        const j = await getJob(id)
-        if (stopped) return
-        if (j) setJob((cur) => cur ?? j)
-        setRestoringJobId(undefined)
-      } catch {
-        if (!stopped) retryTimer = window.setTimeout(() => void load(), 3000)
+  // Full state of this tab's job, from a snapshot or a fetch; shows its image once done
+  function adoptJob(j: Job) {
+    setJob((cur) => (cur === null || cur.id === j.id ? mergeJob(cur ?? undefined, j) : cur))
+    const image = j.status === 'done' ? j.image : null
+    if (!image) return
+    setActiveImage(image)
+    // it may have finished after the history was fetched, with no stream open to report it
+    qc.setQueryData<ImageMeta[]>(['images'], (list) => addImage(list, image))
+  }
+
+  // a pending resume of an earlier job must not take over the screen once the user moved on
+  function stopResume() {
+    resumeSeqRef.current++
+    setRestoringJobId(undefined)
+  }
+
+  const serverEvents = useServerEvents({
+    onJob: (u) => {
+      // the updater, not the rendered `job`: a message may come between createJob's response and the next render
+      setJob((cur) => (cur?.id === u.id ? mergeJob(cur, u) : cur))
+      if (u.status === 'done' && u.image && (u.id === job?.id || u.id === createdJobIdRef.current)) {
+        setActiveImage(u.image)
       }
-    }
-    void load()
-    return () => {
-      stopped = true
-      window.clearTimeout(retryTimer)
-    }
-  }, [initialSession])
+    },
+    // On every (re)connect: resume the job this tab tracks, also one running before a reload (e.g. a tab
+    // discarded while sleeping); one missing from the snapshot finished while no stream was open
+    onSnapshot: (active) => {
+      const seq = ++resumeSeqRef.current
+      const id = activeJobId
+      if (!id) return
+      const found = active.find((j) => j.id === id)
+      if (found) {
+        adoptJob(found)
+        setRestoringJobId(undefined)
+        return
+      }
+      const resume = async () => {
+        let j: Job | null
+        try {
+          j = await getJob(id)
+        } catch {
+          window.setTimeout(() => seq === resumeSeqRef.current && void resume(), 3000)
+          return
+        }
+        if (seq !== resumeSeqRef.current) return
+        if (j) adoptJob(j)
+        else setJob((cur) => (cur?.id === id ? { ...cur, status: 'error', error: t('lostConnection') } : cur))
+        setRestoringJobId(undefined)
+      }
+      void resume()
+    },
+    onImageDeleted: (id) => setActiveImage((cur) => (cur?.id === id ? null : cur)),
+    jobId: activeJobId,
+  })
 
   useEffect(() => {
     return () => {
@@ -348,87 +386,34 @@ export default function App() {
     ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
     : null
 
-  const busy = job !== null && !FINAL.includes(job.status)
-  const totalSteps = job ? (job.total_steps ?? job.params.steps) : 0
-  const progressRatio = job?.progress ?? (job && totalSteps > 0 ? job.step / totalSteps : 0)
-  const progress = Math.min(100, Math.max(0, progressRatio * 100))
-  let statusText: string | null = null
-  let statusDetail: string | null = null
-  const cancelling = busy && cancellingId === job.id
-  const phase = busy ? phaseText(job) : null
-  if (busy) {
-    if (job.status === 'queued') {
-      statusText = t('queued')
-    } else if (phase) {
-      statusText = phase[0]
-      statusDetail = phase[1]
-    } else if (job.step === 0) {
-      statusText = t('loadingModel')
-    } else {
-      statusText = t('generating')
-      statusDetail = `${job.step} / ${totalSteps}`
-      const rate = job.step_rate
-      if (rate) {
-        const speed = rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`
-        statusDetail += ` · ${speed}`
-        if (totalSteps > job.step) statusDetail += ` · ${t('secondsLeft', { n: Math.ceil((totalSteps - job.step) / rate) })}`
-      }
+  function describeJob(j: Job): [string, string | null] {
+    if (j.status === 'queued') {
+      // jobs from other tabs or devices run first
+      const ahead = jobsAhead(serverEvents.activeJobIds, j.id)
+      return [t('queued'), ahead > 0 ? t('jobsAhead', { count: ahead }) : null]
     }
+    const phase = phaseText(j)
+    if (phase) return phase
+    if (j.step === 0) return [t('loadingModel'), null]
+    const total = j.total_steps ?? j.params.steps
+    let detail = `${j.step} / ${total}`
+    const rate = j.step_rate
+    if (rate) {
+      detail += ` · ${rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`}`
+      if (total > j.step) detail += ` · ${t('secondsLeft', { n: Math.ceil((total - j.step) / rate) })}`
+    }
+    return [t('generating'), detail]
   }
 
-  // Track the current job over SSE; refetch the gallery when it finishes
-  useEffect(() => {
-    if (!job?.id) return
-    const id = job.id
-    let es: EventSource | null = null
-    let retryTimer: number | undefined
-    let stopped = false
-
-    const update = (j: Job) => {
-      // SSE messages omit `preview` when it is unchanged; keep the one already shown
-      setJob((cur) => (cur?.id === j.id ? { ...cur, ...j } : j))
-      if (!FINAL.includes(j.status)) return
-      stopped = true
-      es?.close()
-      if (j.status === 'done') {
-        if (j.image) setActiveImage(j.image)
-        qc.invalidateQueries({ queryKey: ['images'] })
-        qc.invalidateQueries({ queryKey: ['models'] })
-      }
-    }
-
-    const recover = async () => {
-      try {
-        const j = await getJob(id)
-        if (stopped) return
-        if (j === null) {
-          stopped = true
-          setJob((cur) => cur && { ...cur, status: 'error', error: i18n.t('lostConnection') })
-          return
-        }
-        update(j)
-        if (!stopped) connect()
-      } catch {
-        if (!stopped) retryTimer = window.setTimeout(() => void recover(), 3000)
-      }
-    }
-
-    const connect = () => {
-      const source = new EventSource(jobEventsUrl(id))
-      es = source
-      source.addEventListener('message', (e) => update(JSON.parse(e.data)))
-      source.addEventListener('error', () => {
-        if (source.readyState === EventSource.CLOSED && !stopped) void recover()
-      })
-    }
-
-    connect()
-    return () => {
-      stopped = true
-      es?.close()
-      window.clearTimeout(retryTimer)
-    }
-  }, [job?.id, qc])
+  // the job's state is unknown while the server is unreachable; resumed on reconnect if it still exists
+  const connectionLost = unfinished && serverEvents.status === 'offline'
+  const busy = unfinished && !connectionLost
+  // a job submitted without a stream would run unseen
+  const disconnected = serverEvents.status !== 'open'
+  const cancelling = busy && cancellingId === job.id
+  // not a destructuring assignment to `let`s: React Compiler drops the second element
+  const [statusText, statusDetail] = busy ? describeJob(job) : [null, null]
+  const progress = busy ? jobProgress(job) : 0
 
   // Reset open mobile drawer when entering desktop layout
   if (isDesktop && mobilePanel !== 'none') setMobilePanel('none')
@@ -599,8 +584,18 @@ export default function App() {
     }
   }
 
+  // outside generate's try: React Compiler skips components with conditionals inside try/catch
+  function showCreatedJob(created: Job) {
+    stopResume()
+    createdJobIdRef.current = created.id
+    // its first messages (state, previews) may have arrived before this response
+    const known = serverEvents.knownJob(created.id)
+    setJob(known ? mergeJob(created, known) : created)
+    if (known?.status === 'done' && known.image) setActiveImage(known.image)
+  }
+
   async function generate(assistSettings: PromptAssistSettings) {
-    if (busy || submittingRef.current) return
+    if (busy || disconnected || submittingRef.current) return
     const tidiedPrompt = tidyPrompt(prompt, assistSettings)
     const tidiedNegative = tidyPrompt(negativePrompt, assistSettings)
     if (!tidiedPrompt.trim()) {
@@ -644,7 +639,7 @@ export default function App() {
     submittingRef.current = true
     setSubmitting(true)
     try {
-      setJob(await createJob(sanitized))
+      showCreatedJob(await createJob(sanitized))
     } catch (e) {
       setSubmitError(String(e))
     }
@@ -763,8 +758,9 @@ export default function App() {
       </Suspense>
     ) : null
 
-  const displayError =
-    submitError ?? (job?.status === 'error' ? (job.error ?? t('generationFailed')) : null)
+  let displayError = submitError
+  if (!displayError && connectionLost) displayError = t('lostConnection')
+  else if (!displayError && job?.status === 'error') displayError = job.error ?? t('generationFailed')
 
   let settingsError: string | null = null
   if (settingsMutation.isError) {
@@ -811,7 +807,7 @@ export default function App() {
       onArchitectureChange={handleArchitectureChange}
       onComponentChange={handleComponentChange}
       deviceInfo={health.data}
-      healthError={health.isError}
+      healthError={serverEvents.status === 'offline'}
       systemSettings={systemSettings}
       onSystemSettingsChange={handleSystemSettingsChange}
       settingsDisabled={settingsDisabled}
@@ -884,9 +880,14 @@ export default function App() {
           error: displayError,
           onDismissError: () => {
             setSubmitError(null)
-            if (job?.status === 'error') setJob(null)
+            if (job?.status === 'error' || connectionLost) {
+              setJob(null)
+              stopResume()
+              createdJobIdRef.current = null
+            }
           },
           onGenerate: generate,
+          disconnected,
           submitting,
           cancelling,
           onCancel: () => {

@@ -32,6 +32,7 @@ const zhTW: Locale = {
   auto: '自動',
 
   queued: '排隊中',
+  jobsAhead_other: '前面還有 {{count}} 個',
   loadingModel: '正在載入模型',
   generating: '生成中',
   secondsLeft: '剩餘約 {{n}} 秒',

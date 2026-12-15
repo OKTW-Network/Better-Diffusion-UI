@@ -34,6 +34,7 @@ class Job(BaseModel):
     image: store.ImageMeta | None = None
     error: str | None = None
     cancel: bool = Field(False, exclude=True)
+    owner: str | None = Field(None, exclude=True, description="Tab that submitted it; it gets the previews")
 
 
 # shortcut: jobs live in memory, are never evicted and vanish on restart; each is tiny,
@@ -42,10 +43,10 @@ jobs: dict[str, Job] = {}
 _queue: asyncio.Queue[Job] = asyncio.Queue()
 
 
-def submit(params: models.GenerateParams) -> Job:
+def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
     if params.seed is None:
         params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
-    job = Job(id=secrets.token_hex(8), params=params, total_steps=params.steps)
+    job = Job(id=secrets.token_hex(8), params=params, total_steps=params.steps, owner=owner)
     jobs[job.id] = job
     _queue.put_nowait(job)
     return job

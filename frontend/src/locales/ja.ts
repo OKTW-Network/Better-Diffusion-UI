@@ -32,6 +32,7 @@ const ja: Locale = {
   auto: '自動',
 
   queued: '待機中',
+  jobsAhead_other: '先に {{count}} 件あります',
   loadingModel: 'モデルを読み込み中',
   generating: '生成中',
   secondsLeft: '残り約 {{n}} 秒',

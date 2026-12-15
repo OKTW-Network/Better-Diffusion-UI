@@ -30,6 +30,7 @@ import {
   type ModelDownload,
   type ModelEntry,
 } from '@/api/client'
+import { replaceEntry } from '@/api/events'
 const CivitaiBrowser = lazy(() =>
   import('@/components/CivitaiBrowser').then((m) => ({ default: m.CivitaiBrowser })),
 )
@@ -136,10 +137,8 @@ export function ModelLibrary({
   const entries = library.data ?? []
   const selected = entries.find((e) => entryKey(e) === selectedKey) ?? null
 
-  const replaceEntry = (next: ModelEntry) =>
-    qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
-      list?.map((e) => (entryKey(e) === entryKey(next) ? next : e)),
-    )
+  const updateEntry = (next: ModelEntry) =>
+    qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) => replaceEntry(list, next))
 
   const q = deferredFilter.trim().toLowerCase()
   const visible = q
@@ -187,7 +186,7 @@ export function ModelLibrary({
           currentImageId={currentImageId}
           applied={appliedModelKey === selectedKey}
           onBack={() => setSelectedKey(null)}
-          onChanged={replaceEntry}
+          onChanged={updateEntry}
           onDeleted={() => {
             qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
               list?.filter((e) => entryKey(e) !== selectedKey),
@@ -356,13 +355,15 @@ function ModelDetail({
   const fileInput = useRef<HTMLInputElement>(null)
   const isLora = entry.folder.endsWith('/lora')
   const triggerWords = entry.meta.trigger_words ?? []
-  const savedTriggerWords = triggerWords.join(', ')
-  const savedDefaultPrompt = entry.meta.default_prompt || (!isLora ? savedTriggerWords : '')
-  const savedNotes = entry.meta.notes ?? ''
-  const [words, setWords] = useState(savedTriggerWords)
-  const [defaultPrompt, setDefaultPrompt] = useState(savedDefaultPrompt)
+  const savedFields = (meta: ModelEntry['meta']) => {
+    const words = (meta.trigger_words ?? []).join(', ')
+    return { words, defaultPrompt: meta.default_prompt || (!isLora ? words : ''), notes: meta.notes ?? '' }
+  }
+  const saved = savedFields(entry.meta)
+  const [words, setWords] = useState(saved.words)
+  const [defaultPrompt, setDefaultPrompt] = useState(saved.defaultPrompt)
   const [weight, setWeight] = useState(entry.meta.preferred_weight?.toString() ?? '')
-  const [notes, setNotes] = useState(savedNotes)
+  const [notes, setNotes] = useState(saved.notes)
   const [notFound, setNotFound] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const header = useQuery({
@@ -382,17 +383,28 @@ function ModelDetail({
     onSettled: () => setConfirmDelete(false),
   })
   const syncFields = (next: ModelEntry) => {
-    const nextWords = (next.meta.trigger_words ?? []).join(', ')
-    setWords(nextWords)
-    setDefaultPrompt(next.meta.default_prompt || (!isLora ? nextWords : ''))
+    const s = savedFields(next.meta)
+    setWords(s.words)
+    setDefaultPrompt(s.defaultPrompt)
     setWeight(next.meta.preferred_weight?.toString() ?? '')
-    setNotes(next.meta.notes ?? '')
+    setNotes(s.notes)
   }
   const parsedWeight = weight.trim() === '' ? null : Number(weight)
-  const dirty =
-    (isLora
-      ? words !== savedTriggerWords || parsedWeight !== (entry.meta.preferred_weight ?? null)
-      : defaultPrompt !== savedDefaultPrompt) || notes !== savedNotes
+  const editedSince = (meta: ModelEntry['meta']) => {
+    const s = savedFields(meta)
+    return (
+      (isLora
+        ? words !== s.words || parsedWeight !== (meta.preferred_weight ?? null)
+        : defaultPrompt !== s.defaultPrompt) || notes !== s.notes
+    )
+  }
+  const dirty = editedSince(entry.meta)
+  // another tab saved this model: take its values unless this form has unsaved edits
+  const [shownMeta, setShownMeta] = useState(entry.meta)
+  if (entry.meta !== shownMeta) {
+    setShownMeta(entry.meta)
+    if (!editedSince(shownMeta)) syncFields(entry)
+  }
   const save = () =>
     action.mutate(
       () =>

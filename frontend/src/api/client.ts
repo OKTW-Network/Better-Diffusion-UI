@@ -35,10 +35,14 @@ export const SAMPLING_OPTION_KEYS = [
   'skip_layer_stop',
 ] as const satisfies readonly (keyof SamplingOptions)[]
 
-export const FINAL: Job['status'][] = ['done', 'error', 'cancelled']
+/** Names this tab in its requests; /api/events messages caused by them carry it as `origin`. Not
+ * crypto.randomUUID: that needs a secure context, which plain-HTTP LAN access is not. */
+export const CLIENT_ID = Math.random().toString(36).slice(2)
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, init)
+  const headers = new Headers(init?.headers)
+  headers.set('X-Client-Id', CLIENT_ID)
+  const res = await fetch(`/api${path}`, { ...init, headers })
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   if (res.status === 204) return undefined as T
   return res.json()
@@ -74,7 +78,6 @@ export const createJob = (p: GenerateParams) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(p),
   })
-export const jobEventsUrl = (id: string) => `/api/jobs/${id}/events`
 
 const modelQuery = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
   new URLSearchParams({ folder: m.folder, name: m.name }).toString()

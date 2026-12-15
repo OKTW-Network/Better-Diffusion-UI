@@ -29,6 +29,8 @@ def test_access_log_hides_only_successful_health_checks():
     assert not logged("/api/health", 200)
     assert not logged("/api/health?x=1", 200)
     assert logged("/api/health", 500)
+    assert not logged("/api/events", 200)
+    assert logged("/api/events", 401)
     assert logged("/api/jobs", 200)
 
 

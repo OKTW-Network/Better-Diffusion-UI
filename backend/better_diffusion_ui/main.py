@@ -75,10 +75,13 @@ def rotate_log(path: Path) -> None:
         path.replace(path.with_name("previous.log"))
 
 
+QUIET_PATHS = ("/api/health", "/api/events")  # tabs reconnect to /api/events whenever they come back into view
+
+
 def skip_health_check(record: logging.LogRecord) -> bool:
-    """Drop successful /api/health polls from the access log; failures still show."""
+    """Drop successful health checks and event stream connections from the access log; failures still show."""
     args = record.args
-    return not (isinstance(args, tuple) and len(args) == 5 and args[2].split("?")[0] == "/api/health" and args[4] < 400)
+    return not (isinstance(args, tuple) and len(args) == 5 and args[2].split("?")[0] in QUIET_PATHS and args[4] < 400)
 
 
 def build_log_config() -> dict:

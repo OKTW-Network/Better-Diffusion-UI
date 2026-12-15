@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { getDownloads, identifyModel, type ModelDownload, type ModelEntry } from '@/api/client'
+import { replaceEntry } from '@/api/events'
 
 export const LIBRARY_KEY = ['model-library']
 export const DOWNLOADS_KEY = ['civitai-downloads']
@@ -8,24 +9,9 @@ const EMPTY_DOWNLOADS: ModelDownload[] = []
 
 export const entryKey = (e: Pick<ModelEntry, 'folder' | 'name'>) => `${e.folder}/${e.name}`
 
-/** Polls while a download runs; refreshes the model lists when one finishes. */
+/** Download progress arrives over /api/events, which also refreshes the model lists when one finishes. */
 export function useDownloads() {
-  const qc = useQueryClient()
-  const finished = useRef<Set<string> | null>(null)
-  const query = useQuery({
-    queryKey: DOWNLOADS_KEY,
-    queryFn: getDownloads,
-    refetchInterval: (q) => (q.state.data?.some((d) => d.status === 'queued' || d.status === 'running') ? 1000 : false),
-  })
-  useEffect(() => {
-    if (!query.data) return
-    const done = new Set(query.data.filter((d) => d.status === 'done').map((d) => d.id))
-    if (finished.current && [...done].some((id) => !finished.current?.has(id))) {
-      void qc.invalidateQueries({ queryKey: LIBRARY_KEY })
-      void qc.invalidateQueries({ queryKey: ['models'] })
-    }
-    finished.current = done
-  }, [query.data, qc])
+  const query = useQuery({ queryKey: DOWNLOADS_KEY, queryFn: getDownloads, staleTime: Infinity })
   return query.data ?? EMPTY_DOWNLOADS
 }
 
@@ -52,9 +38,7 @@ export function useIdentifyAll() {
         setError(String(err))
         break
       }
-      qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) =>
-        list?.map((x) => (entryKey(x) === entryKey(r.entry) ? r.entry : x)),
-      )
+      qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) => replaceEntry(list, r.entry))
       if (!r.found) setNotFound((n) => n + 1)
       setProgress({ done: i + 1, total: todo.length })
     }

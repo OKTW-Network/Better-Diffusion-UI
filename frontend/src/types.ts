@@ -22,6 +22,8 @@ export interface FloatingPromptBarProps {
   error: string | null
   onDismissError: () => void
   onGenerate: (assistSettings: PromptAssistSettings) => void
+  /** No live connection to the server: generating is off. */
+  disconnected: boolean
   submitting: boolean
   cancelling: boolean
   onCancel: () => void

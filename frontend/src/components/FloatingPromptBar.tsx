@@ -42,6 +42,7 @@ export function FloatingPromptBar({
   error,
   onDismissError,
   onGenerate,
+  disconnected,
   submitting,
   cancelling,
   onCancel,
@@ -67,7 +68,7 @@ export function FloatingPromptBar({
     if (assist.onKeyDown(e)) return
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      if (busy || submitting) return
+      if (busy || submitting || disconnected) return
       assist.tidy(e.currentTarget)
       onGenerate(assistSettings.settings)
     }
@@ -91,7 +92,7 @@ export function FloatingPromptBar({
       type="button"
       variant={busy ? 'destructive' : 'default'}
       onClick={busy ? onCancel : () => onGenerate(assistSettings.settings)}
-      disabled={cancelling || submitting}
+      disabled={cancelling || submitting || (!busy && disconnected)}
       aria-label={actionLabel}
       className={cn(
         'shrink-0 gap-1.5',

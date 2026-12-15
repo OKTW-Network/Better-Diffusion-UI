@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import mimetypes
 import os
@@ -14,7 +13,7 @@ from PIL.Image import DecompressionBombError, UnidentifiedImageError
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from . import auth, civitai, generation, jobs, library, models, settings, store, tags
+from . import auth, civitai, events, generation, jobs, library, models, settings, store, tags
 
 log = logging.getLogger(__name__)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -27,7 +26,7 @@ async def lifespan(_: FastAPI):
     models.ensure_model_dirs()
     if FRONTEND_DIST.is_dir():
         log.info("Serving web UI from: %s", FRONTEND_DIST)
-    tasks = [asyncio.create_task(jobs.worker()), asyncio.create_task(civitai.worker())]
+    tasks = [asyncio.create_task(t) for t in (jobs.worker(), civitai.worker(), events.broadcaster())]
     log.info("Background job worker started.")
     yield
     for task in tasks:
@@ -35,6 +34,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Better Diffusion UI", lifespan=lifespan)
+app.add_middleware(events.OriginMiddleware)
 app.add_middleware(auth.TokenMiddleware)
 
 
@@ -56,7 +56,10 @@ def get_settings() -> settings.SystemSettings:
 
 @app.put("/api/settings")
 def update_settings(body: settings.SystemSettings) -> settings.SystemSettings:
-    return settings.save(body)
+    saved = settings.save(body)
+    events.post("settings", settings=saved.model_dump(mode="json"))
+    events.invalidate("health")  # the GPU in use follows device_index
+    return saved
 
 
 @app.post("/api/gc", status_code=204)
@@ -65,9 +68,10 @@ def collect_garbage() -> None:
 
 
 def stop_work() -> None:
-    for job in jobs.jobs.values():  # running SSE streams would otherwise block uvicorn's graceful shutdown
+    for job in jobs.jobs.values():
         jobs.cancel(job)
     civitai.shutdown()
+    events.close_all()  # open event streams would otherwise block uvicorn's graceful shutdown
 
 
 # DELETE, not POST: a cross-site page cannot send it without a CORS preflight, which this app never allows
@@ -83,6 +87,13 @@ def shutdown_server(request: Request) -> None:
 @app.get("/api/models")
 def list_models() -> models.ModelsCatalog:
     return models.catalog()
+
+
+def _changed_entry(folder: str, target: Path) -> library.ModelEntry:
+    """The entry after a change, also sent to other tabs: replacing one entry beats refetching the library."""
+    entry = library.entry(folder, target)
+    events.post("model_entry", entry=entry.model_dump(mode="json"))
+    return entry
 
 
 def _model(folder: str, name: str) -> Path:
@@ -115,7 +126,7 @@ def update_model_meta(folder: str, name: str, body: library.ModelMetaUpdate) -> 
         preferred_weight=body.preferred_weight,
         notes=body.notes,
     )
-    return library.entry(folder, target)
+    return _changed_entry(folder, target)
 
 
 @app.delete("/api/models", status_code=204)
@@ -125,6 +136,7 @@ def delete_model(folder: str, name: str) -> None:
         library.delete_model(target)
     except OSError as e:
         raise HTTPException(409, f"cannot delete model: {e}") from e
+    events.invalidate("models", "model-library")
 
 
 @app.get("/api/models/cover", response_class=FileResponse)
@@ -150,7 +162,7 @@ async def set_model_cover(request: Request, folder: str, name: str, image_id: st
         await asyncio.to_thread(library.save_cover, target, data)
     except (UnidentifiedImageError, DecompressionBombError, OSError, ValueError) as e:
         raise HTTPException(400, f"not a readable image: {e}") from e
-    return library.entry(folder, target)
+    return _changed_entry(folder, target)
 
 
 @app.delete("/api/models/cover")
@@ -158,7 +170,7 @@ def delete_model_cover(folder: str, name: str) -> library.ModelEntry:
     target = _model(folder, name)
     library.remove_cover(target)
     library.update_meta(target, cover_nsfw=False)
-    return library.entry(folder, target)
+    return _changed_entry(folder, target)
 
 
 @app.post("/api/models/identify")
@@ -168,7 +180,8 @@ def identify_model(folder: str, name: str) -> civitai.IdentifyResult:
         found = civitai.identify(target)
     except civitai.CivitaiError as e:
         raise HTTPException(502, str(e)) from e
-    return civitai.IdentifyResult(found=found, entry=library.entry(folder, target))
+    entry = _changed_entry(folder, target) if found else library.entry(folder, target)
+    return civitai.IdentifyResult(found=found, entry=entry)
 
 
 @app.get("/api/civitai")
@@ -179,6 +192,7 @@ def civitai_status() -> civitai.CivitaiStatus:
 @app.put("/api/civitai/key")
 def set_civitai_key(key: Annotated[str | None, Body(embed=True)] = None) -> civitai.CivitaiStatus:
     civitai.set_api_key(key)
+    events.invalidate("civitai-status")
     return civitai.status()
 
 
@@ -243,7 +257,9 @@ def get_danbooru_tags() -> tags.TagList:
 
 @app.post("/api/tags/danbooru")
 def refresh_danbooru_tags() -> tags.TagList:
-    return _danbooru_tags(refresh=True)
+    result = _danbooru_tags(refresh=True)
+    events.invalidate("danbooru-tags")
+    return result
 
 
 @app.post("/api/jobs")
@@ -252,7 +268,7 @@ def create_job(params: models.GenerateParams) -> jobs.Job:
         models.resolve_components(params.architecture, params.components, allow_missing_defaults=True)
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
-    return jobs.submit(params)
+    return jobs.submit(params, owner=events.origin.get())
 
 
 @app.get("/api/jobs/{job_id}")
@@ -267,31 +283,18 @@ def cancel_job(job_id: str) -> jobs.Job:
     return job
 
 
-@app.get("/api/jobs/{job_id}/events", response_class=StreamingResponse)
-async def job_events(job_id: str):
-    """SSE: push the Job JSON whenever it changes; close once the job is finished.
+@app.get("/api/events", response_class=StreamingResponse)
+async def server_events(client: str | None = None, job: str | None = None):
+    """SSE, one JSON message per event: `snapshot` on connect, then `job`, `downloads`, `image_deleted`,
+    `model_entry` (one changed library entry), `settings` (the saved settings), `invalidate` (query keys to
+    refetch), `ping`, and `shutdown` before the server stops. Messages caused by a request carry its X-Client-Id as `origin`.
 
-    `preview` is only included when it changed since the last message; clients keep the previous one otherwise.
+    `client` is the tab's X-Client-Id. Previews of a job only go to the tab that submitted it, or that follows
+    it as `job` (a job submitted before a reload); a `job` message only includes `preview` when it changed,
+    and clients keep the previous one otherwise.
     """
-    job = _job(job_id)
-
-    async def stream():
-        last, sent = None, object()  # sentinel: the first message always carries the preview
-        while True:
-            final = job.status in jobs.FINAL
-            preview = job.preview
-            state = job.model_dump(mode="json", exclude={"preview"})
-            if state != last or preview != sent:
-                # steps and previews arrive separately; resending the JPEG with every step doubled the traffic
-                msg = state if preview == sent else state | {"preview": preview}
-                yield f"data: {json.dumps(msg, separators=(',', ':'), ensure_ascii=False)}\n\n"
-                last, sent = state, preview
-            if final:
-                return
-            await asyncio.sleep(0.05)
-
     return StreamingResponse(
-        stream(),
+        events.stream(client, job),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -328,6 +331,7 @@ def get_thumbnail(image_id: str):
 def delete_image(image_id: str) -> None:
     if not store.delete(image_id):
         raise HTTPException(404, "image not found")
+    events.post("image_deleted", id=image_id)
 
 
 _ENCODINGS = (("br", ".br"), ("gzip", ".gz"))

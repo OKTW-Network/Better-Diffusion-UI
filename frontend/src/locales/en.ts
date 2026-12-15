@@ -30,6 +30,8 @@ const en = {
   auto: 'Auto',
 
   queued: 'Queued',
+  jobsAhead_one: '{{count}} job ahead',
+  jobsAhead_other: '{{count}} jobs ahead',
   loadingModel: 'Loading model',
   generating: 'Generating',
   secondsLeft: '~{{n}}s left',

@@ -1,6 +1,5 @@
 import contextlib
 import inspect
-import json
 import os
 import sys
 import sysconfig
@@ -28,7 +27,6 @@ from better_diffusion_ui import (
     model_downloads,
     models,
     pipelines,
-    server,
     settings,
     store,
 )
@@ -1113,71 +1111,6 @@ def _run_sync(coro):
     finally:
         coro.close()
     raise AssertionError("coroutine suspended unexpectedly")
-
-
-def test_job_events_emits_final_status_during_yield(monkeypatch):
-    params = engine.GenerateParams(
-        architecture="sdxl",
-        components={"checkpoint": "sdxl.safetensors"},
-        prompt="cat",
-        steps=3,
-        seed=1,
-    )
-    job = jobs.Job(id="sse-race-test", params=params, status="running", step=1, total_steps=3)
-    monkeypatch.setitem(jobs.jobs, job.id, job)
-
-    async def _noop(_):
-        return None
-
-    monkeypatch.setattr(server.asyncio, "sleep", _noop)
-
-    resp = _run_sync(server.job_events(job.id))
-    it = resp.body_iterator
-
-    first = _run_sync(it.__anext__())
-    first_payload = json.loads(first.removeprefix("data: ").strip())
-    assert first_payload["status"] == "running"
-    assert first_payload["step"] == 1
-
-    # Transition to a final status while stream() is suspended at `yield`
-    job.step = 3
-    job.phase = None
-    job.status = "done"
-
-    second = _run_sync(it.__anext__())
-    second_payload = json.loads(second.removeprefix("data: ").strip())
-    assert second_payload["status"] == "done"
-    assert second_payload["step"] == 3
-
-    with pytest.raises(StopAsyncIteration):
-        _run_sync(it.__anext__())
-
-
-def test_job_events_sends_each_preview_once(monkeypatch):
-    params = engine.GenerateParams(
-        architecture="sdxl", components={"checkpoint": "sdxl.safetensors"}, prompt="cat", steps=3, seed=1
-    )
-    job = jobs.Job(id="sse-preview-test", params=params, status="running", step=1, total_steps=3, preview="data:a")
-    monkeypatch.setitem(jobs.jobs, job.id, job)
-
-    async def _noop(_):
-        return None
-
-    monkeypatch.setattr(server.asyncio, "sleep", _noop)
-    it = _run_sync(server.job_events(job.id)).body_iterator
-
-    def next_payload():
-        return json.loads(_run_sync(it.__anext__()).removeprefix("data: ").strip())
-
-    assert next_payload()["preview"] == "data:a"
-    job.step = 2  # a step without a new preview must not resend the old one
-    assert "preview" not in next_payload()
-    job.preview = "data:b"
-    assert next_payload()["preview"] == "data:b"
-    job.preview, job.status = None, "done"  # clearing it is a change too
-    final = next_payload()
-    assert final["status"] == "done"
-    assert final["preview"] is None
 
 
 def test_jobs_submit_and_worker_lifecycle(monkeypatch):

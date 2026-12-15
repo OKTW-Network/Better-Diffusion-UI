@@ -50,6 +50,7 @@ Keep `@babel/core` (and `@types/babel__core`) on Babel 7: with Babel 8, `babel-p
 - **Quantized layers** stay quantized in memory and are never mutated. LoRA applies to the dequantized weights, or to layer outputs with INT8 / FP8 Matmul. GGUF, bitsandbytes and compressed-tensors are unsupported.
 - **Krea 2** transformer weights are under Krea 2 Community License and must **not** be auto-downloaded (the HF repo is gated; a download the user starts from the Civitai browser counts as accepting the license and is allowed).
 - **Civitai**: the API key stays on the server and must not follow redirects to the storage host. Only `.safetensors` files are accepted. Downloads have their own queue, never the GPU job worker.
+- **Live updates**: each visible tab holds one `/api/events` SSE stream (`events.py`); the frontend polls nothing. Jobs and downloads are diffed by the broadcaster, but a handler that changes other data must call `events.invalidate(<query key>)` (or `events.post`) so other tabs refresh.
 - **UI text**: the backend reports progress as a `models.Phase` code plus `phase_args`, never text. Strings live in `frontend/src/locales/`, and every key is needed in every language.
 
 ## Licensing

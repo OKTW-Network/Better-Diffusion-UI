@@ -32,6 +32,7 @@ const zhCN: Locale = {
   auto: '自动',
 
   queued: '排队中',
+  jobsAhead_other: '前面还有 {{count}} 个',
   loadingModel: '正在加载模型',
   generating: '生成中',
   secondsLeft: '剩余约 {{n}} 秒',
