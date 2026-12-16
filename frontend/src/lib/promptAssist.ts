@@ -173,7 +173,7 @@ export function applySuggestion(
   const after = text.slice(end)
   let suffix = autoSpace && !after.startsWith(' ') ? ', ' : ','
   if (/^\s*[,:)\]}]/.test(after)) suffix = ''
-  const tagInsert = escapeBrackets ? tagText(tag).replace(/[()[\]]/g, '\\$&') : tagText(tag)
+  const tagInsert = escapeBrackets ? tagText(tag).replace(/[\\()[\]]/g, '\\$&') : tagText(tag)
   return { start: token.start, end, insert: tagInsert + suffix }
 }
 

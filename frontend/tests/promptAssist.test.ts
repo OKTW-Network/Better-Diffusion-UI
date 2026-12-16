@@ -42,6 +42,8 @@ describe('prompt autocomplete', () => {
     const tag = { name: 'artoria_pendragon_(fate)', category: 'character' as const }
     assert.equal(applySuggestion('arto', 4, tag, false, true).insert, 'artoria pendragon \\(fate\\),')
     assert.equal(applySuggestion('arto', 4, tag, false, false).insert, 'artoria pendragon (fate),')
+    const slash = { name: 'a\\(b)', category: 'general' as const }
+    assert.equal(applySuggestion('a', 1, slash, false, true).insert, 'a\\\\\\(b\\),')
   })
 
   it('keeps text after the cursor that is not part of the accepted tag', () => {
