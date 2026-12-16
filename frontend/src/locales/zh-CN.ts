@@ -48,7 +48,6 @@ const zhCN: Locale = {
   loadingHistory: '正在加载历史记录…',
   noHistoryYet: '暂无历史记录',
   historyEmptyHint: '生成的图片会显示在这里。',
-  pastImageParams: '历史图片的生成参数',
   deleteImageTitle: '要删除图片吗？',
   deleteImageDesc: '这会从磁盘永久删除 PNG 文件，且无法恢复。',
 

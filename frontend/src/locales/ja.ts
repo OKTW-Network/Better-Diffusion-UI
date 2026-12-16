@@ -48,7 +48,6 @@ const ja: Locale = {
   loadingHistory: '履歴を読み込み中…',
   noHistoryYet: 'まだ履歴はありません',
   historyEmptyHint: '生成した画像はここに表示されます。',
-  pastImageParams: '過去の画像の生成パラメーター',
   deleteImageTitle: '画像を削除しますか？',
   deleteImageDesc: 'PNG ファイルをディスクから完全に削除します。この操作は元に戻せません。',
 

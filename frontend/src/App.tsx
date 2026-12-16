@@ -23,7 +23,7 @@ import {
 } from '@/api/client'
 import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
 import { GenerationStage } from '@/components/GenerationStage'
-import { HistoryInspectorPanel } from '@/components/HistoryInspectorPanel'
+import { HistoryInspectorPanel, type InspectedImage } from '@/components/HistoryInspectorPanel'
 const ModelLibrary = lazy(() =>
   import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
 )
@@ -79,7 +79,7 @@ const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
 }
 
 function matchHistorySampler(
-  image: ImageMeta,
+  image: InspectedImage,
   arch: ArchitectureInfo | undefined,
 ): Pick<GenerateParams, 'sampler' | 'scheduler'> | null {
   const [sampler, scheduler] = LEGACY_SAMPLER_NAMES[image.sampler] ?? [
@@ -118,7 +118,7 @@ const RESET_SAMPLING_OPTIONS = Object.fromEntries(
   SAMPLING_OPTION_KEYS.map((k) => [k, null]),
 ) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
 
-const pickSamplingOptions = (m: ImageMeta) =>
+const pickSamplingOptions = (m: InspectedImage) =>
   Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
     GenerateParams,
     (typeof SAMPLING_OPTION_KEYS)[number]
@@ -219,7 +219,8 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSession.settingsTab)
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none')
   const [navSection, setNavSection] = useState<NavSection | null>('history')
-  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [historyInspectorOpen, setHistoryInspectorOpen] = useState(true)
+  const [liveInspectorOpen, setLiveInspectorOpen] = useState(false)
   const [mobileToast, setMobileToast] = useState<string | null>(null)
   const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
 
@@ -249,9 +250,6 @@ export default function App() {
         const fallback = nextList[idx] ?? nextList[idx - 1]
         return fallback ? fallback.id : null
       })
-      if (nextList.length === 0) {
-        setMobilePanel((p) => (p === 'inspector' ? 'none' : p))
-      }
     },
     onError: (err) => {
       setSubmitError(String(err))
@@ -520,7 +518,7 @@ export default function App() {
     triggerFeedback(feedbackKey)
   }
 
-  function applyModel(m: ImageMeta) {
+  function applyModel(m: InspectedImage) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     if (!targetArch) return
     setGenParams((p) => {
@@ -550,7 +548,7 @@ export default function App() {
     triggerFeedback('size')
   }
 
-  function applyAll(m: ImageMeta) {
+  function applyAll(m: InspectedImage) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     const sampling = matchHistorySampler(m, targetArch)
     setGenParams((p) => ({
@@ -592,7 +590,7 @@ export default function App() {
     // its first messages (state, previews) may have arrived before this response
     const known = serverEvents.knownJob(created.id)
     setJob(known ? mergeJob(created, known) : created)
-    if (known?.status === 'done' && known.image) setActiveImage(known.image)
+    setActiveImage(known?.status === 'done' && known.image ? known.image : null)
   }
 
   async function generate(assistSettings: PromptAssistSettings) {
@@ -824,25 +822,35 @@ export default function App() {
   )
 
   const activeSummary = `${activeArch?.label ?? genParams.architecture} · ${genParams.width}×${genParams.height}`
+  const stageImage = selectedHistory ?? activeImage
+  const inspectorOpen = selectedHistory ? historyInspectorOpen : liveInspectorOpen
+  const setInspectorOpen = selectedHistory ? setHistoryInspectorOpen : setLiveInspectorOpen
+  let inspected: InspectedImage | null = stageImage
+  if (busy && !selectedHistory) {
+    const p = job.params
+    const fallbacks = { components: p.components ?? {}, loras: p.loras ?? [] }
+    inspected = { ...p, ...fallbacks, seed: p.seed ?? '', sampler: p.sampler ?? '' }
+  }
+  if (mobilePanel === 'inspector' && !inspected) setMobilePanel('none')
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground desktop:flex-row">
       {isDesktop && navSidebar}
 
       <GenerationStage
-        image={selectedHistory ?? activeImage}
+        image={stageImage}
         isHistory={selectedHistory !== null}
         busy={busy}
         job={job}
         activeSummary={activeSummary}
         inspector={
           isDesktop &&
-          selectedHistory &&
+          inspected &&
           inspectorOpen && (
             <HistoryInspectorPanel
-              image={selectedHistory}
+              image={inspected}
               recentlyApplied={recentlyApplied}
-              applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+              applicableSampler={matchHistorySampler(inspected, activeArch)}
               optionDefaults={activeArch?.defaults}
               onApplyFields={applyFields}
               onApplyModel={applyModel}
@@ -925,20 +933,20 @@ export default function App() {
           </Sheet>
 
           <Sheet
-            open={mobilePanel === 'inspector' && selectedHistory !== null}
+            open={mobilePanel === 'inspector' && inspected !== null}
             onOpenChange={closeMobilePanel}
           >
             <SheetContent
               side="left"
               showCloseButton={false}
-              aria-label={t('pastImageParams')}
+              aria-label={t('parameters')}
               className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
             >
-              {selectedHistory && (
+              {inspected && (
                 <HistoryInspectorPanel
-                  image={selectedHistory}
+                  image={inspected}
                   recentlyApplied={recentlyApplied}
-                  applicableSampler={matchHistorySampler(selectedHistory, activeArch)}
+                  applicableSampler={matchHistorySampler(inspected, activeArch)}
                   optionDefaults={activeArch?.defaults}
                   onApplyFields={applyFields}
                   onApplyModel={applyModel}

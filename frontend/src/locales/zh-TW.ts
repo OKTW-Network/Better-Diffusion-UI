@@ -48,7 +48,6 @@ const zhTW: Locale = {
   loadingHistory: '正在載入歷史紀錄…',
   noHistoryYet: '尚無歷史紀錄',
   historyEmptyHint: '生成的圖片會顯示在這裡。',
-  pastImageParams: '過往圖片的生成參數',
   deleteImageTitle: '要刪除圖片嗎？',
   deleteImageDesc: '這會從磁碟永久刪除 PNG 檔案，且無法復原。',
 

@@ -23,15 +23,18 @@ const OPTION_LABELS = {
   skip_layer_stop: 'skipEnd',
 } as const satisfies Record<(typeof SAMPLING_OPTION_KEYS)[number], string>
 
+export type InspectedImage = Omit<ImageMeta, 'id' | 'model' | 'duration_sec' | 'created_at'> &
+  Partial<Pick<ImageMeta, 'duration_sec' | 'created_at'>>
+
 interface HistoryInspectorPanelProps {
-  image: ImageMeta
+  image: InspectedImage
   recentlyApplied: string | null
   applicableSampler?: Pick<GenerateParams, 'sampler' | 'scheduler'> | null
   optionDefaults?: SamplingOptions
   onApplyFields: (patch: Partial<GenerateParams>, feedbackKey: string) => void
-  onApplyModel: (image: ImageMeta) => void
+  onApplyModel: (image: InspectedImage) => void
   onApplySize: (width: number, height: number) => void
-  onApplyAll: (image: ImageMeta) => void
+  onApplyAll: (image: InspectedImage) => void
   onClose?: () => void
   className?: string
 }
@@ -109,7 +112,7 @@ export function HistoryInspectorPanel({
 
   return (
     <aside
-      aria-label={t('pastImageParams')}
+      aria-label={t('parameters')}
       className={cn(
         'flex h-full min-h-0 w-64 shrink-0 flex-col border-r bg-card/60 xl:w-72',
         className,
@@ -281,26 +284,32 @@ export function HistoryInspectorPanel({
           <p className="font-mono text-xs tabular-nums">{image.seed}</p>
         </ParamCard>
 
-        <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
-          {!applicableSampler && (
-            <div className="flex items-center justify-between gap-2">
-              <span>{t('sampler')}</span>
-              <span className="truncate font-mono text-[11px] text-foreground/80">
-                {samplerLabel}
-              </span>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-2">
-            <span>{t('duration')}</span>
-            <span className="tabular-nums text-foreground/80">{image.duration_sec}s</span>
+        {(!applicableSampler || image.created_at) && (
+          <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
+            {!applicableSampler && (
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('sampler')}</span>
+                <span className="truncate font-mono text-[11px] text-foreground/80">
+                  {samplerLabel}
+                </span>
+              </div>
+            )}
+            {image.created_at && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span>{t('duration')}</span>
+                  <span className="tabular-nums text-foreground/80">{image.duration_sec}s</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>{t('created')}</span>
+                  <span className="tabular-nums text-foreground/80">
+                    {new Date(image.created_at).toLocaleString(i18n.language)}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>{t('created')}</span>
-            <span className="tabular-nums text-foreground/80">
-              {new Date(image.created_at).toLocaleString(i18n.language)}
-            </span>
-          </div>
-        </div>
+        )}
       </div>
     </aside>
   )

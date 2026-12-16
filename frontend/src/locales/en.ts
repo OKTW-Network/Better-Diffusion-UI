@@ -47,7 +47,6 @@ const en = {
   loadingHistory: 'Loading history…',
   noHistoryYet: 'No history yet',
   historyEmptyHint: 'Generated images will appear here.',
-  pastImageParams: 'Past image generation parameters',
   deleteImageTitle: 'Delete image?',
   deleteImageDesc: 'This will permanently delete the PNG file from disk. This action cannot be undone.',
 
