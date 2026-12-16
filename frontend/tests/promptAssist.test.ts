@@ -16,7 +16,7 @@ const allOn: PromptAssistSettings = {
 }
 
 function accept(text: string, cursor: number, name = 'long_hair') {
-  const r = applySuggestion(text, cursor, { name, category: 'general' }, true)
+  const r = applySuggestion(text, cursor, { name, category: 'general' }, true, false)
   return text.slice(0, r.start) + r.insert + text.slice(r.end)
 }
 
@@ -29,13 +29,19 @@ describe('prompt autocomplete', () => {
 
   it('replaces the whole token and adds a comma only when none follows', () => {
     const tag = { name: 'long_hair', category: 'general' as const }
-    assert.deepEqual(applySuggestion('1girl, lo', 9, tag, true), { start: 7, end: 9, insert: 'long hair, ' })
-    assert.deepEqual(applySuggestion('lo hai, x', 2, tag, false), { start: 0, end: 6, insert: 'long hair' })
-    assert.deepEqual(applySuggestion('lo', 2, { name: 'score_9', category: 'quality' }, false), {
+    assert.deepEqual(applySuggestion('1girl, lo', 9, tag, true, false), { start: 7, end: 9, insert: 'long hair, ' })
+    assert.deepEqual(applySuggestion('lo hai, x', 2, tag, false, false), { start: 0, end: 6, insert: 'long hair' })
+    assert.deepEqual(applySuggestion('lo', 2, { name: 'score_9', category: 'quality' }, false, false), {
       start: 0,
       end: 2,
       insert: 'score_9,',
     })
+  })
+
+  it('escapes brackets in tags only under A1111 prompt syntax', () => {
+    const tag = { name: 'artoria_pendragon_(fate)', category: 'character' as const }
+    assert.equal(applySuggestion('arto', 4, tag, false, true).insert, 'artoria pendragon \\(fate\\),')
+    assert.equal(applySuggestion('arto', 4, tag, false, false).insert, 'artoria pendragon (fate),')
   })
 
   it('keeps text after the cursor that is not part of the accepted tag', () => {

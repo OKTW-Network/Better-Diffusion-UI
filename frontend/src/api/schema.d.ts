@@ -686,6 +686,11 @@ export interface components {
             /** Cfg Rescale */
             cfg_rescale?: number | null;
             /**
+             * A1111 Prompt
+             * @description Parse A1111 prompt weights (text:1.2), (), [] and BREAK
+             */
+            a1111_prompt?: boolean | null;
+            /**
              * Skip Layers
              * @description DiT blocks skipped in the negative CFG branch
              */
@@ -816,6 +821,11 @@ export interface components {
             prediction?: ("auto" | "epsilon" | "v_prediction") | null;
             /** Cfg Rescale */
             cfg_rescale?: number | null;
+            /**
+             * A1111 Prompt
+             * @description Parse A1111 prompt weights (text:1.2), (), [] and BREAK
+             */
+            a1111_prompt?: boolean | null;
             /**
              * Skip Layers
              * @description DiT blocks skipped in the negative CFG branch
@@ -1039,6 +1049,11 @@ export interface components {
             prediction?: ("auto" | "epsilon" | "v_prediction") | null;
             /** Cfg Rescale */
             cfg_rescale?: number | null;
+            /**
+             * A1111 Prompt
+             * @description Parse A1111 prompt weights (text:1.2), (), [] and BREAK
+             */
+            a1111_prompt?: boolean | null;
             /**
              * Skip Layers
              * @description DiT blocks skipped in the negative CFG branch

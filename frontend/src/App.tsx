@@ -132,6 +132,7 @@ function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
     sampler: arch.default_sampler ?? null,
     scheduler: null,
     ...RESET_SAMPLING_OPTIONS,
+    a1111_prompt: p.a1111_prompt,
     width: clampDimension(p.width, arch.dimension_multiple),
     height: clampDimension(p.height, arch.dimension_multiple),
   }
@@ -869,6 +870,11 @@ export default function App() {
           negativeOffReason: ignoresNegativePrompt(genParams.architecture, genParams.cfg)
             ? t('negativeNoEffect', { cfg: genParams.cfg })
             : null,
+          a1111Prompt:
+            activeArch?.defaults?.a1111_prompt == null
+              ? null
+              : (genParams.a1111_prompt ?? activeArch.defaults.a1111_prompt),
+          onA1111PromptChange: (on) => setGenParams((p) => ({ ...p, a1111_prompt: on })),
           mode: promptMode,
           onModeChange: setPromptMode,
           showNegative,

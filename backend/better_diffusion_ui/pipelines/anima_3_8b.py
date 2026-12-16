@@ -17,13 +17,12 @@ from diffusers import CosmosTransformer3DModel
 from diffusers.models import AnimaTextConditioner
 from diffusers.models.condition_embedders.condition_embedder_anima import AnimaTextConditionerAttention
 from diffusers.modular_pipelines import PipelineState
-from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioningStep
 from diffusers.modular_pipelines.anima.denoise import AnimaLoopBeforeDenoiser
 from PIL import Image
 from torch import nn
 from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
-from .. import models
+from .. import models, prompt_syntax
 from . import anima, common, quant
 
 QWEN35_LAYERS = (7, 15, 23, 31)
@@ -163,6 +162,12 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
         return slot
 
     def condition(self, prompt: dict[str, Any], timesteps: torch.Tensor) -> torch.Tensor:
+        context = self._condition(prompt, timesteps)
+        if (weights := prompt.get("weights")) is not None:
+            anima.scale_tokens(context, weights)
+        return context
+
+    def _condition(self, prompt: dict[str, Any], timesteps: torch.Tensor) -> torch.Tensor:
         adapter, conn = self.llm_adapter, self.anima_v2_connector
         anchor = conn.quality_anchor
         dtype = adapter.embed.weight.dtype
@@ -244,11 +249,15 @@ class PromptSlot(nn.Module):
         raise ValueError("LoRAs that train the text adapter (llm_adapter) are not supported for Anima 3.8B")
 
 
-class _BindSemanticStep(AnimaTextConditioningStep):
+class _BindSemanticStep(anima._T5WeightsStep):
     """Pairs the positive prompt with its Qwen3.5 states by output name, whatever order diffusers runs them in.
 
     The negative prompt keeps native Anima conditioning, as in the reference ComfyUI workflow.
     """
+
+    def scale(self, components: Any, embeds: torch.Tensor, weights: torch.Tensor) -> None:
+        for index in embeds[:, 0, 0].long().tolist():  # embeds holds prompt indices; condition() applies the weights
+            components.transformer.prompts[index]["weights"] = weights
 
     def __call__(self, components: Any, state: PipelineState) -> tuple[Any, PipelineState]:
         components, state = super().__call__(components, state)
@@ -324,9 +333,15 @@ class Anima38Runner(anima.AnimaRunner):
     """AnimaRunner plus the Qwen3.5 encoder, which the Anima pipeline has no component slot for."""
 
     def __init__(
-        self, pipe: Any, device: str, offload_hooks: list[Any], text_encoder_2: Qwen3_5TextModel, tokenizer: Any
+        self,
+        pipe: Any,
+        device: str,
+        offload_hooks: list[Any],
+        text_encoder_2: Qwen3_5TextModel,
+        tokenizer: Any,
+        t5_step: anima._T5WeightsStep,
     ) -> None:
-        super().__init__(pipe, device, offload_hooks)
+        super().__init__(pipe, device, offload_hooks, t5_step)
         self.text_encoder_2 = text_encoder_2
         self.tokenizer = tokenizer
 
@@ -338,7 +353,8 @@ class Anima38Runner(anima.AnimaRunner):
         try:
             try:
                 with torch.inference_mode():
-                    transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, p.prompt, self.device)
+                    prompt = prompt_syntax.plain_text(prompt_syntax.chunks_of(p.prompt, p.a1111_prompt))
+                    transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, prompt, self.device)
             except BaseException:
                 for hook in self._offload_hooks:
                     hook.offload()
@@ -388,8 +404,9 @@ def load(
         PromptSlot(transformer),
         {"text_encoder_2": text_encoder_2},
     )
+    t5_step = _BindSemanticStep()
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
-        core.sub_blocks["text_conditioning"] = _BindSemanticStep()
+        core.sub_blocks["text_conditioning"] = t5_step
         core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
     tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder_2")
-    return Anima38Runner(pipe, device, hooks, text_encoder_2, tokenizer)
+    return Anima38Runner(pipe, device, hooks, text_encoder_2, tokenizer, t5_step)

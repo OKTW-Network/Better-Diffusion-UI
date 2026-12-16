@@ -28,6 +28,7 @@ export const SAMPLING_OPTION_KEYS = [
   'clip_skip',
   'prediction',
   'cfg_rescale',
+  'a1111_prompt',
   'skip_layers',
   'slg_layers',
   'slg_scale',

@@ -51,7 +51,7 @@ function insert(el: HTMLTextAreaElement, start: number, end: number, text: strin
 }
 
 /** Autocomplete and comma spacing for one textarea; spread `textareaProps` on it and render `popup` near it. */
-export function usePromptAssist({ settings, danbooru }: AssistSettings) {
+export function usePromptAssist({ settings, danbooru }: AssistSettings, escapeBrackets: boolean) {
   const [open, setOpen] = useState<{
     el: HTMLTextAreaElement
     items: Suggestion[]
@@ -85,7 +85,7 @@ export function usePromptAssist({ settings, danbooru }: AssistSettings) {
   const accept = (tag: Suggestion) => {
     if (!open) return
     const { el } = open
-    const r = applySuggestion(el.value, el.selectionStart, tag, settings.autoSpaceAfterComma)
+    const r = applySuggestion(el.value, el.selectionStart, tag, settings.autoSpaceAfterComma, escapeBrackets)
     insertTag(el, r.start, r.end, r.insert)
     setOpen(null)
   }

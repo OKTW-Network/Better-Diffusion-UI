@@ -11,6 +11,9 @@ export interface FloatingPromptBarProps {
   onPromptChange: (v: string) => void
   onNegativePromptChange: (v: string) => void
   negativeOffReason: string | null
+  /** null when the architecture cannot parse A1111 prompt syntax */
+  a1111Prompt: boolean | null
+  onA1111PromptChange: (on: boolean) => void
   mode: PromptMode
   onModeChange: (m: PromptMode) => void
   showNegative: boolean

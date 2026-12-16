@@ -1,6 +1,7 @@
 import contextlib
 import inspect
 import os
+import re
 import sys
 import sysconfig
 import threading
@@ -27,6 +28,7 @@ from better_diffusion_ui import (
     model_downloads,
     models,
     pipelines,
+    prompt_syntax,
     settings,
     store,
 )
@@ -187,6 +189,51 @@ def test_anima_transformer_avoids_rotary_cat_on_xpu(monkeypatch):
     assert torch.equal(actual, expected)
 
 
+class FakeT5Tokenizer:
+    def __call__(self, text, **_kwargs):
+        words = list(re.finditer(r"\S+", text))
+        return SimpleNamespace(
+            input_ids=[int(m[0]) for m in words] + [1],
+            offset_mapping=[m.span() for m in words] + [(0, 0)],
+        )
+
+
+def test_anima_a1111_prompt_weights_t5_tokens_only():
+    from diffusers.models import AnimaTextConditioner
+    from diffusers.modular_pipelines import PipelineState
+
+    torch.manual_seed(0)
+    conditioner = AnimaTextConditioner(
+        source_dim=8, target_dim=8, model_dim=8, num_layers=1, num_attention_heads=2, target_vocab_size=16
+    ).eval()
+    step = anima._T5WeightsStep()
+    components = SimpleNamespace(
+        text_conditioner=conditioner, transformer=SimpleNamespace(dtype=torch.float32), _execution_device="cpu"
+    )
+
+    def condition(t5_ids):
+        state = PipelineState()
+        for name, value in {
+            "qwen_prompt_embeds": torch.randn(1, 3, 8, generator=torch.Generator().manual_seed(1)),
+            "qwen_attention_mask": torch.ones(1, 3),
+            "t5_input_ids": torch.tensor([t5_ids]),
+            "t5_attention_mask": torch.ones(1, len(t5_ids)),
+        }.items():
+            state.set(name, value)
+        with torch.no_grad():
+            return step(components, state)[1].get("prompt_embeds")
+
+    assert anima.t5_weighted_ids(FakeT5Tokenizer(), prompt_syntax.parse("2 3")) is None
+    ids, weights = anima.t5_weighted_ids(FakeT5Tokenizer(), prompt_syntax.parse("5 BREAK 6 [7] (8:3)"))
+    assert ids.tolist() == [[5, 6, 7, 8, 1]]
+    torch.testing.assert_close(weights, torch.tensor([1.0, 1.0, 1 / 1.1, 3.0, 1.0]))
+    step.weighted = {"": anima.t5_weighted_ids(FakeT5Tokenizer(), prompt_syntax.parse("2 (3:2) 4"))}
+    weighted = condition([9])  # replaced by the weighted ids
+    step.weighted = {}
+    plain = condition([2, 3, 4, 1])
+    torch.testing.assert_close(weighted[0, :4], plain[0, :4] * torch.tensor([1.0, 2.0, 1.0, 1.0])[:, None])
+
+
 def test_anima_offload_and_runner_cleanup():
     class CompositeModule(torch.nn.Sequential):
         @property
@@ -223,12 +270,14 @@ def test_anima_offload_and_runner_cleanup():
     class DummyAnimaPipe:
         def __init__(self):
             self.scheduler = _DummyScheduler()
+            self.t5_tokenizer = FakeT5Tokenizer()
 
         def update_components(self, **kwargs):
             self.sampler_scheduler = kwargs["scheduler"]
 
         def __call__(self, **kwargs):
             self.generator = kwargs["generator"]
+            self.prompts = kwargs["prompt"], kwargs["negative_prompt"]
             latents = torch.zeros(1)
             for i in range(kwargs["num_inference_steps"]):
                 latents = self.scheduler.step(latents, i, latents, return_dict=False)[0]
@@ -243,7 +292,8 @@ def test_anima_offload_and_runner_cleanup():
 
     fake_hooks = [FakeHook(), FakeHook()]
     dummy = DummyAnimaPipe()
-    runner = anima.AnimaRunner(dummy, "cpu", offload_hooks=fake_hooks)
+    t5_step = anima._T5WeightsStep()
+    runner = anima.AnimaRunner(dummy, "cpu", fake_hooks, t5_step)
     params = engine.GenerateParams(
         architecture="anima",
         components={
@@ -260,9 +310,16 @@ def test_anima_offload_and_runner_cleanup():
     # a separately seeded step generator replays the initial latent noise on the first ancestral step
     assert dummy.sampler_scheduler.generator is dummy.generator
 
+    weighted = params.model_copy(update={"prompt": "(2:1.5) 3", "negative_prompt": "[4]", "a1111_prompt": True})
+    runner.generate(weighted, on_step=lambda _: None, cancelled=lambda: False)
+    assert dummy.prompts == ("2 3", "4")  # Qwen3 never sees the syntax
+    assert t5_step.weighted.keys() == {"", "negative_"}
+    runner.generate(params.model_copy(update={"prompt": "2 3"}), on_step=lambda _: None, cancelled=lambda: False)
+    assert t5_step.weighted == {}  # the last job's T5 weights don't leak into the next
+
     with pytest.raises(InterruptedError):
         runner.generate(params, on_step=lambda _: None, cancelled=lambda: True)
-    assert [h.offloads for h in fake_hooks] == [2, 2]
+    assert [h.offloads for h in fake_hooks] == [4, 4]
 
 
 def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
@@ -782,6 +839,21 @@ def test_sdxl_chunked_prompts():
     # 6. do_cfg=False omits negative embeddings
     out_no_cfg = sdxl._encode_chunked_prompts(pipe, long_prompt, short_text, do_cfg=False)
     assert set(out_no_cfg.keys()) == {"prompt_embeds", "pooled_prompt_embeds"}
+
+
+def test_sdxl_a1111_prompt_weights_and_break():
+    pipe = _make_tiny_sdxl_pipe()
+    plain = sdxl._encode_chunked_prompts(pipe, "1 2 3", "", do_cfg=False)["prompt_embeds"]
+    weighted = sdxl._encode_chunked_prompts(pipe, "1 (2:1.5) 3", "", do_cfg=False, a1111_prompt=True)
+    scale = torch.ones(77, 1)
+    scale[2] = 1.5  # tokens: BOS 1 2 3 EOS
+    torch.testing.assert_close(weighted["prompt_embeds"], plain * scale)
+
+    ids: list[torch.Tensor] = []
+    pipe.text_encoder.register_forward_pre_hook(lambda _m, args: ids.append(args[0]))
+    out = sdxl._encode_chunked_prompts(pipe, "1 BREAK 2", "", do_cfg=False, a1111_prompt=True)
+    assert out["prompt_embeds"].shape == (1, 154, 40)
+    assert ids[0][:, :3].tolist() == [[61, 1, 62], [61, 2, 62]]
 
 
 def test_sdxl_clip_skip_selects_layer():

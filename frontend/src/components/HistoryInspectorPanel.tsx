@@ -15,6 +15,7 @@ const OPTION_LABELS = {
   clip_skip: 'clipSkip',
   prediction: 'prediction',
   cfg_rescale: 'cfgRescale',
+  a1111_prompt: 'a1111Prompt',
   skip_layers: 'skipLayers',
   slg_layers: 'slgLayers',
   slg_scale: 'slgScale',
@@ -100,6 +101,11 @@ export function HistoryInspectorPanel({
   })
   const isApplicable = (k: keyof SamplingOptions) => optionDefaults?.[k] != null
   const applicableOptions = optionEntries.filter(([k]) => isApplicable(k))
+  const optionText = (v: (typeof optionEntries)[number][1]) => {
+    if (Array.isArray(v)) return v.join(', ') || t('none')
+    if (typeof v === 'boolean') return t(v ? 'on' : 'off')
+    return String(v)
+  }
 
   return (
     <aside
@@ -243,7 +249,7 @@ export function HistoryInspectorPanel({
                 >
                   <span className="text-muted-foreground">{t(OPTION_LABELS[k])}</span>
                   <span className="font-medium tabular-nums">
-                    {Array.isArray(v) ? v.join(', ') || t('none') : String(v)}
+                    {optionText(v)}
                   </span>
                 </div>
               ))}

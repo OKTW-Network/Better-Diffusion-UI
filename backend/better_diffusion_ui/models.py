@@ -161,6 +161,7 @@ class SamplingOptions(BaseModel):
         None, description="auto detects v-prediction from the checkpoint"
     )
     cfg_rescale: float | None = Field(None, ge=0, le=1)
+    a1111_prompt: bool | None = Field(None, description="Parse A1111 prompt weights (text:1.2), (), [] and BREAK")
     skip_layers: list[NonNegativeInt] | None = Field(None, description="DiT blocks skipped in the negative CFG branch")
     slg_layers: list[NonNegativeInt] | None = Field(None, description="Skip Layer Guidance blocks")
     slg_scale: float | None = Field(None, ge=0, le=10)
@@ -523,7 +524,7 @@ def _slot(
     )
 
 
-_SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0)
+_SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0, a1111_prompt=False)
 
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
@@ -582,7 +583,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(SHIFTED_FLOW_SAMPLERS),
         default_sampler="ER SDE",
         schedulers=SHIFTED_FLOW_SAMPLERS,
-        defaults=SamplingOptions(shift=3.0),
+        defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
     ),
     "anima_3_8b": ArchitectureInfo(
         id="anima_3_8b",
@@ -601,7 +602,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(ANIMA_3_8B_SAMPLERS),
         default_sampler="RES Multistep",
         schedulers=ANIMA_3_8B_SAMPLERS,
-        defaults=SamplingOptions(shift=3.0),
+        defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
     ),
     "moss_image": ArchitectureInfo(
         id="moss_image",

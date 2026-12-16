@@ -54,6 +54,12 @@ def test_anima_v2_context_runs_positive_and_negative_conditioning() -> None:
     assert not torch.equal(out_t1[0], out_t2[0])  # timestep-dependent semantic resampler
     assert torch.equal(out_t1[1], out_t2[1])  # negative keeps native timestep-free conditioning
 
+    transformer.prompts[int(neg_idx[0, 0, 0])]["weights"] = torch.tensor([2.0])
+    with torch.inference_mode():
+        weighted = transformer.context(torch.tensor([0.2, 0.2]), torch.cat([pos_idx, neg_idx]))
+    torch.testing.assert_close(weighted[1], out_t1[1] * torch.tensor([2.0, 1.0, 1.0, 1.0])[:, None])
+    torch.testing.assert_close(weighted[0], out_t1[0])
+
 
 def test_exact_timestep_step_preserves_fp32_precision(monkeypatch) -> None:
     monkeypatch.setattr(
@@ -82,8 +88,14 @@ def test_anima_38_runner_offloads_hooks_if_semantic_encoding_fails(monkeypatch) 
 
     transformer = SimpleNamespace(prompts=["stale"], semantic=["stale"])
     pipe = SimpleNamespace(transformer=transformer)
-    runner = anima_3_8b.Anima38Runner(pipe, "cpu", [FakeHook()], text_encoder_2=None, tokenizer=None)
-    monkeypatch.setattr(anima_3_8b, "encode_semantic", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("oom")))
+    runner = anima_3_8b.Anima38Runner(pipe, "cpu", [FakeHook()], None, None, anima_3_8b._BindSemanticStep())
+    encoded = []
+
+    def encode_semantic(_encoder, _tokenizer, text, _device):
+        encoded.append(text)
+        raise RuntimeError("oom")
+
+    monkeypatch.setattr(anima_3_8b, "encode_semantic", encode_semantic)
     params = engine.GenerateParams(
         architecture="anima_3_8b",
         components={
@@ -92,11 +104,13 @@ def test_anima_38_runner_offloads_hooks_if_semantic_encoding_fails(monkeypatch) 
             "text_encoder_2": "c.safetensors",
             "vae": "d.safetensors",
         },
-        prompt="cat",
+        prompt="(cat:1.2) [hat]",
+        a1111_prompt=True,
     )
 
     with pytest.raises(RuntimeError, match="oom"):
         runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)
 
+    assert encoded == ["cat hat"]  # Qwen3.5 never sees the syntax
     assert offloads == 1
     assert transformer.prompts == [] and transformer.semantic == []

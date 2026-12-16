@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch'
 import type { AssistSettings } from '@/components/usePromptAssist'
 import { DANBOORU_KEY, TAG_CATEGORIES, tagText, type Suggestion, type TagCategory } from '@/lib/promptAssist'
 import { cn } from '@/lib/utils'
+import type { FloatingPromptBarProps } from '@/types'
 
 const CATEGORY_COLORS: Record<TagCategory, string> = {
   quality: 'text-pink-600 dark:text-pink-400',
@@ -105,7 +106,13 @@ export function SuggestionList({
   )
 }
 
-export function PromptAssistMenu({ settings, setSettings, danbooruQuery }: AssistSettings) {
+export function PromptAssistMenu({
+  settings,
+  setSettings,
+  danbooruQuery,
+  a1111Prompt,
+  onA1111PromptChange,
+}: AssistSettings & Pick<FloatingPromptBarProps, 'a1111Prompt' | 'onA1111PromptChange'>) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const refresh = useMutation({
@@ -144,6 +151,14 @@ export function PromptAssistMenu({ settings, setSettings, danbooruQuery }: Assis
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="isolate z-[60]">
           <Popover.Popup className="flex w-72 flex-col gap-3 rounded-xl bg-popover p-3 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none duration-100 origin-(--transform-origin) data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 desktop:text-xs">
+            {a1111Prompt != null && (
+              <SwitchRow
+                id="prompt-assist-a1111"
+                label={t('a1111Prompt')}
+                checked={a1111Prompt}
+                onChange={onA1111PromptChange}
+              />
+            )}
             <SwitchRow
               id="prompt-assist-comma-space"
               label={t('autoSpaceAfterComma')}

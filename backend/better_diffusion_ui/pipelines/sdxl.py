@@ -48,7 +48,7 @@ from transformers import (
     CLIPTokenizer,
 )
 
-from .. import models, settings
+from .. import models, prompt_syntax, settings
 from . import common, lora
 from .schedulers import (
     AsyncUniPCMultistepScheduler,
@@ -203,27 +203,39 @@ def _load_unet(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> UNet2DCon
     return common.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
 
 
-def _chunk_count(token_len: int, max_len: int) -> int:
-    chunk_size = max_len - 2
-    return max(1, (token_len + chunk_size - 1) // chunk_size)
+_TokenChunk = tuple[list[int], list[float]]
 
 
-def _chunk_token_ids(
-    token_ids: list[int],
-    num_chunks: int,
-    max_len: int,
-    bos_id: int,
-    eos_id: int,
-    pad_id: int,
-) -> torch.Tensor:
-    chunk_size = max_len - 2
-    chunks: list[list[int]] = []
-    for i in range(num_chunks):
-        body = token_ids[i * chunk_size : (i + 1) * chunk_size]
-        chunk = [bos_id, *body, eos_id]
-        chunk.extend([pad_id] * (max_len - len(chunk)))
-        chunks.append(chunk)
-    return torch.tensor(chunks, dtype=torch.long)
+def _tokenize_chunks(tok: Any, chunks: list[prompt_syntax.Chunk]) -> list[_TokenChunk]:
+    """Token ids and weights of each CLIP chunk body; a BREAK chunk starts a new CLIP chunk."""
+    size = tok.model_max_length - 2
+    out: list[_TokenChunk] = []
+    for chunk in chunks:
+        ids: list[int] = []
+        weights: list[float] = []
+        for text, weight in chunk:
+            piece = tok(text, add_special_tokens=False, truncation=False, verbose=False)["input_ids"]
+            ids += piece
+            weights += [weight] * len(piece)
+        out += [(ids[i : i + size], weights[i : i + size]) for i in range(0, len(ids), size)]
+    return out or [([], [])]
+
+
+def _chunk_tensors(
+    chunks: list[_TokenChunk], num_chunks: int, max_len: int, bos_id: int, eos_id: int, pad_id: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    ids: list[list[int]] = []
+    weights: list[list[float]] = []
+    for body, body_weights in chunks + [([], [])] * (num_chunks - len(chunks)):
+        pad = max_len - len(body) - 2
+        ids.append([bos_id, *body, eos_id, *[pad_id] * pad])
+        weights.append([1.0, *body_weights, *[1.0] * (pad + 1)])
+    return torch.tensor(ids, dtype=torch.long), torch.tensor(weights)
+
+
+def _apply_weights(embeds: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+    """Scale each token's embedding by its weight."""
+    return embeds * weights.reshape(1, -1, 1).to(embeds)
 
 
 def _encode_chunked_prompts(
@@ -233,6 +245,7 @@ def _encode_chunked_prompts(
     *,
     do_cfg: bool,
     clip_skip: int = 2,
+    a1111_prompt: bool | None = False,
 ) -> dict[str, torch.Tensor]:
     """Encode positive/negative SDXL prompts in 77-token CLIP chunks without truncation.
 
@@ -243,19 +256,12 @@ def _encode_chunked_prompts(
     zero_neg = do_cfg and not negative_prompt and force_zeros
     encode_neg = do_cfg and not zero_neg
 
-    def ids_of(tok: Any, text: str) -> list[int]:
-        return list(tok(text, add_special_tokens=False, truncation=False, verbose=False)["input_ids"])
-
     pairs = ((pipe.tokenizer, pipe.text_encoder), (pipe.tokenizer_2, pipe.text_encoder_2))
-    pos_tokens = [ids_of(tok, prompt) for tok, _ in pairs]
-    neg_tokens = [ids_of(tok, negative_prompt) for tok, _ in pairs] if encode_neg else []
-
-    token_groups = (pos_tokens, neg_tokens) if encode_neg else (pos_tokens,)
-    num_chunks = max(
-        _chunk_count(len(ids), tok.model_max_length)
-        for group in token_groups
-        for (tok, _), ids in zip(pairs, group, strict=True)
-    )
+    pos_chunks = prompt_syntax.chunks_of(prompt, a1111_prompt)
+    neg_chunks = prompt_syntax.chunks_of(negative_prompt, a1111_prompt)
+    pos_tokens = [_tokenize_chunks(tok, pos_chunks) for tok, _ in pairs]
+    neg_tokens = [_tokenize_chunks(tok, neg_chunks) for tok, _ in pairs] if encode_neg else []
+    num_chunks = max(len(chunks) for chunks in pos_tokens + neg_tokens)
 
     pos_embeds_list: list[torch.Tensor] = []
     neg_embeds_list: list[torch.Tensor] = []
@@ -270,9 +276,9 @@ def _encode_chunked_prompts(
             eos_id = tok.eos_token_id
             pad_id = eos_id if tok.pad_token_id is None else tok.pad_token_id
 
-            pos_ids = _chunk_token_ids(pos_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
+            pos_ids, pos_weights = _chunk_tensors(pos_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
             if encode_neg:
-                neg_ids = _chunk_token_ids(neg_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
+                neg_ids, neg_weights = _chunk_tensors(neg_tokens[idx], num_chunks, max_len, bos_id, eos_id, pad_id)
                 batch_ids = torch.cat([pos_ids, neg_ids], dim=0)
             else:
                 batch_ids = pos_ids
@@ -284,9 +290,13 @@ def _encode_chunked_prompts(
                     f"{'CLIP-G' if idx else 'CLIP-L'} output at clip skip {clip_skip} is NaN; "
                     "this checkpoint's text encoder weights are broken there, try another clip skip"
                 )
-            pos_embeds_list.append(hidden[:num_chunks].reshape(1, num_chunks * max_len, -1))
+            pos_embeds_list.append(
+                _apply_weights(hidden[:num_chunks].reshape(1, num_chunks * max_len, -1), pos_weights)
+            )
             if encode_neg:
-                neg_embeds_list.append(hidden[num_chunks:].reshape(1, num_chunks * max_len, -1))
+                neg_embeds_list.append(
+                    _apply_weights(hidden[num_chunks:].reshape(1, num_chunks * max_len, -1), neg_weights)
+                )
             if idx == 1:
                 pooled_pos = out[0][:1]
                 if encode_neg:
@@ -608,7 +618,12 @@ class SDXLRunner:
             unet_cfg = getattr(getattr(self.pipe, "unet", None), "config", None)
             do_cfg = p.cfg > 1.0 and getattr(unet_cfg, "time_cond_proj_dim", None) is None
             prompt_kwargs = _encode_chunked_prompts(
-                self.pipe, p.prompt, p.negative_prompt, do_cfg=do_cfg, clip_skip=p.clip_skip
+                self.pipe,
+                p.prompt,
+                p.negative_prompt,
+                do_cfg=do_cfg,
+                clip_skip=p.clip_skip,
+                a1111_prompt=p.a1111_prompt,
             )
             kv_cache = None
             if self._cross_attns:

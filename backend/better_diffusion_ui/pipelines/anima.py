@@ -13,16 +13,19 @@ from diffusers import CosmosTransformer3DModel
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
 from diffusers.models import AnimaTextConditioner, embeddings
+from diffusers.modular_pipelines import PipelineState
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
+from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioningStep
 from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
-from .. import models
+from .. import models, prompt_syntax
 from . import common, lora
 from .schedulers import make_shifted_flow_scheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
 _CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "net.")
+_MAX_SEQUENCE_LENGTH = 512  # the pipeline's default T5 truncation
 
 # Non-default values from circlestone-labs/Anima-Base-v1.0-Diffusers config.json files; its VAE uses all defaults
 _TRANSFORMER_CONFIG = {"num_attention_heads": 16, "rope_scale": (1.0, 4.0, 4.0), "extra_pos_embed_type": None}
@@ -149,6 +152,53 @@ def _apply_offload(
     return []
 
 
+def t5_weighted_ids(tokenizer: Any, chunks: list[prompt_syntax.Chunk]) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """T5 ids of the plain prompt, as diffusers tokenizes it, and each token's weight; None if every weight is 1.
+
+    The text is tokenized whole: SentencePiece adds a word-start token to every separately tokenized piece.
+    """
+    char_weights: list[float] = []
+    for chunk in chunks:
+        for text, weight in chunk:
+            char_weights += [weight] * len(text)
+        char_weights.append(1.0)  # the space plain_text() puts between chunks
+    enc = tokenizer(
+        prompt_syntax.plain_text(chunks),
+        return_offsets_mapping=True,
+        truncation=True,
+        max_length=_MAX_SEQUENCE_LENGTH,
+    )
+    weights = [char_weights[end - 1] if end > start else 1.0 for start, end in enc.offset_mapping]
+    if all(w == 1 for w in weights):
+        return None
+    return torch.tensor([enc.input_ids]), torch.tensor(weights)
+
+
+class _T5WeightsStep(AnimaTextConditioningStep):
+    """Conditions on the plain prompt's T5 ids and scales each T5 token's output by its weight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weighted: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}  # by output prefix, set per generation
+
+    def __call__(self, components: Any, state: PipelineState) -> tuple[Any, PipelineState]:
+        for prefix, (ids, _) in self.weighted.items():
+            state.set(f"{prefix}t5_input_ids", ids)
+            state.set(f"{prefix}t5_attention_mask", torch.ones_like(ids))
+        components, state = super().__call__(components, state)
+        for prefix, (_, weights) in self.weighted.items():
+            if (embeds := state.get(f"{prefix}prompt_embeds")) is not None:
+                self.scale(components, embeds, weights)
+        return components, state
+
+    def scale(self, components: Any, embeds: torch.Tensor, weights: torch.Tensor) -> None:
+        scale_tokens(embeds, weights)
+
+
+def scale_tokens(embeds: torch.Tensor, weights: torch.Tensor) -> None:
+    embeds[:, : len(weights)] *= weights.to(embeds)[:, None]
+
+
 def disable_progress_bars(pipe: Any) -> None:
     # ModularPipeline.set_progress_bar_config only reaches top-level blocks; the denoise loop is nested
     blocks = [pipe._blocks]  # pipe.blocks returns a copy
@@ -162,10 +212,11 @@ def disable_progress_bars(pipe: Any) -> None:
 class AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
-    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any] | None = None) -> None:
+    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any], t5_step: _T5WeightsStep) -> None:
         self.pipe = pipe
         self.device = device
-        self._offload_hooks = offload_hooks or []
+        self._offload_hooks = offload_hooks
+        self._t5_step = t5_step
 
     def generate(
         self,
@@ -178,6 +229,16 @@ class AnimaRunner:
         rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
+        prompt, negative_prompt = p.prompt, p.negative_prompt or ""
+        self._t5_step.weighted = {}
+        if p.a1111_prompt:  # Qwen3 gets the text without syntax, the T5 tokens the weights
+            texts = {"": prompt, "negative_": negative_prompt}
+            for prefix, text in texts.items():
+                chunks = prompt_syntax.parse(text)
+                texts[prefix] = prompt_syntax.plain_text(chunks)
+                if weighted := t5_weighted_ids(self.pipe.t5_tokenizer, chunks):
+                    self._t5_step.weighted[prefix] = weighted
+            prompt, negative_prompt = texts.values()
         self.pipe.update_components(
             guider=ClassifierFreeGuidance(guidance_scale=p.cfg),
             scheduler=make_shifted_flow_scheduler(p.sampler, p.scheduler, p.shift, generator),
@@ -194,8 +255,8 @@ class AnimaRunner:
                 on_latents=on_latents,
             ):
                 images = self.pipe(
-                    prompt=p.prompt,
-                    negative_prompt=p.negative_prompt or "",
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
                     width=p.width,
                     height=p.height,
                     num_inference_steps=p.steps,
@@ -238,7 +299,10 @@ def load(
     pipe, hooks = build_pipe(
         paths, config_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
     )
-    return AnimaRunner(pipe, device, offload_hooks=hooks)
+    t5_step = _T5WeightsStep()
+    for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
+        core.sub_blocks["text_conditioning"] = t5_step
+    return AnimaRunner(pipe, device, offload_hooks=hooks, t5_step=t5_step)
 
 
 def build_pipe(

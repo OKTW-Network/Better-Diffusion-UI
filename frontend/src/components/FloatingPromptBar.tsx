@@ -31,6 +31,8 @@ export function FloatingPromptBar({
   onPromptChange,
   onNegativePromptChange,
   negativeOffReason,
+  a1111Prompt,
+  onA1111PromptChange,
   mode,
   onModeChange,
   showNegative,
@@ -51,8 +53,8 @@ export function FloatingPromptBar({
   const { t } = useTranslation()
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const assistSettings = usePromptAssistSettings()
-  const promptAssist = usePromptAssist(assistSettings)
-  const negativeAssist = usePromptAssist(assistSettings)
+  const promptAssist = usePromptAssist(assistSettings, a1111Prompt === true)
+  const negativeAssist = usePromptAssist(assistSettings, a1111Prompt === true)
 
   const restoreAndFocus = () => {
     onModeChange('default')
@@ -206,7 +208,11 @@ export function FloatingPromptBar({
                 </span>
 
                 <div className="-mr-1 flex shrink-0 items-center gap-1">
-                  <PromptAssistMenu {...assistSettings} />
+                  <PromptAssistMenu
+                    {...assistSettings}
+                    a1111Prompt={a1111Prompt}
+                    onA1111PromptChange={onA1111PromptChange}
+                  />
                   <Button
                     type="button"
                     variant="ghost"

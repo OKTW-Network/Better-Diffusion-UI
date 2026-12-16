@@ -155,13 +155,15 @@ export const tagText = (t: Suggestion) => (t.category === 'quality' ? t.name : t
 
 /**
  * The edit that accepts `tag` for the token at `cursor`. Text after the cursor is replaced only when it is part of
- * `tag`; a comma is added unless one or a closing bracket / weight already follows.
+ * `tag`; a comma is added unless one or a closing bracket / weight already follows. `escapeBrackets` keeps tags like
+ * `name_(series)` literal under A1111 prompt syntax.
  */
 export function applySuggestion(
   text: string,
   cursor: number,
   tag: Suggestion,
   autoSpace: boolean,
+  escapeBrackets: boolean,
 ): { start: number; end: number; insert: string } {
   const token = currentToken(text, cursor)
   const name = normalize(tag.name)
@@ -171,7 +173,8 @@ export function applySuggestion(
   const after = text.slice(end)
   let suffix = autoSpace && !after.startsWith(' ') ? ', ' : ','
   if (/^\s*[,:)\]}]/.test(after)) suffix = ''
-  return { start: token.start, end, insert: tagText(tag) + suffix }
+  const tagInsert = escapeBrackets ? tagText(tag).replace(/[()[\]]/g, '\\$&') : tagText(tag)
+  return { start: token.start, end, insert: tagInsert + suffix }
 }
 
 /** The prompt as it is sent for generation, cleaned up according to `settings`. */

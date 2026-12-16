@@ -444,10 +444,15 @@ def test_anima_3_8b_pairs_semantic_states_with_the_positive_prompt():
         state.set(f"{prefix}t5_input_ids", torch.zeros(1, 2, dtype=torch.long))
         state.set(f"{prefix}t5_attention_mask", torch.ones(1, 2))
 
-    anima_3_8b._BindSemanticStep()(components, state)
+    step = anima_3_8b._BindSemanticStep()
+    weights = torch.tensor([2.0, 1.0])
+    step.weighted = {"negative_": (torch.tensor([[7, 1]]), weights)}
+    step(components, state)
 
     positive, negative = (fake.prompts[int(state.get(f"{p}prompt_embeds")[0, 0, 0])] for p in ("", "negative_"))
     assert positive["source"].shape[1] == 3 and positive["semantic"] is fake.semantic
+    assert "weights" not in positive and negative["weights"] is weights
+    assert negative["target_ids"].tolist() == [[7, 1]]
     # the negative prompt keeps native Anima conditioning, as in the reference workflow
     assert negative["source"].shape[1] == 5 and "semantic" not in negative
 
@@ -700,7 +705,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     assert pipe.scheduler.step.__func__ is type(pipe.scheduler).step
 
     anima_pipe = _DummyAnimaPipe()
-    anima_runner = anima.AnimaRunner(anima_pipe, "cpu")
+    anima_runner = anima.AnimaRunner(anima_pipe, "cpu", [], anima._T5WeightsStep())
     anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7, scheduler="Karras")
     anima_steps: list[int] = []
     _, anima_sampler = anima_runner.generate(anima_params, on_step=anima_steps.append, cancelled=lambda: False)
