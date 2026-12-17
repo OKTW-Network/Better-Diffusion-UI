@@ -642,6 +642,9 @@ class _DummyMossPipe:
         self.scheduler = None
         self.last_kwargs = None
 
+    def encode_prompt(self, *_a, **_k):
+        raise AssertionError("_DummyMossPipe.encode_prompt should not be called")
+
     def __call__(self, **kwargs):
         self.last_kwargs = kwargs
         latents = torch.zeros(1)

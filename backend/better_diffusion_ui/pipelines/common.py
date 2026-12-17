@@ -734,6 +734,71 @@ class StepPacer:
             wait([self._pending])
 
 
+def _move_tensors(value: Any, device: torch.device | str) -> Any:
+    """Recursively move tensors in nested tuples, lists, and dicts to `device`."""
+    if isinstance(value, torch.Tensor):
+        return value.detach().to(device)
+    if isinstance(value, tuple):
+        return tuple(_move_tensors(v, device) for v in value)
+    if isinstance(value, list):
+        return [_move_tensors(v, device) for v in value]
+    if isinstance(value, dict):
+        return {k: _move_tensors(v, device) for k, v in value.items()}
+    return value
+
+
+class PromptCache:
+    """CPU-backed LRU cache for encoded prompt embeddings."""
+
+    # shortcut: 3-entry per-runner CPU cache clears on model unload; increase max_entries if multi-prompt queues need more history
+    def __init__(self, max_entries: int = 3) -> None:
+        self._max_entries = max_entries
+        self._entries: dict[Any, Any] = {}
+        self.on_status: models.OnStatus | None = None
+
+    @contextmanager
+    def status(self, on_status: models.OnStatus | None) -> Generator[None]:
+        self.on_status = on_status
+        try:
+            yield
+        finally:
+            self.on_status = None
+
+    def get(
+        self,
+        key: Any,
+        encode: Callable[[], Any],
+        device: torch.device | str,
+    ) -> Any:
+        if key in self._entries:
+            value = self._entries.pop(key)
+            self._entries[key] = value
+            return _move_tensors(value, device)
+        if self.on_status is not None:
+            self.on_status("encoding_prompt")
+        result = encode()
+        if len(self._entries) >= self._max_entries:
+            self._entries.pop(next(iter(self._entries)))
+        self._entries[key] = _move_tensors(result, "cpu")
+        return result
+
+    def wrap(
+        self,
+        encode: Callable[..., Any],
+        text_encoder: Callable[[], Any],
+        device: Callable[[], torch.device | str],
+    ) -> Callable[..., Any]:
+        """Wrap `encode(prompt, *args, **kwargs)` to cache by normalized prompt, extra args, and TE LoRA scales."""
+        from . import lora
+
+        def wrapped(prompt: Any, *args: Any, **kwargs: Any) -> Any:
+            prompts = (prompt,) if isinstance(prompt, str) else tuple(prompt)
+            key = (prompts, args, tuple(sorted(kwargs.items())), lora.weights_key(text_encoder()))
+            return self.get(key, lambda: encode(prompt, *args, **kwargs), device())
+
+        return wrapped
+
+
 @contextmanager
 def track_scheduler_steps(
     scheduler: Any,

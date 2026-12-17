@@ -87,6 +87,10 @@ class MossImageRunner:
     def __init__(self, pipe: Any, device: str) -> None:
         self.pipe = pipe
         self.device = device
+        self._prompt_cache = common.PromptCache()
+        pipe.encode_prompt = self._prompt_cache.wrap(
+            pipe.encode_prompt, lambda: pipe.text_encoder, lambda: pipe._execution_device
+        )
 
     def generate(
         self,
@@ -101,15 +105,18 @@ class MossImageRunner:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, generator)
         try:
-            with common.track_scheduler_steps(
-                self.pipe.scheduler,
-                on_step,
-                cancelled,
-                device=self.device,
-                expected_steps=p.steps,
-                on_status=on_status,
-                on_total_steps=on_total_steps,
-                on_latents=on_latents,
+            with (
+                self._prompt_cache.status(on_status),
+                common.track_scheduler_steps(
+                    self.pipe.scheduler,
+                    on_step,
+                    cancelled,
+                    device=self.device,
+                    expected_steps=p.steps,
+                    on_status=on_status,
+                    on_total_steps=on_total_steps,
+                    on_latents=on_latents,
+                ),
             ):
                 image = self.pipe(
                     prompt=p.prompt,

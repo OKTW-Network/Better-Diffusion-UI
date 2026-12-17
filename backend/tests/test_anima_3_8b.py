@@ -114,3 +114,73 @@ def test_anima_38_runner_offloads_hooks_if_semantic_encoding_fails(monkeypatch) 
     assert encoded == ["cat hat"]  # Qwen3.5 never sees the syntax
     assert offloads == 1
     assert transformer.prompts == [] and transformer.semantic == []
+
+
+def test_anima_38_runner_caches_semantic_and_offloads_hook(monkeypatch) -> None:
+    events: list[tuple] = []
+
+    class FakeHook:
+        def __init__(self, idx: int) -> None:
+            self.idx = idx
+
+        def offload(self) -> None:
+            events.append(("offload", self.idx))
+
+    transformer = SimpleNamespace(prompts=[], semantic=[], _prompt_slots=[])
+    pipe = SimpleNamespace(transformer=transformer)
+    runner = anima_3_8b.Anima38Runner(
+        pipe, "cpu", [FakeHook(0), FakeHook(1)], None, None, anima_3_8b._BindSemanticStep()
+    )
+
+    def fake_encode(_encoder, _tokenizer, text, _device):
+        events.append(("encode", text))
+        return [torch.full((1, 2, 4), float(len(text)))]
+
+    def fake_super_generate(self, p, on_step, cancelled, **kwargs):
+        events.append(("super", len(transformer.semantic)))
+        return None, p.sampler
+
+    monkeypatch.setattr(anima_3_8b, "encode_semantic", fake_encode)
+    monkeypatch.setattr(anima_3_8b.anima.AnimaRunner, "generate", fake_super_generate)
+
+    params = engine.GenerateParams(
+        architecture="anima_3_8b",
+        components={
+            "diffusion_model": "a.safetensors",
+            "text_encoder": "b.safetensors",
+            "text_encoder_2": "c.safetensors",
+            "vae": "d.safetensors",
+        },
+        prompt="(cat:1.2)",
+        a1111_prompt=True,
+    )
+
+    statuses: list[str] = []
+    runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_status=statuses.append)
+    assert statuses == ["encoding_prompt"]
+    # text_encoder_2 hook (0) offloads immediately after encode_semantic, before super().generate
+    assert events == [("encode", "cat"), ("offload", 0), ("super", 1)]
+
+    # Changing only A1111 weight keeps the same plain prompt and hits the semantic cache
+    events.clear()
+    statuses.clear()
+    runner.generate(
+        params.model_copy(update={"prompt": "(cat:1.5)"}),
+        on_step=lambda _: None,
+        cancelled=lambda: False,
+        on_status=statuses.append,
+    )
+    assert statuses == []
+    assert events == [("super", 1)]
+
+    # Changing the plain prompt re-runs encode_semantic and offloads hook 0 again
+    events.clear()
+    statuses.clear()
+    runner.generate(
+        params.model_copy(update={"prompt": "dog"}),
+        on_step=lambda _: None,
+        cancelled=lambda: False,
+        on_status=statuses.append,
+    )
+    assert statuses == ["encoding_prompt"]
+    assert events == [("encode", "dog"), ("offload", 0), ("super", 1)]

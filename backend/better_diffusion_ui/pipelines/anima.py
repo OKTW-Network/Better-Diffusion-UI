@@ -16,6 +16,7 @@ from diffusers.models import AnimaTextConditioner, embeddings
 from diffusers.modular_pipelines import PipelineState
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
 from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioningStep
+from diffusers.modular_pipelines.anima.encoders import AnimaTextEncoderStep
 from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
@@ -209,6 +210,28 @@ def disable_progress_bars(pipe: Any) -> None:
         blocks.extend(block.sub_blocks.values())
 
 
+class _CachedTextEncoderStep(AnimaTextEncoderStep):
+    """Caches Qwen3 prompt embeddings across generations while re-tokenizing T5 ids each time."""
+
+    @staticmethod
+    def _get_qwen_prompt_embeds(
+        components: Any,
+        prompt: str | list[str],
+        max_sequence_length: int,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        prompts = (prompt,) if isinstance(prompt, str) else tuple(prompt)
+        key = (prompts, max_sequence_length, dtype, lora.weights_key(components.text_encoder))
+        return components._prompt_cache.get(
+            key,
+            lambda: AnimaTextEncoderStep._get_qwen_prompt_embeds(
+                components, prompt, max_sequence_length, device, dtype
+            ),
+            device,
+        )
+
+
 class AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
@@ -217,6 +240,7 @@ class AnimaRunner:
         self.device = device
         self._offload_hooks = offload_hooks
         self._t5_step = t5_step
+        self._prompt_cache = pipe._prompt_cache = common.PromptCache()
 
     def generate(
         self,
@@ -244,15 +268,18 @@ class AnimaRunner:
             scheduler=make_shifted_flow_scheduler(p.sampler, p.scheduler, p.shift, generator),
         )
         try:
-            with common.track_scheduler_steps(
-                self.pipe.scheduler,
-                on_step,
-                cancelled,
-                device=self.device,
-                expected_steps=p.steps,
-                on_status=on_status,
-                on_total_steps=on_total_steps,
-                on_latents=on_latents,
+            with (
+                self._prompt_cache.status(on_status),
+                common.track_scheduler_steps(
+                    self.pipe.scheduler,
+                    on_step,
+                    cancelled,
+                    device=self.device,
+                    expected_steps=p.steps,
+                    on_status=on_status,
+                    on_total_steps=on_total_steps,
+                    on_latents=on_latents,
+                ),
             ):
                 images = self.pipe(
                     prompt=prompt,
@@ -335,6 +362,8 @@ def build_pipe(
     scheduler = make_shifted_flow_scheduler("Euler", "Simple", models.ARCHITECTURES["anima"].defaults.shift)
 
     pipe = AnimaAutoBlocks().init_pipeline()
+    assert isinstance(pipe._blocks.sub_blocks["text_encoder"], AnimaTextEncoderStep)
+    pipe._blocks.sub_blocks["text_encoder"] = _CachedTextEncoderStep()
     pipe.update_components(
         transformer=transformer,
         text_conditioner=text_conditioner,

@@ -264,8 +264,6 @@ def _generate(
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
     decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), on_status) if on_preview else None
-    if on_status:
-        on_status("encoding_prompt")
 
     previews = ThreadPoolExecutor(1, "preview") if decode is not None and on_preview is not None else None
     pending: list[Future] = []

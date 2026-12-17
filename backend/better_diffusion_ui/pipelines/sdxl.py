@@ -579,6 +579,7 @@ class SDXLRunner:
         self.device = device
         self.v_pred = v_pred  # detected from the checkpoint, used when prediction is "auto"
         self._cross_attns = cross_attns
+        self._prompt_cache = common.PromptCache()
 
     def generate(
         self,
@@ -617,14 +618,30 @@ class SDXLRunner:
         try:
             unet_cfg = getattr(getattr(self.pipe, "unet", None), "config", None)
             do_cfg = p.cfg > 1.0 and getattr(unet_cfg, "time_cond_proj_dim", None) is None
-            prompt_kwargs = _encode_chunked_prompts(
-                self.pipe,
+            prompt_key = (
                 p.prompt,
-                p.negative_prompt,
-                do_cfg=do_cfg,
-                clip_skip=p.clip_skip,
-                a1111_prompt=p.a1111_prompt,
+                p.negative_prompt if do_cfg else None,
+                do_cfg,
+                p.clip_skip,
+                bool(p.a1111_prompt),
+                lora.weights_key(
+                    getattr(self.pipe, "text_encoder", None),
+                    getattr(self.pipe, "text_encoder_2", None),
+                ),
             )
+            with self._prompt_cache.status(on_status):
+                prompt_kwargs = self._prompt_cache.get(
+                    prompt_key,
+                    lambda: _encode_chunked_prompts(
+                        self.pipe,
+                        p.prompt,
+                        p.negative_prompt,
+                        do_cfg=do_cfg,
+                        clip_skip=p.clip_skip,
+                        a1111_prompt=p.a1111_prompt,
+                    ),
+                    self.device,
+                )
             kv_cache = None
             if self._cross_attns:
                 kv_input = (

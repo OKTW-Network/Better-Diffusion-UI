@@ -222,3 +222,15 @@ def set_weights(pipe: Any, weights: list[float]) -> None:
                 if isinstance(layer, _Lora):
                     for index, alpha_over_r, scale in layer.lora_adapters:
                         scale.fill_(weights[index] * alpha_over_r)
+
+
+def weights_key(*modules: Any) -> tuple[float, ...]:
+    """Current unfused LoRA scales on `modules`; empty when no LoRA targets them."""
+    scales: dict[int, float] = {}
+    for mod in modules:
+        if isinstance(mod, torch.nn.Module):
+            for layer in mod.modules():
+                if isinstance(layer, _Lora):
+                    for index, _, scale in layer.lora_adapters:
+                        scales[index] = float(scale)
+    return tuple(v for _, v in sorted(scales.items()))

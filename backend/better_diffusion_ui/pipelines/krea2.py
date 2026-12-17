@@ -104,6 +104,12 @@ class Krea2Runner:
     def __init__(self, pipe: Any, device: str) -> None:
         self.pipe = pipe
         self.device = device
+        self._prompt_cache = common.PromptCache()
+        pipe.get_text_hidden_states = self._prompt_cache.wrap(
+            pipe.get_text_hidden_states,
+            lambda: pipe.text_encoder,
+            lambda: pipe._execution_device,
+        )
 
     def generate(
         self,
@@ -123,15 +129,18 @@ class Krea2Runner:
         if on_latents is not None:
             unpacked = lambda x: on_latents(self.pipe._unpack_latents(x, p.height, p.width))
         try:
-            with common.track_scheduler_steps(
-                self.pipe.scheduler,
-                on_step,
-                cancelled,
-                device=self.device,
-                expected_steps=p.steps,
-                on_status=on_status,
-                on_total_steps=on_total_steps,
-                on_latents=unpacked,
+            with (
+                self._prompt_cache.status(on_status),
+                common.track_scheduler_steps(
+                    self.pipe.scheduler,
+                    on_step,
+                    cancelled,
+                    device=self.device,
+                    expected_steps=p.steps,
+                    on_status=on_status,
+                    on_total_steps=on_total_steps,
+                    on_latents=unpacked,
+                ),
             ):
                 image = self.pipe(
                     prompt=p.prompt,

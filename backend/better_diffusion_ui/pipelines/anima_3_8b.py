@@ -23,7 +23,7 @@ from torch import nn
 from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
 from .. import models, prompt_syntax
-from . import anima, common, quant
+from . import anima, common, lora, quant
 
 QWEN35_LAYERS = (7, 15, 23, 31)
 _QWEN35_PAD = 151643
@@ -344,17 +344,31 @@ class Anima38Runner(anima.AnimaRunner):
         super().__init__(pipe, device, offload_hooks, t5_step)
         self.text_encoder_2 = text_encoder_2
         self.tokenizer = tokenizer
+        self._semantic_cache = common.PromptCache()
 
     def generate(
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
     ) -> tuple[Image.Image, str]:
         transformer = self.pipe.transformer
         transformer.prompts, transformer._prompt_slots = [], []
+        on_status = kwargs.get("on_status")
         try:
             try:
                 with torch.inference_mode():
                     prompt = prompt_syntax.plain_text(prompt_syntax.chunks_of(p.prompt, p.a1111_prompt))
-                    transformer.semantic = encode_semantic(self.text_encoder_2, self.tokenizer, prompt, self.device)
+
+                    def encode() -> list[torch.Tensor]:
+                        out = encode_semantic(self.text_encoder_2, self.tokenizer, prompt, self.device)
+                        if self._offload_hooks:
+                            self._offload_hooks[0].offload()
+                        return out
+
+                    with self._semantic_cache.status(on_status):
+                        transformer.semantic = self._semantic_cache.get(
+                            (prompt, lora.weights_key(self.text_encoder_2)),
+                            encode,
+                            self.device,
+                        )
             except BaseException:
                 for hook in self._offload_hooks:
                     hook.offload()

@@ -593,3 +593,88 @@ def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> Non
             step_gen=False,
             label=("AsyncUniPCMultistepScheduler", order),
         )
+
+
+def test_prompt_cache_hits_evicts_lru_and_skips_errors() -> None:
+    cache = common.PromptCache()
+    calls: list[str] = []
+    statuses: list[str] = []
+
+    def encode(tag: str, val: float):
+        calls.append(tag)
+        return {"t": torch.full((1, 2), val), "pair": (torch.tensor([val]), "keep"), "lst": [torch.tensor([val])]}
+
+    with cache.status(statuses.append):
+        first = cache.get("A", lambda: encode("A", 1.0), "cpu")
+        second = cache.get("A", lambda: encode("A", 9.0), "cpu")
+        assert calls == ["A"] and statuses == ["encoding_prompt"]
+        assert torch.equal(second["t"], first["t"])
+        assert second["pair"][1] == "keep"
+        assert torch.equal(second["lst"][0], first["lst"][0])
+
+        # 3-entry LRU: fill [A, N, C], inserting B evicts A, refreshing N lets M evict C while keeping N and B
+        cache.get("N", lambda: encode("N", 2.0), "cpu")
+        cache.get("C", lambda: encode("C", 3.0), "cpu")
+        cache.get("B", lambda: encode("B", 4.0), "cpu")  # evicts A -> [N, C, B]
+        n_hit = cache.get("N", lambda: encode("N", 9.0), "cpu")  # refreshes N -> [C, B, N]
+        assert torch.equal(n_hit["t"], torch.full((1, 2), 2.0))
+        cache.get("M", lambda: encode("M", 5.0), "cpu")  # evicts C -> [B, N, M]
+        assert torch.equal(cache.get("N", lambda: encode("N", 9.0), "cpu")["t"], torch.full((1, 2), 2.0))
+        assert torch.equal(cache.get("B", lambda: encode("B", 9.0), "cpu")["t"], torch.full((1, 2), 4.0))
+        assert calls == ["A", "N", "C", "B", "M"]
+        assert statuses == ["encoding_prompt"] * 5
+
+        # Errors must not populate the cache
+        def boom():
+            calls.append("err")
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            cache.get("E", boom, "cpu")
+        with pytest.raises(RuntimeError, match="boom"):
+            cache.get("E", boom, "cpu")
+        assert calls.count("err") == 2 and statuses == ["encoding_prompt"] * 7
+
+
+def test_prompt_cache_wrap_and_status() -> None:
+    from peft import LoraConfig, inject_adapter_in_model
+
+    from better_diffusion_ui.pipelines import lora
+
+    te = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    inject_adapter_in_model(
+        LoraConfig(r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False),
+        te,
+        adapter_name=lora.adapter_name(0),
+    )
+    pipe = SimpleNamespace(components={"text_encoder": te})
+    lora.unwrap_peft(pipe)
+    lora.set_weights(pipe, [1.0])
+
+    cache = common.PromptCache()
+    calls: list[tuple] = []
+
+    def raw_encode(prompt, max_len=512, device=None):
+        calls.append((prompt, max_len, device))
+        val = float(len(calls))
+        return torch.full((1, 2), val), torch.ones(1, 2, dtype=torch.bool)
+
+    wrapped = cache.wrap(raw_encode, lambda: te, lambda: "cpu")
+    statuses: list[str] = []
+
+    with cache.status(statuses.append):
+        emb1, _ = wrapped("cat", 512, torch.device("cpu"))
+        emb2, _ = wrapped(["cat"], 512, torch.device("cpu"))  # str and single-item list share the entry
+        assert torch.equal(emb2, emb1)
+        assert calls == [("cat", 512, torch.device("cpu"))]
+        assert statuses == ["encoding_prompt"]
+
+        # Extra arg or TE LoRA scale change invalidates
+        wrapped("cat", 256, torch.device("cpu"))
+        lora.set_weights(pipe, [0.5])
+        wrapped("cat", 512, torch.device("cpu"))
+        assert len(calls) == 3 and statuses == ["encoding_prompt"] * 3
+
+    # Exiting cache.status resets the callback
+    wrapped("dog", 512, torch.device("cpu"))
+    assert len(calls) == 4 and statuses == ["encoding_prompt"] * 3

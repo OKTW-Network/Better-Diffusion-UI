@@ -128,3 +128,33 @@ def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     # Krea's guidance_scale is the usual CFG scale minus one, so CFG 1 runs the positive branch only
     assert len(branches) == (6 if cfg > 1 else 3)
     assert any(b.any() for b in branches) == (cfg > 1)
+
+
+def test_krea2_runner_wires_prompt_cache() -> None:
+    pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
+    encoded: list[str] = []
+
+    def fake_encode(prompt, max_len, device):
+        key = prompt if isinstance(prompt, str) else prompt[0]
+        encoded.append(key)
+        return torch.full((1, 5, 3, 16), float(len(key))), torch.ones(1, 5, dtype=torch.bool)
+
+    pipe.get_text_hidden_states = fake_encode
+    runner = krea2.Krea2Runner(pipe, "cpu")
+    params = engine.GenerateParams(
+        architecture="krea2", prompt="cat", negative_prompt="blurry", width=256, height=256, steps=1, cfg=5.5, seed=1
+    )
+
+    statuses: list[str] = []
+    runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_status=statuses.append)
+    assert encoded == ["cat", "blurry"] and "encoding_prompt" in statuses
+
+    encoded.clear()
+    statuses.clear()
+    runner.generate(
+        params.model_copy(update={"seed": 2}),
+        on_step=lambda _: None,
+        cancelled=lambda: False,
+        on_status=statuses.append,
+    )
+    assert encoded == [] and "encoding_prompt" not in statuses

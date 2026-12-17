@@ -333,6 +333,9 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
         def maybe_free_model_hooks(self):
             self.free_calls += 1
 
+        def encode_prompt(self, *_a, **_k):
+            raise AssertionError("DummyMossPipe.encode_prompt should not be called")
+
         def __call__(self, **kwargs):
             self.scheduler.set_timesteps(kwargs["num_inference_steps"])
             self.scheduler.step(torch.zeros(1), self.scheduler.timesteps[0], torch.zeros(1), return_dict=False)
@@ -366,6 +369,9 @@ def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
 
         def maybe_free_model_hooks(self):
             self.free_calls += 1
+
+        def encode_prompt(self, *_a, **_k):
+            raise AssertionError("DummyMossPipe.encode_prompt should not be called")
 
         def __call__(self, **kwargs):
             if self.should_fail:
@@ -662,7 +668,7 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     )
     assert steps == [1, 2, 3]
     assert totals == [3]
-    assert statuses == ["preparing", "decoding"]
+    assert statuses == ["encoding_prompt", "preparing", "decoding"]
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
@@ -685,7 +691,144 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     assert pipe2._interrupt is True
     assert pipe2.completed_iters == 2
     assert cancel_steps == [1]
-    assert cancel_statuses == ["preparing"]
+    assert cancel_statuses == ["encoding_prompt", "preparing"]
+
+
+def test_sdxl_prompt_cache_and_lora_invalidation() -> None:
+    from peft import LoraConfig, inject_adapter_in_model
+
+    pipe = _make_tiny_sdxl_pipe()
+    unet_mod = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    unet_mod.config = SimpleNamespace(time_cond_proj_dim=None)
+    unet_mod.dtype = torch.float32
+    pipe.unet = unet_mod
+    pipe.components = {"unet": pipe.unet, "text_encoder": pipe.text_encoder, "text_encoder_2": pipe.text_encoder_2}
+    inject_adapter_in_model(
+        LoraConfig(r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False),
+        pipe.unet,
+        adapter_name=pipelines.lora.adapter_name(0),
+    )
+    inject_adapter_in_model(
+        LoraConfig(r=2, lora_alpha=2, target_modules=["q_proj"], init_lora_weights=False),
+        pipe.text_encoder,
+        adapter_name=pipelines.lora.adapter_name(1),
+    )
+    pipelines.lora.unwrap_peft(pipe)
+    pipelines.lora.set_weights(pipe, [1.0, 1.0])
+
+    te_calls = [0, 0]
+    pipe.text_encoder.register_forward_pre_hook(lambda *_a: te_calls.__setitem__(0, te_calls[0] + 1))
+    pipe.text_encoder_2.register_forward_pre_hook(lambda *_a: te_calls.__setitem__(1, te_calls[1] + 1))
+
+    runner = sdxl.SDXLRunner(pipe, "cpu")
+    base = engine.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "sdxl.safetensors"},
+        prompt="1 2",
+        negative_prompt="3",
+        steps=1,
+        cfg=7.0,
+        seed=1,
+    )
+
+    def run(params: engine.GenerateParams) -> list[str]:
+        statuses: list[str] = []
+        runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_status=statuses.append)
+        return statuses
+
+    assert "encoding_prompt" in run(base)
+    assert te_calls == [1, 1]
+
+    # Same prompt with different seed/steps skips TE and encoding_prompt
+    assert "encoding_prompt" not in run(base.model_copy(update={"seed": 2, "steps": 4}))
+    assert te_calls == [1, 1]
+
+    # UNet-only LoRA weight change keeps TE cached
+    pipelines.lora.set_weights(pipe, [0.25, 1.0])
+    assert "encoding_prompt" not in run(base)
+    assert te_calls == [1, 1]
+
+    # TE LoRA weight change, clip_skip, a1111_prompt, do_cfg, and prompt changes re-encode
+    pipelines.lora.set_weights(pipe, [0.25, 0.5])
+    assert "encoding_prompt" in run(base)
+    assert te_calls == [2, 2]
+
+    assert "encoding_prompt" in run(base.model_copy(update={"clip_skip": 1}))
+    assert te_calls == [3, 3]
+    assert "encoding_prompt" in run(base.model_copy(update={"a1111_prompt": True}))
+    assert te_calls == [4, 4]
+    assert "encoding_prompt" in run(base.model_copy(update={"cfg": 1.0}))
+    assert te_calls == [5, 5]
+    assert "encoding_prompt" in run(base.model_copy(update={"prompt": "4 5"}))
+    assert te_calls == [6, 6]
+
+
+def test_anima_text_encoder_step_caches_qwen_per_prompt() -> None:
+    from diffusers.modular_pipelines import PipelineState
+
+    qwen_calls: list[list[int]] = []
+
+    class _FakeQwen(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.zeros(1))
+
+        @property
+        def dtype(self) -> torch.dtype:
+            return torch.float32
+
+        def forward(self, input_ids, attention_mask=None, output_hidden_states=False):
+            qwen_calls.append(input_ids.tolist()[0])
+            val = input_ids.float().sum(dim=-1, keepdim=True).unsqueeze(-1).expand(-1, input_ids.shape[1], 4)
+            return SimpleNamespace(last_hidden_state=val)
+
+    class _FakeTok:
+        def __call__(self, prompts, **_kwargs):
+            rows = [[int(x) for x in p.split()] for p in prompts]
+            width = max((len(r) for r in rows), default=0)
+            ids = [r + [0] * (width - len(r)) for r in rows]
+            mask = [[1] * len(r) + [0] * (width - len(r)) for r in rows]
+            return SimpleNamespace(input_ids=torch.tensor(ids), attention_mask=torch.tensor(mask))
+
+    step = anima._CachedTextEncoderStep()
+    components = SimpleNamespace(
+        text_encoder=_FakeQwen(),
+        tokenizer=_FakeTok(),
+        t5_tokenizer=_FakeTok(),
+        guider=SimpleNamespace(num_conditions=2),
+        _execution_device=torch.device("cpu"),
+        _prompt_cache=common.PromptCache(),
+    )
+
+    def run(prompt: str, neg: str, cfg_branches: int = 2):
+        components.guider.num_conditions = cfg_branches
+        statuses: list[str] = []
+        state = PipelineState()
+        state.set("prompt", prompt)
+        state.set("negative_prompt", neg)
+        state.set("max_sequence_length", 512)
+        with components._prompt_cache.status(statuses.append):
+            _, out = step(components, state)
+        return out, statuses
+
+    out1, st1 = run("1 2", "9")
+    assert st1 == ["encoding_prompt", "encoding_prompt"] and qwen_calls == [[1, 2], [9]]
+
+    # Identical pos + neg skips text_encoder and encoding_prompt
+    out2, st2 = run("1 2", "9")
+    assert st2 == [] and len(qwen_calls) == 2
+    assert torch.equal(out2.get("qwen_prompt_embeds"), out1.get("qwen_prompt_embeds"))
+    assert torch.equal(out2.get("negative_qwen_prompt_embeds"), out1.get("negative_qwen_prompt_embeds"))
+
+    # Changing only positive keeps negative cached
+    out3, st3 = run("3 4", "9")
+    assert st3 == ["encoding_prompt"] and qwen_calls == [[1, 2], [9], [3, 4]]
+    assert torch.equal(out3.get("negative_qwen_prompt_embeds"), out1.get("negative_qwen_prompt_embeds"))
+
+    # Disabling CFG reuses cached positive and emits no negative embeds
+    out4, st4 = run("3 4", "9", cfg_branches=1)
+    assert st4 == [] and len(qwen_calls) == 3
+    assert out4.get("negative_qwen_prompt_embeds") is None
 
 
 class _FakeClipTokenizer:
