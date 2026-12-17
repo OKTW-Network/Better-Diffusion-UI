@@ -375,10 +375,25 @@ class MiniMaxH3ImagePipeline(DiffusionPipeline):
         )
         self.image_processor = VaeImageProcessor(vae_scale_factor=16, do_normalize=False)
 
-    @torch.no_grad()
-    def __call__(self, prompt: str, width: int, height: int, generator: torch.Generator) -> Image.Image:
-        device = self._execution_device
+    def _unpack(self, latents: torch.Tensor, latent_h: int, latent_w: int) -> torch.Tensor:
+        """Packed patch rows -> [1, C, H, W] latents."""
         _, patch_h, patch_w = self.transformer.config.patch_size
+        channels = self.vae.config.latent_channels
+        latents = latents.reshape(1, latent_h // patch_h, latent_w // patch_w, channels, patch_h, patch_w)
+        return latents.permute(0, 3, 1, 4, 2, 5).reshape(1, channels, latent_h, latent_w)
+
+    @torch.no_grad()
+    def __call__(
+        self,
+        prompt: str,
+        width: int,
+        height: int,
+        generator: torch.Generator,
+        on_latents: Callable[[torch.Tensor], None] | None = None,
+    ) -> Image.Image:
+        """on_latents gets each step's x0 estimate as one latent frame [1, C, 1, H, W] for the live preview."""
+        device = self._execution_device
+        patch_w = self.transformer.config.patch_size[2]
         ratio = self.vae.spatial_compression_ratio
         canvas_h, canvas_w = get_image_canvas_size(height, width, MIN_GENERATION_AREA, ratio * patch_w)
 
@@ -424,11 +439,14 @@ class MiniMaxH3ImagePipeline(DiffusionPipeline):
                 return_dict=False,
                 **layout,
             )[0]
-            latents = self.scheduler.step(noise_pred[0].float(), t, latents, return_dict=False)[0]
+            velocity = noise_pred[0].float()
+            if on_latents is not None:
+                # diffusers' MiniMaxH3Scheduler: the velocity points data-ward, x0 = x_t + sigma * v
+                x0 = latents + self.scheduler.sigmas[i] * velocity
+                on_latents(self._unpack(x0, latent_h, latent_w)[:, :, None])
+            latents = self.scheduler.step(velocity, t, latents, return_dict=False)[0]
 
-        channels = self.vae.config.latent_channels
-        latents = latents.reshape(1, latent_h // patch_h, latent_w // patch_w, channels, patch_h, patch_w)
-        latents = latents.permute(0, 3, 1, 4, 2, 5).reshape(1, channels, latent_h, latent_w)
+        latents = self._unpack(latents, latent_h, latent_w)
         mean = torch.tensor(self.vae.config.latents_mean, device=device).view(1, -1, 1, 1)
         std = torch.tensor(self.vae.config.latents_std, device=device).view(1, -1, 1, 1)
         image = self.vae.decode(latents * std + mean, return_dict=False)[0]
@@ -462,7 +480,6 @@ class MiniMaxH3ImageRunner:
         rng_device: str | None = None,
     ) -> tuple[Image.Image, str]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
-        # No live preview: no tiny decoder covers this 24-channel latent space
         try:
             with common.track_scheduler_steps(
                 self.pipe.scheduler,
@@ -473,7 +490,9 @@ class MiniMaxH3ImageRunner:
                 on_status=on_status,
                 on_total_steps=on_total_steps,
             ):
-                image = self.pipe(prompt=p.prompt, width=p.width, height=p.height, generator=generator)
+                image = self.pipe(
+                    prompt=p.prompt, width=p.width, height=p.height, generator=generator, on_latents=on_latents
+                )
         except BaseException:
             self.pipe.maybe_free_model_hooks()
             if self.pipe.vae_offload is not None:

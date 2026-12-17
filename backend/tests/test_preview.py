@@ -15,6 +15,8 @@ from better_diffusion_ui import preview
         ("sdxl", (1, 4, 96, 128), (384, 512)),  # capped at MAX_SIDE
         ("anima", (1, 16, 1, 8, 8), (64, 64)),  # video latent [B, C, T, H, W]
         ("moss_image", (1, 128, 4, 6), (64, 96)),  # FLUX.2 patchified, 16x downscale
+        ("minimax_h3_image", (1, 24, 1, 4, 6), (64, 96)),  # 16x, one latent frame
+        ("minimax_h3_image", (1, 24, 1, 96, 128), (384, 512)),  # capped at MAX_SIDE
     ],
 )
 def test_preview_decoders_map_pipeline_latents_to_images(arch, latent_shape, image_hw):

@@ -91,13 +91,15 @@ class _TGrow(nn.Module):
         return self.conv(x).reshape(-1, c, h, w)
 
 
-def _taew_decoder() -> nn.Sequential:
-    """taew2_1 (Wan 2.1 latent space): 16 channels, time upscale (1, 2, 2)."""
-    layers: list[nn.Module] = [_Clamp(), _conv(16, 256), nn.ReLU()]
+def _taew_decoder(latent_channels: int = 16, patch: int = 1) -> nn.Sequential:
+    """TAEHV decoder, time upscale (1, 2, 2): taew2_1 (Wan 2.1 latent space, 16 channels) or taeh3 (MiniMax H3,
+    24 channels, 2x2 output patches)."""
+    layers: list[nn.Module] = [_Clamp(), _conv(latent_channels, 256), nn.ReLU()]
     for n_in, n_out, t in ((256, 128, 1), (128, 64, 2), (64, 64, 2)):
         layers += [_MemBlock(n_in), _MemBlock(n_in), _MemBlock(n_in)]
         layers += [nn.Upsample(scale_factor=2), _TGrow(n_in, t), _conv(n_in, n_out, bias=False)]
-    return nn.Sequential(*layers, nn.ReLU(), _conv(64, 3))
+    layers += [nn.ReLU(), _conv(64, 3 * patch**2)]
+    return nn.Sequential(*layers, *([nn.PixelShuffle(patch)] if patch > 1 else []))
 
 
 def _decode_taew(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
@@ -142,6 +144,7 @@ class _Spec:
     keys: Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]]  # checkpoint -> our layer names
     prepare: Callable[[torch.Tensor], torch.Tensor]  # pipeline latents -> [B, C, H, W] decoder input
     decode: Callable[[nn.Sequential, torch.Tensor], torch.Tensor] = lambda model, x: model(x)
+    upscale: int = 8  # pixels per decoder input pixel
 
 
 _SDXL = _Spec(
@@ -164,6 +167,12 @@ SPECS: dict[str, _Spec] = {
         "madebyollin/taef2", "taef2.safetensors", "bd244ebfe4398c84fbf312a2f1c868c676b500e3",
         lambda: _taesd_decoder(32, use_midblock_gn=True), _diffusers_tiny_keys, _unpatchify,
     ),
+    # unmodified mirror of madebyollin/taehv safetensors/taeh3.safetensors (sha256 4fd022bf…4c13); the runner hands
+    # it the x0 estimate as one latent frame [B, 24, 1, H, W], in the normalized space the sampler works in
+    "minimax_h3_image": _Spec(
+        "OzzyGT/taeh3", "taeh3.safetensors", "1b25d92b4791bcadf87a690543800a52b75ee1fb",
+        lambda: _taew_decoder(24, patch=2), _taew_keys, lambda x: x[:, :, -1], _decode_taew, upscale=16,
+    ),
 }  # fmt: skip
 
 _lock = threading.Lock()
@@ -177,7 +186,7 @@ def _make(spec: _Spec, model: nn.Module) -> Callable[[torch.Tensor], torch.Tenso
     @torch.inference_mode()
     def decode(latents: torch.Tensor) -> torch.Tensor:
         x = spec.prepare(latents[:1].to(param))
-        limit = MAX_SIDE // 8  # every decoder here upscales 8x
+        limit = MAX_SIDE // spec.upscale
         if max(x.shape[-2:]) > limit:
             scale = limit / max(x.shape[-2:])
             x = F.interpolate(x, size=(round(x.shape[-2] * scale), round(x.shape[-1] * scale)), mode="area")

@@ -314,6 +314,25 @@ def test_decoded_pixels_are_denormalized_and_truncated_to_8_bits() -> None:
     assert image.getpixel((2047, 0)) == (254, 254, 254)
 
 
+def test_previews_show_each_step_x0_ending_at_the_decoded_latents(monkeypatch) -> None:
+    monkeypatch.setattr(minimax_h3_image, "MIN_GENERATION_AREA", 256 * 256)
+    pipe = _pipe()
+    decoded, previews = [], []
+    decode = pipe.vae.decode
+    monkeypatch.setattr(pipe.vae, "decode", lambda z, **kw: decoded.append(z) or decode(z, **kw))
+
+    with torch.inference_mode():
+        pipe(
+            prompt="cat", width=256, height=256, generator=torch.Generator().manual_seed(1), on_latents=previews.append
+        )
+
+    assert len(previews) == minimax_h3_image.STEPS
+    assert all(x.shape == (1, 24, 1, 16, 16) for x in previews)
+    mean = torch.tensor(pipe.vae.config.latents_mean).view(1, -1, 1, 1)
+    std = torch.tensor(pipe.vae.config.latents_std).view(1, -1, 1, 1)
+    assert torch.equal(previews[-1][:, :, 0] * std + mean, decoded[0])  # the last step lands on x0 exactly
+
+
 def test_runner_stops_when_cancelled() -> None:
     params = engine.GenerateParams(architecture="minimax_h3_image", prompt="cat", width=256, height=256, seed=1)
     steps: list[int] = []
