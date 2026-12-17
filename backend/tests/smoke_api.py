@@ -32,11 +32,14 @@ def wait(job_id):
 
 def pick_local_components(arch, files):
     components = {}
+    no_defaults = not any(slot.get("default_files") for slot in arch["slots"])
     for slot in arch["slots"]:
         local_files = files.get(slot["folder"], [])
         defaults = slot.get("default_files", [])
         pick = next((f for f in defaults if f in local_files), None)
-        if pick is None and slot["key"] == "checkpoint" and local_files:
+        # a checkpoint, or any slot of an architecture without auto-download defaults (MiniMax H3 Image), takes any
+        # local file
+        if pick is None and (slot["key"] == "checkpoint" or no_defaults) and local_files:
             pick = local_files[0]
         if pick is not None:
             components[slot["key"]] = pick
@@ -60,7 +63,7 @@ for arch in catalog["architectures"]:
         "negative_prompt": "模糊",
         "width": 256,
         "height": 256,
-        "steps": 2,
+        "steps": 2,  # fixed-sampling architectures run their own step count
         "cfg": arch["default_cfg"],
         "seed": 1,
     }
@@ -70,7 +73,8 @@ for arch in catalog["architectures"]:
     job = wait(call("POST", "/jobs", params)["id"])
     assert job["status"] == "done", job
     with Image.open(store.path_of(job["image"]["id"])) as im:
-        assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
+        steps = arch["default_steps"] if arch["fixed_sampling"] else 2
+        assert im.info["parameters"].startswith(f"太空衣貓咪\nNegative prompt: 模糊\nSteps: {steps},"), im.info
         meta = json.loads(im.info["better_diffusion_ui"])
         assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
     assert any(m["id"] == job["image"]["id"] for m in call("GET", "/images"))
