@@ -8,7 +8,7 @@ import sys
 import time
 import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial, wraps
@@ -23,10 +23,9 @@ from diffusers import AutoencoderKLQwenImage
 from diffusers.hooks import apply_group_offloading
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
 from diffusers.utils.torch_utils import randn_tensor as _orig_randn_tensor
-from fastsafetensors import SafeTensorsFileLoader
-from fastsafetensors.copier import nogds
 from PIL import Image
 from safetensors import safe_open
+from safetensors.torch import _getdtype
 from transformers import Qwen2Tokenizer
 
 from .. import models, settings
@@ -122,6 +121,24 @@ def report_phase(phase: models.Phase) -> None:
     report.on_status(phase)
 
 
+_READ_THREADS = 16
+_READ_PIECE = 32 << 20
+# dtypes safe_open reads that safetensors' Python table lacks
+_EXTRA_DTYPES = {"F8_E8M0": torch.float8_e8m0fnu, "F4": torch.float4_e2m1fn_x2}
+
+
+def _read_pieces(path: str, pieces: list[tuple[int, memoryview]]) -> int:
+    """Read each (file offset, buffer) piece of `path`; the number of bytes read."""
+    with open(path, "rb", buffering=0) as f:
+        for offset, view in pieces:
+            f.seek(offset)
+            while view.nbytes:
+                if not (got := f.readinto(view)):
+                    raise EOFError(f"{path} ends inside its tensor data")
+                view = view[got:]
+    return sum(view.nbytes for _, view in pieces)
+
+
 def load_safetensors(path: Path) -> dict[str, Any]:
     """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
@@ -131,28 +148,46 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     shards = [str(shard) for shard in models.shard_paths(path)]
     if report := _load_report.get():
         report.on_status("loading_model", **report.args)
-    if settings.load().fast_safetensors:
-        if sys.platform == "linux":
-            # shortcut: skips the hint for libcudart.so, which pip wheels lack; drop once fastsafetensors ships its PR 148
-            nogds.load_library_func()
-        # mmap page faults read at queue depth 1; fastsafetensors reads in parallel
-        # (O_DIRECT on local Linux filesystems, through the page cache on Windows, which lacks os.O_DIRECT)
-        loader = SafeTensorsFileLoader(None, "cpu", nogds=True)
+    if settings.load().fast_safetensors:  # mmap page faults read at queue depth 1
+        batches = []
+        for shard in shards:
+            # rejects bad headers: sizes past the file or the format's limit, offsets out of bounds or off their shape
+            with safe_open(shard, "pt", device="cpu") as f:
+                _merge_metadata(metadata, f.metadata())
+            with open(shard, "rb") as f:
+                base = 8 + int.from_bytes(f.read(8), "little")
+                header = json.loads(f.read(base - 8))
+            header.pop("__metadata__", None)
+            pieces = []
+            for k, v in header.items():
+                start, end = v["data_offsets"]
+                data = torch.empty(end - start, dtype=torch.uint8)
+                shape = v["shape"]
+                if v["dtype"] == "F4":  # the header counts FP4 values; safe_open packs two per byte, as here
+                    shape = [*shape[:-1], shape[-1] // 2]
+                dtype = _EXTRA_DTYPES.get(v["dtype"]) or _getdtype(v["dtype"])
+                state_dict[k] = torch.empty(0, dtype=dtype).set_(data.untyped_storage(), 0, shape)
+                view = memoryview(data.numpy())
+                pieces += [(base + start + i, view[i : i + _READ_PIECE]) for i in range(0, end - start, _READ_PIECE)]
+            pieces.sort(key=lambda piece: piece[0])
+            batch: list[tuple[int, memoryview]] = []
+            size = 0
+            for piece in pieces:
+                batch.append(piece)
+                size += piece[1].nbytes
+                if size >= _READ_PIECE:
+                    batches.append((shard, batch))
+                    batch, size = [], 0
+            if batch:
+                batches.append((shard, batch))
+        pool = ThreadPoolExecutor(_READ_THREADS)
         try:
-            loader.add_filenames({0: shards})
-            buffer = loader.copy_files_to_device(allow_inflight=True)  # get_tensor waits for its own bytes only
-            try:
-                for k in buffer.key_to_rank_lidx:
-                    state_dict[k] = buffer.get_tensor(k)
-                    if report:
-                        start, end = loader.frames[k].data_offsets
-                        report.read(end - start)
-            finally:
-                buffer.close()
-            for meta, _ in loader.meta.values():
-                _merge_metadata(metadata, meta.metadata)
+            for read in as_completed([pool.submit(_read_pieces, *batch) for batch in batches]):
+                size = read.result()
+                if report:
+                    report.read(size)
         finally:
-            loader.close()
+            pool.shutdown(cancel_futures=True)  # a failed read skips the queued rest of the model
     else:
         for shard in shards:  # no progress: mmap reads the data only when a later step touches it
             with safe_open(shard, "pt", device="cpu") as f:
@@ -349,7 +384,7 @@ def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
         view.copy_(t.data)
         if t._base is None:
             t.data = view
-        else:  # .data = keeps a view's _base, e.g. a QuantLinear scale's whole loaded file, alive
+        else:  # .data = keeps a view's _base alive
             torch.utils.swap_tensors(t, view)
         slot[1] = (off + n + 511) & ~511
         remaining -= n + 511

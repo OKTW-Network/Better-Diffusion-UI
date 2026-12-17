@@ -399,6 +399,7 @@ def load(
         dtype,
         "Anima 3.8B Transformer",
     )
+    del transformer_sd
     text_encoder_2 = common.instantiate_and_load(
         build_qwen35_encoder,
         adapt_qwen35_state_dict(common.load_safetensors(paths["text_encoder_2"])),

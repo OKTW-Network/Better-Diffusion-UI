@@ -323,6 +323,7 @@ def load(
         dtype,
         "Anima Text Conditioner",
     )
+    del transformer_sd, conditioner_sd
     pipe, hooks = build_pipe(
         paths, config_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
     )

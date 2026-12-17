@@ -1138,7 +1138,7 @@ export interface components {
             tunable_op: boolean;
             /**
              * Fast Safetensors
-             * @description load weights with fastsafetensors' parallel reads instead of mmap
+             * @description load weights with parallel reads instead of mmap
              * @default true
              */
             fast_safetensors: boolean;

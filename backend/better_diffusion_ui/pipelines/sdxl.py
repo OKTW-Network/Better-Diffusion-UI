@@ -729,17 +729,13 @@ def load(
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
     ckpt = common.load_safetensors(paths["checkpoint"])
     model_dtype = _denoiser_dtype(ckpt, dtype)
-    return _build_pipeline(
-        _load_unet(ckpt, model_dtype),
-        _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
-        _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype),
-        config_dir,
-        device,
-        offload,
-        "v_pred" in ckpt,  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
-        loras,
-    )
+    v_pred = "v_pred" in ckpt  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
+    unet = _load_unet(ckpt, model_dtype)
+    clip_l = _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype)
+    clip_g = _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype)
+    vae = _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype)
+    del ckpt  # its unused and dtype-cast weights would otherwise stay in RAM through offload
+    return _build_pipeline(unet, clip_l, clip_g, vae, config_dir, device, offload, v_pred, loras)
 
 
 def load_split(

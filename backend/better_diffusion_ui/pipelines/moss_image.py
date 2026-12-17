@@ -139,6 +139,19 @@ class MossImageRunner:
         return image, p.sampler
 
 
+def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:
+    """Load the FLUX.2 VAE; its state dict is freed on return instead of staying in RAM through the rest of load."""
+    sd = common.load_safetensors(path)
+    return common.instantiate_and_load(
+        lambda: AutoencoderKLFlux2(
+            decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **common.vae_image_channels(sd)
+        ),
+        lambda m: adapt_flux2_vae_state_dict(sd, m.config),
+        vae_dtype,  # upstream uses fp32, doubling decode VRAM; bf16 decodes fine
+        "MOSS-Image FLUX.2 VAE",
+    )
+
+
 def load(
     paths: dict[str, Path],
     config_dir: Path,
@@ -166,15 +179,7 @@ def load(
         "MOSS-Image Text Encoder",
     )
 
-    vae_sd = common.load_safetensors(paths["vae"])
-    vae = common.instantiate_and_load(
-        lambda: AutoencoderKLFlux2(
-            decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **common.vae_image_channels(vae_sd)
-        ),
-        lambda m: adapt_flux2_vae_state_dict(vae_sd, m.config),
-        vae_dtype,  # upstream uses fp32, doubling decode VRAM; bf16 decodes fine
-        "MOSS-Image FLUX.2 VAE",
-    )
+    vae = _load_vae(paths["vae"], vae_dtype)
 
     pipe = MOSSImagePipeline(
         transformer=transformer,

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from accelerate import cpu_offload_with_hook
-from fastsafetensors.copier import nogds
+from safetensors import SafetensorError
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
 
@@ -37,7 +37,13 @@ from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
 def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings.save(settings.SystemSettings(fast_safetensors=fast))
-    plain = {"a": torch.randn(3, 5, dtype=torch.bfloat16), "b": torch.arange(7, dtype=torch.uint8), "d": torch.randn(2)}
+    monkeypatch.setattr(common, "_READ_PIECE", 8)  # tensors split across reads, reads batched across tensors
+    plain = {
+        "a": torch.randn(3, 5, dtype=torch.bfloat16),
+        "b": torch.arange(7, dtype=torch.uint8),
+        "d": torch.randn(2),
+        "e": torch.empty(0, 3),
+    }
     save_file(plain, tmp_path / "m-00001-of-00002.safetensors")
     save_file(
         {"x.weight": torch.randn(4, 4).to(torch.float8_e4m3fn), "x.weight_scale": torch.ones(())},
@@ -52,18 +58,61 @@ def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, 
     assert isinstance(loaded["x.weight"], QuantWeight)  # shard 2's header metadata was read
 
 
-def test_load_safetensors_works_on_linux_without_an_unversioned_libcudart(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("fast", [True, False])
+def test_load_safetensors_reads_e8m0_and_fp4(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(common, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(nogds, "_loaded_library", False)
-    monkeypatch.setattr(nogds, "resolve_runtime_lib_name", lambda fw=None: "libcudart-missing.so" if fw else "")
-    save_file({"a": torch.arange(7)}, tmp_path / "m.safetensors")
+    settings.save(settings.SystemSettings(fast_safetensors=fast))
+    header = (  # save_file can write neither
+        b'{"s":{"dtype":"F8_E8M0","shape":[2],"data_offsets":[0,2]},'
+        b'"q":{"dtype":"F4","shape":[2,4],"data_offsets":[2,6]}}'
+    )
+    path = tmp_path / "m.safetensors"
+    path.write_bytes(len(header).to_bytes(8, "little") + header + bytes([127, 130, 0x21, 0x43, 0x65, 0x87]))
 
-    assert torch.equal(load_safetensors(tmp_path / "m.safetensors")["a"], torch.arange(7))
+    loaded = load_safetensors(path)
+
+    assert loaded["s"].dtype == torch.float8_e8m0fnu and loaded["s"].view(torch.uint8).tolist() == [127, 130]
+    assert loaded["q"].dtype == torch.float4_e2m1fn_x2 and loaded["q"].shape == (2, 2)
+    assert loaded["q"].view(torch.uint8).tolist() == [[0x21, 0x43], [0x65, 0x87]]
+
+
+@pytest.mark.parametrize("broken", ["lfs pointer", "truncated"])
+def test_load_safetensors_rejects_a_broken_file(tmp_path, monkeypatch, broken) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    path = tmp_path / "m.safetensors"
+    save_file({"a": torch.arange(64)}, path)
+    if broken == "lfs pointer":  # its text would read as a header of several petabytes
+        path.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 512\n")
+    else:
+        path.write_bytes(path.read_bytes()[:-8])
+
+    with pytest.raises(SafetensorError):
+        load_safetensors(path)
+
+
+def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(common, "_READ_THREADS", 1)
+    monkeypatch.setattr(common, "_READ_PIECE", 64)
+    save_file({"a": torch.zeros(1024)}, tmp_path / "m.safetensors")
+    reads = []
+
+    def fail(*_args) -> int:
+        reads.append(1)
+        if len(reads) == 1:
+            raise OSError("drive disconnected")
+        time.sleep(0.01)
+        return 64
+
+    monkeypatch.setattr(common, "_read_pieces", fail)
+    with pytest.raises(OSError, match="drive disconnected"):
+        load_safetensors(tmp_path / "m.safetensors")
+    assert len(reads) < 4  # of 64 batches
 
 
 def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(common, "_READ_PIECE", 4096 * 4)  # one read per tensor
     paths = [tmp_path / "a.safetensors", tmp_path / "b.safetensors"]
     for path in paths:
         save_file({"x": torch.zeros(4096), "y": torch.zeros(4096)}, path)
@@ -205,7 +254,7 @@ def test_pin_packed_keeps_values_in_less_pinned_memory_than_pinning_each() -> No
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
 def test_pin_packed_frees_the_loaded_file_behind_a_view_buffer() -> None:
-    loaded = torch.arange(1000.0)  # stands in for a whole safetensors file, as fastsafetensors loads it
+    loaded = torch.arange(1000.0)  # stands in for a buffer other weights are views of
     layer = torch.nn.Module()
     layer.register_buffer("weight_scale", loaded[10:20])
     file_alive = weakref.ref(loaded)
