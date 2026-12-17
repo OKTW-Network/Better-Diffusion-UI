@@ -6,6 +6,7 @@ import {
   ignoresNegativePrompt,
   lockedDimensionBounds,
   matchesSizePreset,
+  maxSide,
   resolveAspectRatio,
   scaleLockedDimensions,
   sizePresetsFor,
@@ -157,7 +158,18 @@ describe('per-architecture size limits', () => {
   it('clamps to the architecture max and uses its own presets', () => {
     assert.equal(clampDimension(9999, 32, 6272), 6272)
     assert.equal(clampDimension(4096, 8), 2048)
-    assert.deepEqual(scaleLockedDimensions('width', 9999, 16 / 9, 32, 6272), { width: 6272, height: 3520 })
+    const maxArea = 20 * 1024 * 1024
+    assert.deepEqual(scaleLockedDimensions('width', 9999, 16 / 9, 32, 6272, maxArea), { width: 6080, height: 3424 })
+    for (const ratio of [1, 2 / 3, 16 / 9, 9 / 16, 6272 / 2688, 1.37]) {
+      for (const axis of ['width', 'height'] as const) {
+        const { width, height } = scaleLockedDimensions(axis, 9999, ratio, 32, 6272, maxArea)
+        assert.ok(width * height <= maxArea, `${axis} ${ratio}: ${width}x${height}`)
+      }
+    }
+    assert.equal(maxSide(3072, 32, 6272, maxArea), 6272)
+    // in-range sizes, as history apply-size passes every one through, come back unchanged
+    assert.deepEqual(scaleLockedDimensions('width', 4096, 4096 / 5120, 32, 6272, maxArea), { width: 4096, height: 5120 })
+    assert.equal(maxSide(6272, 32, 6272, maxArea), 3328)
 
     const presets = sizePresetsFor({
       size_presets: [{ label: '16:9', width: 5472, height: 3072 }],

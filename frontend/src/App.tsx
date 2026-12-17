@@ -50,7 +50,9 @@ import {
   availableSchedules,
   clampDimension,
   ignoresNegativePrompt,
+  maxSide,
   resolveAspectRatio,
+  scaleLockedDimensions,
   sizePresetsFor,
 } from '@/lib/utils'
 import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
@@ -499,6 +501,16 @@ export default function App() {
       const loras = arch.lora_folder === activeArch?.lora_folder ? p.loras : []
       return { ...p, ...archDefaults(arch, p, activeArch), components: nextComponents, loras }
     })
+    lockToArchSize(arch)
+  }
+
+  /** A locked ratio follows the size archDefaults switches to. */
+  function lockToArchSize(arch: ArchitectureInfo) {
+    const { width, height } = archDefaults(arch, genParams, activeArch)
+    if (width === genParams.width && height === genParams.height) return
+    setLockedRatio((r) =>
+      r === null ? r : resolveAspectRatio(width, height, arch.dimension_multiple, sizePresetsFor(arch)),
+    )
   }
 
   function handleComponentChange(slotKey: string, value: string) {
@@ -524,6 +536,7 @@ export default function App() {
   function applyModel(m: InspectedImage) {
     const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
     if (!targetArch) return
+    if (genParams.architecture !== m.architecture) lockToArchSize(targetArch)
     setGenParams((p) => {
       if (p.architecture !== m.architecture) {
         return {
@@ -546,7 +559,16 @@ export default function App() {
     triggerFeedback('model')
   }
 
-  function applySize(width: number, height: number) {
+  function applySize(w: number, h: number) {
+    // A size from another architecture may exceed this one's limits: shrink it, keeping its ratio
+    const { width, height } = scaleLockedDimensions(
+      'width',
+      w,
+      w / h,
+      activeArch?.dimension_multiple,
+      activeArch?.max_dimension,
+      activeArch?.max_area,
+    )
     setGenParams((p) => ({ ...p, width, height }))
     setLockedRatio((r) =>
       r !== null && width > 0 && height > 0
@@ -636,11 +658,16 @@ export default function App() {
     setSubmitError(null)
     setSelectedHistoryId(null)
     const mult = activeArch?.dimension_multiple ?? 8
+    const width = clampDimension(genParams.width, mult, activeArch?.max_dimension)
     const sanitizedGen: GenerationSettings = {
       ...effectiveGenParams,
       components: cleanedComponents,
-      width: clampDimension(genParams.width, mult, activeArch?.max_dimension),
-      height: clampDimension(genParams.height, mult, activeArch?.max_dimension),
+      width,
+      height: clampDimension(
+        genParams.height,
+        mult,
+        maxSide(width, mult, activeArch?.max_dimension, activeArch?.max_area),
+      ),
       steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(genParams.steps) ? genParams.steps : 1))),
       cfg: Math.min(30, Math.max(0, Number.isFinite(genParams.cfg) ? genParams.cfg : 0)),
       seed: genParams.seed == null ? null : String(genParams.seed),

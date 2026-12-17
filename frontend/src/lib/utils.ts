@@ -52,13 +52,22 @@ function safeAspectRatio(ratio: number, max: number): number {
   return Math.min(max / MIN_DIM, Math.max(MIN_DIM / max, ratio))
 }
 
-export function lockedDimensionBounds(ratio: number, multiple = 8, max = MAX_DIM) {
+const floorTo = (n: number, multiple: number) => Math.floor(n / multiple) * multiple
+
+/** The largest side allowed next to `other` under max_dimension `max` and max_area `maxArea`. */
+export function maxSide(other: number, multiple = 8, max = MAX_DIM, maxArea?: number | null): number {
+  return Math.min(max, floorTo((maxArea ?? Infinity) / other, multiple))
+}
+
+/** `maxArea` is the architecture's max_area. */
+export function lockedDimensionBounds(ratio: number, multiple = 8, max = MAX_DIM, maxArea?: number | null) {
   const r = safeAspectRatio(ratio, max)
+  const area = maxArea ?? Infinity
   return {
     minWidth: clampDimension(MIN_DIM * r, multiple, max),
-    maxWidth: clampDimension(max * r, multiple, max),
+    maxWidth: Math.min(clampDimension(max * r, multiple, max), floorTo(Math.sqrt(area * r), multiple)),
     minHeight: clampDimension(MIN_DIM / r, multiple, max),
-    maxHeight: clampDimension(max / r, multiple, max),
+    maxHeight: Math.min(clampDimension(max / r, multiple, max), floorTo(Math.sqrt(area / r), multiple)),
   }
 }
 
@@ -68,15 +77,20 @@ export function scaleLockedDimensions(
   ratio: number,
   multiple = 8,
   max = MAX_DIM,
+  maxArea?: number | null,
 ): { width: number; height: number } {
   const r = safeAspectRatio(ratio, max)
-  const bounds = lockedDimensionBounds(r, multiple, max)
+  const bounds = lockedDimensionBounds(r, multiple, max, maxArea)
+  const area = maxArea ?? Infinity
   const v = Number.isFinite(value) ? value : 1024
+  // Rounding the derived side up can still overshoot max_area by a sliver: step the driven side down until it fits
   if (axis === 'width') {
-    const width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple, max)
+    let width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple, max)
+    while (width > MIN_DIM && width * clampDimension(width / r, multiple, max) > area) width -= multiple
     return { width, height: clampDimension(width / r, multiple, max) }
   }
-  const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple, max)
+  let height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple, max)
+  while (height > MIN_DIM && height * clampDimension(height * r, multiple, max) > area) height -= multiple
   return { width: clampDimension(height * r, multiple, max), height }
 }
 

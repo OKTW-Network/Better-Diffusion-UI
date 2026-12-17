@@ -33,6 +33,7 @@ import {
   cn,
   lockedDimensionBounds,
   matchesSizePreset,
+  maxSide,
   resolveAspectRatio,
   scaleLockedDimensions,
   sizePresetsFor,
@@ -393,15 +394,16 @@ export function GenerationSettingsTab({
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
   const dimMax = activeArch?.max_dimension ?? 2048
+  const maxArea = activeArch?.max_area
   const sizePresets = sizePresetsFor(activeArch)
-  const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple, dimMax) : null
+  const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple, dimMax, maxArea) : null
   const activePreset =
     sizePresets.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ?? null
 
   const handleDimensionChange = (axis: 'width' | 'height', value: number | null) => {
     if (value === null) return
     if (lockedRatio !== null) {
-      const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple, dimMax)
+      const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple, dimMax, maxArea)
       onSizeChange(next.width, next.height)
     } else {
       onChange(axis, value)
@@ -410,10 +412,11 @@ export function GenerationSettingsTab({
 
   const handleDimensionCommit = (axis: 'width' | 'height', value: number | null) => {
     if (lockedRatio !== null) {
-      const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple, dimMax)
+      const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple, dimMax, maxArea)
       onSizeChange(next.width, next.height)
     } else {
-      onChange(axis, clampDimension(value ?? NaN, dimMultiple, dimMax))
+      const other = axis === 'width' ? params.height : params.width
+      onChange(axis, clampDimension(value ?? NaN, dimMultiple, maxSide(other, dimMultiple, dimMax, maxArea)))
     }
   }
   const archItems = catalog?.architectures.length
@@ -688,7 +691,7 @@ export function GenerationSettingsTab({
             <NumberField
               id={`${id}-width`}
               min={dimBounds?.minWidth ?? 256}
-              max={dimBounds?.maxWidth ?? dimMax}
+              max={dimBounds?.maxWidth ?? maxSide(params.height, dimMultiple, dimMax, maxArea)}
               step={dimMultiple}
               largeStep={64}
               snapOnStep
@@ -721,7 +724,7 @@ export function GenerationSettingsTab({
             <NumberField
               id={`${id}-height`}
               min={dimBounds?.minHeight ?? 256}
-              max={dimBounds?.maxHeight ?? dimMax}
+              max={dimBounds?.maxHeight ?? maxSide(params.width, dimMultiple, dimMax, maxArea)}
               step={dimMultiple}
               largeStep={64}
               snapOnStep
