@@ -102,7 +102,7 @@
   - 在「模型管理 → Civitai」搜尋 Krea 2 模型後按下載，按下即表示同意該模型的授權。
 
   Text Encoder 與 VAE 會在第一次生成時自動下載。架構請選擇與權重對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
-- **MiniMax H3 Image**：權重不會自動下載，請自行放入上表資料夾。若使用 MiniMax 原始的 `transformer/` 分片，請把同一個儲存庫根目錄的 `pdd_fused_heads.safetensors` 一併放在分片旁邊。
+- **MiniMax H3 Image**：第一次生成時會自動下載權重（預設為 Unsloth 的 INT8-ConvRot 主模型與 INT8 Text Encoder，以及 MiniMax 官方的 VAE），其他版本可在下拉選單中選擇。若自行放入 MiniMax 原始的 `transformer/` 分片，請把同一個儲存庫根目錄的 `pdd_fused_heads.safetensors` 一併放在分片旁邊。
 - **模型管理與 Civitai**：左側的「模型管理」可以瀏覽本機模型、設定封面與觸發詞，也能自動從 Civitai 補上觸發詞與封面。按 **Civitai** 就能搜尋（或直接貼上模型網址）並一鍵下載，部分模型需要先在 Civitai 帳號設定建立 API 金鑰並貼上。
 - **LoRA**：支援常見 kohya、ComfyUI、diffusers 格式，放入架構的 `lora/` 資料夾即可在生成頁面調整強度。決定強度後若要大量生成，可在 **System** 分頁開啟 **Fuse LoRA** 減少每步的額外耗時。
 - **量化模型（省記憶體）**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等 `.safetensors` 權重，放入對應元件資料夾即可自動辨識（**不支援 GGUF**）。建議搭配 **System** 分頁的 `torch.compile`（與 **INT8 / FP8 Matmul**）獲得接近甚至超越原版的速度。

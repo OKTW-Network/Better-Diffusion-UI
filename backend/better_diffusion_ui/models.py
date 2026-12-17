@@ -129,6 +129,10 @@ QWEN35_4B_REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 QWEN3_VL_4B_REVISION = "ebb281ec70b05090aa6165b016eac8ec08e71b17"
 # Pinned: the loader understands this snapshot's Semantic Connector v2 bundle
 ANIMA_3_8B_REVISION = "3ef641256377dc4e7efbf35d426ca31c1fe5180b"
+# Pinned: the loader understands these snapshots' key layouts and quant formats
+MINIMAX_H3_REVISION = "8ced60068623def5b74b4d10558117cb61d6482d"
+UNSLOTH_MINIMAX_H3_REVISION = "cae8483940f3ab5aafb242d0c6d2abccbcc6d6a2"
+UNSLOTH_MINIMAX_H3_VIDEO_REVISION = "ef59bb509ed406bb9fec489f184a1bc91381044d"
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
 
@@ -532,6 +536,49 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ("krea2", "vae"): (_QWEN_IMAGE_VAE,),
     ("krea2_turbo", "text_encoder"): (_QWEN3_VL_4B,),
     ("krea2_turbo", "vae"): (_QWEN_IMAGE_VAE,),
+    # Unsloth first, then MiniMax's own. MiniMax's original transformer/ shards are left out: they also need the
+    # repo-root PDD_HEADS_FILE
+    ("minimax_h3_image", "diffusion_model"): (
+        *(
+            DefaultWeightSource(
+                filename=f"MiniMax-H3-Image-{scheme}.safetensors",
+                repo_id="unsloth/MiniMax-H3-Image-FP8",
+                repo_file=f"MiniMax-H3-Image-{scheme}.safetensors",
+                revision=UNSLOTH_MINIMAX_H3_REVISION,
+            )
+            for scheme in ("INT8-ConvRot", "FP8")
+        ),
+        DefaultWeightSource(
+            filename="minimax_h3_image_diffusers_bf16",
+            repo_id="MiniMaxAI/MiniMax-H3-Image",
+            repo_file="transformer_diffusers/diffusion_pytorch_model.safetensors.index.json",
+            revision=MINIMAX_H3_REVISION,
+        ),
+    ),
+    # Unsloth's INT8 copy lives in its MiniMax-H3 video repo
+    ("minimax_h3_image", "text_encoder"): (
+        DefaultWeightSource(
+            filename="qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+            repo_id="unsloth/MiniMax-H3-FP8",
+            repo_file="text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+            revision=UNSLOTH_MINIMAX_H3_VIDEO_REVISION,
+        ),
+        DefaultWeightSource(
+            filename="minimax_h3_te_official_bf16",
+            repo_id="MiniMaxAI/MiniMax-H3-Image",
+            repo_file="text_encoder/model.safetensors.index.json",
+            revision=MINIMAX_H3_REVISION,
+        ),
+    ),
+    # Unsloth publishes no VAE
+    ("minimax_h3_image", "vae"): (
+        DefaultWeightSource(
+            filename="minimax_h3_image_vae_diffusers.safetensors",
+            repo_id="MiniMaxAI/MiniMax-H3-Image",
+            repo_file="vae_diffusers/diffusion_pytorch_model.safetensors",
+            revision=MINIMAX_H3_REVISION,
+        ),
+    ),
 }
 
 

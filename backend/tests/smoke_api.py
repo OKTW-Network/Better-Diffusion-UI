@@ -32,14 +32,12 @@ def wait(job_id):
 
 def pick_local_components(arch, files):
     components = {}
-    no_defaults = not any(slot.get("default_files") for slot in arch["slots"])
     for slot in arch["slots"]:
         local_files = files.get(slot["folder"], [])
         defaults = slot.get("default_files", [])
         pick = next((f for f in defaults if f in local_files), None)
-        # a checkpoint, or any slot of an architecture without auto-download defaults (MiniMax H3 Image), takes any
-        # local file
-        if pick is None and (slot["key"] == "checkpoint" or no_defaults) and local_files:
+        # a checkpoint, or a slot without auto-download defaults (Krea 2's diffusion model), takes any local file
+        if pick is None and (slot["key"] == "checkpoint" or not defaults) and local_files:
             pick = local_files[0]
         if pick is not None:
             components[slot["key"]] = pick
