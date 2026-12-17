@@ -464,6 +464,36 @@ export interface components {
              * @description DiT block count; skip layer indices must be below it
              */
             dit_layers?: number | null;
+            /**
+             * Max Dimension
+             * @description Largest width or height
+             * @default 2048
+             */
+            max_dimension: number;
+            /**
+             * Max Area
+             * @description Largest width * height, if below max_dimension squared
+             */
+            max_area?: number | null;
+            /**
+             * Fixed Sampling
+             * @description Steps and CFG are fixed to the defaults (distilled checkpoints)
+             * @default false
+             */
+            fixed_sampling: boolean;
+            /**
+             * Default Size
+             * @description (width, height) to switch to, if not 1024x1024
+             */
+            default_size?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Size Presets
+             * @description Replaces the UI's 1024-pixel size presets
+             */
+            size_presets?: components["schemas"]["SizePreset"][] | null;
         };
         /** Body_set_civitai_key_api_civitai_key_put */
         Body_set_civitai_key_api_civitai_key_put: {
@@ -733,11 +763,13 @@ export interface components {
             negative_prompt: string;
             /**
              * Width
+             * @description The architecture may allow less
              * @default 1024
              */
             width: number;
             /**
              * Height
+             * @description The architecture may allow less
              * @default 1024
              */
             height: number;
@@ -1076,6 +1108,18 @@ export interface components {
              * @description Fraction of steps where skipping stops
              */
             skip_layer_stop?: number | null;
+        };
+        /** SizePreset */
+        SizePreset: {
+            /**
+             * Label
+             * @description Aspect ratio, e.g. 16:9
+             */
+            label: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
         };
         /** SystemSettings */
         SystemSettings: {

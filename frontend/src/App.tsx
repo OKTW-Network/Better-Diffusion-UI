@@ -51,6 +51,7 @@ import {
   clampDimension,
   ignoresNegativePrompt,
   resolveAspectRatio,
+  sizePresetsFor,
 } from '@/lib/utils'
 import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
 
@@ -124,7 +125,9 @@ const pickSamplingOptions = (m: InspectedImage) =>
     (typeof SAMPLING_OPTION_KEYS)[number]
   >
 
-function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
+/** Defaults on switching to `arch`; leaving an architecture with its own default size returns to 1024. */
+function archDefaults(arch: ArchitectureInfo, p: GenerationSettings, from?: ArchitectureInfo) {
+  const [width, height] = arch.default_size ?? (from?.default_size ? [1024, 1024] : [p.width, p.height])
   return {
     architecture: arch.id,
     steps: arch.default_steps,
@@ -133,8 +136,8 @@ function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
     scheduler: null,
     ...RESET_SAMPLING_OPTIONS,
     a1111_prompt: p.a1111_prompt,
-    width: clampDimension(p.width, arch.dimension_multiple),
-    height: clampDimension(p.height, arch.dimension_multiple),
+    width: clampDimension(width, arch.dimension_multiple, arch.max_dimension),
+    height: clampDimension(height, arch.dimension_multiple, arch.max_dimension),
   }
 }
 
@@ -494,7 +497,7 @@ export default function App() {
         }
       }
       const loras = arch.lora_folder === activeArch?.lora_folder ? p.loras : []
-      return { ...p, ...archDefaults(arch, p), components: nextComponents, loras }
+      return { ...p, ...archDefaults(arch, p, activeArch), components: nextComponents, loras }
     })
   }
 
@@ -523,7 +526,12 @@ export default function App() {
     if (!targetArch) return
     setGenParams((p) => {
       if (p.architecture !== m.architecture) {
-        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
+        return {
+          ...p,
+          ...archDefaults(targetArch, p, activeArch),
+          components: { ...m.components },
+          loras: m.loras ?? [],
+        }
       }
       const sampler = resolveSamplerForArch(p.sampler, targetArch, p.prediction)
       return {
@@ -542,7 +550,12 @@ export default function App() {
     setGenParams((p) => ({ ...p, width, height }))
     setLockedRatio((r) =>
       r !== null && width > 0 && height > 0
-        ? resolveAspectRatio(width, height, activeArch?.dimension_multiple ?? 8)
+        ? resolveAspectRatio(
+            width,
+            height,
+            activeArch?.dimension_multiple ?? 8,
+            sizePresetsFor(activeArch),
+          )
         : r,
     )
     triggerFeedback('size')
@@ -569,7 +582,12 @@ export default function App() {
     setNegativePrompt(m.negative_prompt)
     setLockedRatio((r) =>
       r !== null && m.width > 0 && m.height > 0
-        ? resolveAspectRatio(m.width, m.height, targetArch?.dimension_multiple ?? 8)
+        ? resolveAspectRatio(
+            m.width,
+            m.height,
+            targetArch?.dimension_multiple ?? 8,
+            sizePresetsFor(targetArch),
+          )
         : r,
     )
     if (m.negative_prompt.trim()) {
@@ -621,8 +639,8 @@ export default function App() {
     const sanitizedGen: GenerationSettings = {
       ...effectiveGenParams,
       components: cleanedComponents,
-      width: clampDimension(genParams.width, mult),
-      height: clampDimension(genParams.height, mult),
+      width: clampDimension(genParams.width, mult, activeArch?.max_dimension),
+      height: clampDimension(genParams.height, mult, activeArch?.max_dimension),
       steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(genParams.steps) ? genParams.steps : 1))),
       cfg: Math.min(30, Math.max(0, Number.isFinite(genParams.cfg) ? genParams.cfg : 0)),
       seed: genParams.seed == null ? null : String(genParams.seed),

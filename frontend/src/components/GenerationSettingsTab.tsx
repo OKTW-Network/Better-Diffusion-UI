@@ -26,7 +26,6 @@ import { Slider } from '@/components/ui/slider'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
-  SIZE_PRESETS,
   availableSamplers,
   availableSchedules,
   clampDimension,
@@ -36,6 +35,7 @@ import {
   matchesSizePreset,
   resolveAspectRatio,
   scaleLockedDimensions,
+  sizePresetsFor,
 } from '@/lib/utils'
 
 interface GenerationSettingsTabProps {
@@ -392,14 +392,16 @@ export function GenerationSettingsTab({
 
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
   const dimMultiple = activeArch?.dimension_multiple ?? 8
-  const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple) : null
+  const dimMax = activeArch?.max_dimension ?? 2048
+  const sizePresets = sizePresetsFor(activeArch)
+  const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple, dimMax) : null
   const activePreset =
-    SIZE_PRESETS.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ?? null
+    sizePresets.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ?? null
 
   const handleDimensionChange = (axis: 'width' | 'height', value: number | null) => {
     if (value === null) return
     if (lockedRatio !== null) {
-      const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple)
+      const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple, dimMax)
       onSizeChange(next.width, next.height)
     } else {
       onChange(axis, value)
@@ -408,10 +410,10 @@ export function GenerationSettingsTab({
 
   const handleDimensionCommit = (axis: 'width' | 'height', value: number | null) => {
     if (lockedRatio !== null) {
-      const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple)
+      const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple, dimMax)
       onSizeChange(next.width, next.height)
     } else {
-      onChange(axis, clampDimension(value ?? NaN, dimMultiple))
+      onChange(axis, clampDimension(value ?? NaN, dimMultiple, dimMax))
     }
   }
   const archItems = catalog?.architectures.length
@@ -628,7 +630,7 @@ export function GenerationSettingsTab({
                 pressed={lockedRatio !== null}
                 onPressedChange={(pressed) => {
                   onLockedRatioChange(
-                    pressed ? resolveAspectRatio(params.width, params.height, dimMultiple) : null,
+                    pressed ? resolveAspectRatio(params.width, params.height, dimMultiple, sizePresets) : null,
                   )
                 }}
                 title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
@@ -648,7 +650,7 @@ export function GenerationSettingsTab({
             value={activePreset ? [activePreset.label] : []}
             onValueChange={(v) => {
               const preset =
-                SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
+                sizePresets.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
               if (preset) {
                 onSizeChange(preset.w, preset.h)
                 if (lockedRatio !== null) onLockedRatioChange(preset.ratio)
@@ -656,7 +658,7 @@ export function GenerationSettingsTab({
             }}
             className="grid w-full grid-cols-3"
           >
-            {SIZE_PRESETS.map((preset) => {
+            {sizePresets.map((preset) => {
               const active = activePreset?.label === preset.label
               return (
                 <ToggleGroupItem
@@ -686,7 +688,7 @@ export function GenerationSettingsTab({
             <NumberField
               id={`${id}-width`}
               min={dimBounds?.minWidth ?? 256}
-              max={dimBounds?.maxWidth ?? 2048}
+              max={dimBounds?.maxWidth ?? dimMax}
               step={dimMultiple}
               largeStep={64}
               snapOnStep
@@ -719,7 +721,7 @@ export function GenerationSettingsTab({
             <NumberField
               id={`${id}-height`}
               min={dimBounds?.minHeight ?? 256}
-              max={dimBounds?.maxHeight ?? 2048}
+              max={dimBounds?.maxHeight ?? dimMax}
               step={dimMultiple}
               largeStep={64}
               snapOnStep
@@ -785,29 +787,33 @@ export function GenerationSettingsTab({
         </section>
       )}
 
-      <NumberSetting
-        id={`${id}-steps`}
-        label={t('steps')}
-        value={params.steps}
-        min={1}
-        max={150}
-        step={1}
-        sliderMax={80}
-        className={hl('steps')}
-        onChange={(v) => onChange('steps', v)}
-      />
+      {!activeArch?.fixed_sampling && (
+        <>
+          <NumberSetting
+            id={`${id}-steps`}
+            label={t('steps')}
+            value={params.steps}
+            min={1}
+            max={150}
+            step={1}
+            sliderMax={80}
+            className={hl('steps')}
+            onChange={(v) => onChange('steps', v)}
+          />
 
-      <NumberSetting
-        id={`${id}-cfg`}
-        label={t('cfgScale')}
-        value={params.cfg}
-        min={0}
-        max={30}
-        step={0.5}
-        sliderMax={20}
-        className={hl('cfg')}
-        onChange={(v) => onChange('cfg', v)}
-      />
+          <NumberSetting
+            id={`${id}-cfg`}
+            label={t('cfgScale')}
+            value={params.cfg}
+            min={0}
+            max={30}
+            step={0.5}
+            sliderMax={20}
+            className={hl('cfg')}
+            onChange={(v) => onChange('cfg', v)}
+          />
+        </>
+      )}
 
       <section className={cn('grid gap-0.5', hl('seed'))}>
         <div className="flex items-center justify-between gap-2">

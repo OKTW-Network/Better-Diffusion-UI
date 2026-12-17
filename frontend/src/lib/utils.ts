@@ -40,26 +40,25 @@ export function clampSeed(digits: string): string {
 
 const MIN_DIM = 256
 const MAX_DIM = 2048
-const MIN_RATIO = MIN_DIM / MAX_DIM
-const MAX_RATIO = MAX_DIM / MIN_DIM
 
-export function clampDimension(n: number, multiple = 8): number {
-  const clamped = Math.min(MAX_DIM, Math.max(MIN_DIM, Number.isFinite(n) ? n : 1024))
+/** `max` is the architecture's max_dimension. */
+export function clampDimension(n: number, multiple = 8, max = MAX_DIM): number {
+  const clamped = Math.min(max, Math.max(MIN_DIM, Number.isFinite(n) ? n : 1024))
   return Math.round(clamped / multiple) * multiple
 }
 
-function safeAspectRatio(ratio: number): number {
+function safeAspectRatio(ratio: number, max: number): number {
   if (!Number.isFinite(ratio) || ratio <= 0) return 1
-  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio))
+  return Math.min(max / MIN_DIM, Math.max(MIN_DIM / max, ratio))
 }
 
-export function lockedDimensionBounds(ratio: number, multiple = 8) {
-  const r = safeAspectRatio(ratio)
+export function lockedDimensionBounds(ratio: number, multiple = 8, max = MAX_DIM) {
+  const r = safeAspectRatio(ratio, max)
   return {
-    minWidth: clampDimension(MIN_DIM * r, multiple),
-    maxWidth: clampDimension(MAX_DIM * r, multiple),
-    minHeight: clampDimension(MIN_DIM / r, multiple),
-    maxHeight: clampDimension(MAX_DIM / r, multiple),
+    minWidth: clampDimension(MIN_DIM * r, multiple, max),
+    maxWidth: clampDimension(max * r, multiple, max),
+    minHeight: clampDimension(MIN_DIM / r, multiple, max),
+    maxHeight: clampDimension(max / r, multiple, max),
   }
 }
 
@@ -68,16 +67,17 @@ export function scaleLockedDimensions(
   value: number,
   ratio: number,
   multiple = 8,
+  max = MAX_DIM,
 ): { width: number; height: number } {
-  const r = safeAspectRatio(ratio)
-  const bounds = lockedDimensionBounds(r, multiple)
+  const r = safeAspectRatio(ratio, max)
+  const bounds = lockedDimensionBounds(r, multiple, max)
   const v = Number.isFinite(value) ? value : 1024
   if (axis === 'width') {
-    const width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple)
-    return { width, height: clampDimension(width / r, multiple) }
+    const width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple, max)
+    return { width, height: clampDimension(width / r, multiple, max) }
   }
-  const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple)
-  return { width: clampDimension(height * r, multiple), height }
+  const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple, max)
+  return { width: clampDimension(height * r, multiple, max), height }
 }
 
 export interface SizePreset {
@@ -110,11 +110,23 @@ export function matchesSizePreset(
   )
 }
 
-export function resolveAspectRatio(width: number, height: number, multiple = 8): number {
+/** The architecture's own size presets, or the 1024-pixel ones. */
+export function sizePresetsFor(arch: ArchitectureInfo | undefined): readonly SizePreset[] {
+  const own = arch?.size_presets
+  if (!own?.length) return SIZE_PRESETS
+  return own.map((p) => ({ label: p.label, w: p.width, h: p.height, ratio: p.width / p.height }))
+}
+
+export function resolveAspectRatio(
+  width: number,
+  height: number,
+  multiple = 8,
+  presets: readonly SizePreset[] = SIZE_PRESETS,
+): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
-  const preset = SIZE_PRESETS.find((p) => matchesSizePreset(p, width, height, multiple))
+  const preset = presets.find((p) => matchesSizePreset(p, width, height, multiple))
   if (preset) return preset.ratio
-  const swapped = SIZE_PRESETS.find((p) => matchesSizePreset(p, height, width, multiple))
+  const swapped = presets.find((p) => matchesSizePreset(p, height, width, multiple))
   if (swapped) return 1 / swapped.ratio
   return width / height
 }

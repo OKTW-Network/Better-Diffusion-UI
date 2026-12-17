@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   SIZE_PRESETS,
+  clampDimension,
   ignoresNegativePrompt,
   lockedDimensionBounds,
   matchesSizePreset,
   resolveAspectRatio,
   scaleLockedDimensions,
+  sizePresetsFor,
 } from '../src/lib/utils.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
@@ -148,5 +150,20 @@ describe('dimension aspect ratio locking', () => {
 
       assert.equal(resolveAspectRatio(992, 1280, multiple), 992 / 1280)
     }
+  })
+})
+
+describe('per-architecture size limits', () => {
+  it('clamps to the architecture max and uses its own presets', () => {
+    assert.equal(clampDimension(9999, 32, 6272), 6272)
+    assert.equal(clampDimension(4096, 8), 2048)
+    assert.deepEqual(scaleLockedDimensions('width', 9999, 16 / 9, 32, 6272), { width: 6272, height: 3520 })
+
+    const presets = sizePresetsFor({
+      size_presets: [{ label: '16:9', width: 5472, height: 3072 }],
+    } as Parameters<typeof sizePresetsFor>[0])
+    assert.deepEqual(presets, [{ label: '16:9', w: 5472, h: 3072, ratio: 5472 / 3072 }])
+    assert.equal(resolveAspectRatio(5472, 3072, 32, presets), 5472 / 3072)
+    assert.equal(sizePresetsFor(undefined), SIZE_PRESETS)
   })
 })
