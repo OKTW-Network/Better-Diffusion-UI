@@ -91,7 +91,7 @@ class _TGrow(nn.Module):
         return self.conv(x).reshape(-1, c, h, w)
 
 
-def _taew_decoder(latent_channels: int = 16, patch: int = 1) -> nn.Sequential:
+def _tae_decoder(latent_channels: int = 16, patch: int = 1) -> nn.Sequential:
     """TAEHV decoder, time upscale (1, 2, 2): taew2_1 (Wan 2.1 latent space, 16 channels) or taeh3 (MiniMax H3,
     24 channels, 2x2 output patches)."""
     layers: list[nn.Module] = [_Clamp(), _conv(latent_channels, 256), nn.ReLU()]
@@ -102,7 +102,7 @@ def _taew_decoder(latent_channels: int = 16, patch: int = 1) -> nn.Sequential:
     return nn.Sequential(*layers, *([nn.PixelShuffle(patch)] if patch > 1 else []))
 
 
-def _decode_taew(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
+def _decode_tae(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
     """One latent frame -> the last of the frames TGrow expands it into (taehv trims the earlier ones)."""
     n = x.shape[0]
     for b in model:
@@ -131,7 +131,7 @@ def _diffusers_tiny_keys(sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]
     return out
 
 
-def _taew_keys(sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+def _tae_keys(sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     return {k.removeprefix("decoder."): v for k, v in sd.items() if k.startswith("decoder.")}
 
 
@@ -154,7 +154,7 @@ _SDXL = _Spec(
 # unmodified mirror of madebyollin/taehv safetensors/taew2_1.safetensors (sha256 04766eac…a93f)
 _QWEN_IMAGE_VAE = _Spec(
     "OzzyGT/taew2_1", "taew2_1.safetensors", "4f23bfa06fbb9bc3331d70db8c1dfc5eb2cd1441",
-    _taew_decoder, _taew_keys, lambda x: x[:, :, -1], _decode_taew,
+    _tae_decoder, _tae_keys, lambda x: x[:, :, -1], _decode_tae,
 )  # fmt: skip
 SPECS: dict[str, _Spec] = {
     "sdxl": _SDXL,
@@ -171,7 +171,7 @@ SPECS: dict[str, _Spec] = {
     # it the x0 estimate as one latent frame [B, 24, 1, H, W], in the normalized space the sampler works in
     "minimax_h3_image": _Spec(
         "OzzyGT/taeh3", "taeh3.safetensors", "1b25d92b4791bcadf87a690543800a52b75ee1fb",
-        lambda: _taew_decoder(24, patch=2), _taew_keys, lambda x: x[:, :, -1], _decode_taew, upscale=16,
+        lambda: _tae_decoder(24, patch=2), _tae_keys, lambda x: x[:, :, -1], _decode_tae, upscale=16,
     ),
 }  # fmt: skip
 
