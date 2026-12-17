@@ -1,8 +1,8 @@
 """MiniMax H3 Image (text-to-image): state-dict adapters, the pruned-adaLN variant, pipeline, runner and loader.
 
-The sampling steps follow diffusers' modular_pipelines/minimax_h3_image, the checkpoint key renames follow diffusers'
-convert_minimax_h3_transformer_checkpoint_to_diffusers, and the timestep curve of pruned checkpoints follows diffusers
-PR #15299 (all Apache-2.0, The MiniMax and HuggingFace Teams).
+The sampling steps follow diffusers' modular_pipelines/minimax_h3_image, the checkpoint key renames and the original
+shards' per-head qkv follow diffusers' convert_minimax_h3_transformer_checkpoint_to_diffusers, and the timestep curve
+of pruned checkpoints follows diffusers PR #15299 (all Apache-2.0, The MiniMax and HuggingFace Teams).
 """
 
 from __future__ import annotations
@@ -65,6 +65,8 @@ _KEY_RENAMES = (
     (".mlp.fc2.", ".ff.net.2."),
 )
 _PATCH_DIM = 24 * 2 * 2  # latent channels x patch rows per output head
+# The per-step output heads of MiniMax's original transformer/ shards, at the root of its repository
+PDD_HEADS_FILE = "pdd_fused_heads.safetensors"
 
 # Qwen3-VL-32B's text model up to the 50th of its 64 decoder layers, whose unnormalized output conditions the DiT;
 # text-only prompts give M-RoPE identical t/h/w positions, so mrope_section does not change the output
@@ -244,10 +246,13 @@ def _cat_rows(parts: list[Any]) -> Any:
     return quant.QuantWeight(first.layer, first.conf, joined)
 
 
-def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
-    """Comfy / original single-file keys to MiniMaxH3ImageTransformer2DModel; diffusers-format dicts pass through.
+def adapt_transformer_state_dict(raw_sd: dict[str, Any], pdd_heads: dict[str, Any] | None = None) -> dict[str, Any]:
+    """ComfyUI single files and MiniMax's original transformer/ shards to MiniMaxH3ImageTransformer2DModel keys;
+    diffusers-format dicts pass through.
 
-    Fused qkv splits and SwiGLU halves swap per output row, so quantized layers stay quantized.
+    Fused qkv splits and SwiGLU halves swap per output row, so quantized layers stay quantized. The original shards
+    (`pdd_heads` given, from PDD_HEADS_FILE) interleave qkv rows per head and keep the per-step output heads in that
+    separate file; their own final_layer.video_out is not one of them.
     """
     sd = {
         common.strip_any_prefix(k, _CHECKPOINT_PREFIXES): quant.wrap_unscaled_fp8(k, v) if k.endswith(".weight") else v
@@ -255,6 +260,7 @@ def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
     }
     if "context_embedder.weight" in sd:
         return sd
+    head_dim = next((v.shape[0] for k, v in sd.items() if k.endswith(".attn.q_norm.weight")), None)
     out: dict[str, Any] = {}
     for key, tensor in sd.items():
         if key.endswith(".comfy_attention.config") or key == "rope.inv_freq":  # attention backend hint; recomputed
@@ -263,7 +269,12 @@ def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
             key = "transformer_blocks." + key.removeprefix("blocks.")
         for old, new in _KEY_RENAMES:
             key = key.replace(old, new)
-        if key.endswith(".attn.qkv_proj.weight"):  # stacked [q; k; v] in every single-file release
+        if key.endswith(".attn.qkv_proj.weight") and pdd_heads is not None:  # per head [q k v]
+            # shortcut: dequantizes a quantized layer; no quantized release of this layout exists
+            w = tensor.dequantize() if isinstance(tensor, quant.QuantWeight) else tensor
+            for name, part in zip(("to_q", "to_k", "to_v"), w.unflatten(0, (-1, 3, head_dim)).unbind(1), strict=True):
+                out[key.replace("qkv_proj", name)] = part.flatten(0, 1)
+        elif key.endswith(".attn.qkv_proj.weight"):  # stacked [q; k; v] in every single-file release
             for name, part in zip(("to_q", "to_k", "to_v"), _chunk_rows(tensor, 3), strict=True):
                 out[key.replace("qkv_proj", name)] = part
         elif key.endswith(".ff.net.0.proj.weight"):  # [gate; value], diffusers' SwiGLU reads [value; gate]
@@ -273,19 +284,30 @@ def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
             out[key] = tensor
     for suffix in ("weight", "bias"):
         bank = out.pop(f"proj_out.{suffix}", None)
+        if pdd_heads is not None:
+            for step, head in enumerate(pdd_heads[f"video_out.{suffix}"].float().unbind(0)):
+                out[f"pdd_proj_out.{step}.{suffix}"] = head
+            continue
         if bank is None:
             continue
         bank = (bank.dequantize() if isinstance(bank, quant.QuantWeight) else bank).float()
         if bank.shape[0] == _PATCH_DIM:
             raise ValueError(
-                "this is MiniMax's original transformer/ format, whose per-step output heads live in a separate "
-                "file and whose qkv rows interleave per head; use the transformer_diffusers/ folder or a ComfyUI file"
+                f"this is MiniMax's original transformer/ folder, whose per-step output heads live in {PDD_HEADS_FILE} "
+                "at the root of its repository: copy that file into the folder, next to the shards"
             )
         # One head per step, head-major: the first step's head, then every later head minus the first
         heads = bank.unflatten(0, (-1, _PATCH_DIM))
         for step in range(heads.shape[0]):
             out[f"pdd_proj_out.{step}.{suffix}"] = heads[0] if step == 0 else heads[0] + heads[step]
     return out
+
+
+def read_transformer_state_dict(path: Path) -> dict[str, Any]:
+    """The transformer's weights from a file or shard folder, with an original folder's PDD_HEADS_FILE."""
+    heads = path / PDD_HEADS_FILE if path.is_dir() else None
+    pdd_heads = common.load_safetensors(heads) if heads is not None and heads.is_file() else None
+    return adapt_transformer_state_dict(common.load_safetensors(path), pdd_heads)
 
 
 def adapt_vae_state_dict(raw_sd: dict[str, Any], heads: int) -> dict[str, Any]:
@@ -470,7 +492,7 @@ def load(
     loras: list[tuple[Path, float | None]],
 ) -> MiniMaxH3ImageRunner:
     """Load MiniMax H3 Image component safetensors into a MiniMaxH3ImageRunner."""
-    sd = adapt_transformer_state_dict(common.load_safetensors(paths["diffusion_model"]))
+    sd = read_transformer_state_dict(paths["diffusion_model"])
     curve = curve_shape(sd)
     transformer = common.instantiate_and_load(
         lambda: make_transformer(curve, dtype), sd, dtype, "MiniMax H3 Image Transformer"

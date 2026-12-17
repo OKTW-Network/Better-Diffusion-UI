@@ -141,10 +141,36 @@ def test_comfy_checkpoint_loads_quantized_and_matches_the_model(tmp_path) -> Non
         torch.testing.assert_close(_forward(model, step=step), _forward(reference, step=step))
 
 
-def test_original_transformer_format_is_rejected() -> None:
+def test_original_folder_with_its_heads_file_matches_the_model(tmp_path) -> None:
+    reference = _transformer()
+    sd = reference.state_dict()
+    original = _to_comfy(sd)
+    heads, dim = _CONFIG["num_attention_heads"], _CONFIG["attention_head_dim"]
+    for key in [k for k in original if k.endswith(".attn.qkv_proj.weight")]:  # [q; k; v] -> per head [q k v]
+        original[key] = original[key].unflatten(0, (3, heads, dim)).transpose(0, 1).flatten(0, 2).contiguous()
+    original["model.diffusion_model.final_layer.video_out.weight"] = torch.randn(96, 32)  # not one of the heads
+    original["model.diffusion_model.final_layer.video_out.bias"] = torch.randn(96)
+    folder = tmp_path / "transformer"
+    folder.mkdir()
+    save_file(original, folder / "model-00001-of-00001.safetensors")
+    pdd_heads = {
+        f"video_out.{s}": torch.stack([sd[f"pdd_proj_out.{i}.{s}"] for i in range(6)]) for s in ("weight", "bias")
+    }
+    save_file(pdd_heads, folder / minimax_h3_image.PDD_HEADS_FILE)
+
+    adapted = minimax_h3_image.read_transformer_state_dict(folder)
+    model = common.instantiate_and_load(
+        lambda: minimax_h3_image.make_transformer(None, torch.float32, **_CONFIG), adapted, torch.float32, "t"
+    )
+
+    for step in (0, 5):
+        torch.testing.assert_close(_forward(model, step=step), _forward(reference, step=step))
+
+
+def test_original_transformer_format_without_its_heads_file_is_rejected() -> None:
     sd = {"blocks.0.attn.qkv_proj.weight": torch.zeros(96, 32), "final_layer.video_out.weight": torch.zeros(96, 32)}
 
-    with pytest.raises(ValueError, match="transformer_diffusers"):
+    with pytest.raises(ValueError, match=minimax_h3_image.PDD_HEADS_FILE):
         minimax_h3_image.adapt_transformer_state_dict(sd)
 
 
