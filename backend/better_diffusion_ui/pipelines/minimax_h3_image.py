@@ -491,12 +491,16 @@ def load(
 
 
 def apply_offload(pipe: MiniMaxH3ImagePipeline, device: str, offload: models.CpuOffloadMode) -> None:
-    """The pipeline offload, with the DiT streamed per block and, under per-layer offload, the VAE moved in whole.
+    """The pipeline offload: DiT and text refiner blocks streamed whole, the VAE moved in whole under per-layer offload.
 
     The tiled decode runs the decoder once per 256-pixel tile, so per-layer offload would copy every VAE weight in
     again for each tile (minutes at 4 MP).
     """
-    streamed = pipe.transformer.transformer_blocks if offload in ("group", "sequential") else ()
+    # The text refiner blocks too: under accelerate's per-layer hooks a LoRA'd layer's weight would be read while its
+    # LoRA buffers are still offloaded
+    transformer = pipe.transformer
+    streamed = [*transformer.token_refiner.refiner_blocks, *transformer.transformer_blocks]
+    streamed = streamed if offload in ("group", "sequential") else []
     if streamed:
         pipe._exclude_from_cpu_offload = ["vae"]
     common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)

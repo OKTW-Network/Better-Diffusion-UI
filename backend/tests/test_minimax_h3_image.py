@@ -368,3 +368,24 @@ def test_per_layer_offload_moves_the_vae_in_whole_for_the_tiled_decode(offload) 
 
     assert image.size == (2048, 2048)
     assert all(p.device.type == "cpu" for p in pipe.vae.parameters())  # back in RAM once decoded
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+def test_lora_on_the_text_refiner_runs_under_sequential_offload(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(minimax_h3_image, "MIN_GENERATION_AREA", 512 * 512)
+    pipe = _pipe()
+    save_file(
+        {
+            "diffusion_model.token_refiner.blocks.0.attn.qkv_proj.lora_A.weight": torch.randn(4, 32),
+            "diffusion_model.token_refiner.blocks.0.attn.qkv_proj.lora_B.weight": torch.randn(96, 4),
+        },
+        tmp_path / "style.safetensors",
+    )
+    device = str(torch.accelerator.current_accelerator())
+    lora.load(pipe, [(tmp_path / "style.safetensors", None)], device, minimax_h3_image.adapt_lora_state_dict)
+    minimax_h3_image.apply_offload(pipe, device, "sequential")
+
+    with torch.inference_mode():
+        image = pipe(prompt="cat", width=512, height=512, generator=torch.Generator().manual_seed(1))
+
+    assert image.size == (512, 512)
