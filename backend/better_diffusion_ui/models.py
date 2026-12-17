@@ -45,7 +45,9 @@ class OnStatus(Protocol):
     def __call__(self, phase: Phase, /, **args: str | int) -> None: ...
 
 
-ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
+ArchitectureId = Literal[
+    "sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo", "minimax_h3_image"
+]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 MAX_DIMENSION = 8192  # the largest side any architecture allows; each sets its own ArchitectureInfo.max_dimension
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
@@ -369,6 +371,14 @@ CONFIG_SOURCES: dict[str, tuple[ConfigSource, ...]] = {
             revision=QWEN3_VL_4B_REVISION,
         ),
     ),
+    # MiniMax H3 Image's tokenizer.json is byte-identical to Qwen3-VL's; no file comes from MiniMax's repo
+    "minimax_h3_image": (
+        ConfigSource(
+            "Qwen/Qwen3-VL-4B-Instruct",
+            {"text_encoder/tokenizer.json": "tokenizer.json"},
+            revision=QWEN3_VL_4B_REVISION,
+        ),
+    ),
 }
 
 _ANIMA_TEXT_ENCODER = DefaultWeightSource(
@@ -673,6 +683,37 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             ("krea2_turbo", "Krea 2 Turbo", 8, 1.0),
         )
     },
+    "minimax_h3_image": ArchitectureInfo(
+        id="minimax_h3_image",
+        label="MiniMax H3 Image",
+        folder="minimax_h3_image",
+        lora_folder="minimax_h3_image/lora",
+        default_steps=6,
+        default_cfg=1.0,
+        dimension_multiple=32,
+        slots=[
+            _slot("minimax_h3_image", "diffusion_model", "Diffusion Model", "minimax_h3_image/transformer"),
+            _slot("minimax_h3_image", "text_encoder", "Text Encoder (Qwen3-VL-32B)", "minimax_h3_image/text_encoder"),
+            _slot("minimax_h3_image", "vae", "VAE", "minimax_h3_image/vae"),
+        ],
+        # guidance- and step-distilled: six steps on a fixed grid, one output head each, no CFG
+        fixed_sampling=True,
+        # generated at 4 MP or more (smaller sizes upscale the canvas), best near 16 MP
+        max_dimension=6272,
+        max_area=20 * 1024 * 1024,
+        default_size=(2048, 2048),
+        size_presets=[
+            SizePreset(label=label, width=w, height=h)
+            for label, w, h in (
+                ("1:1", 4096, 4096),
+                ("2:3", 3360, 5024),
+                ("3:2", 5024, 3360),
+                ("3:4", 3552, 4736),
+                ("9:16", 3072, 5472),
+                ("16:9", 5472, 3072),
+            )
+        ],
+    ),
 }
 
 SLOT_FOLDERS = sorted(

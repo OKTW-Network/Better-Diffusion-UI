@@ -427,7 +427,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "minimax_h3_image";
             /** Label */
             label: string;
             /** Folder */
@@ -747,7 +747,7 @@ export interface components {
              * @default sdxl
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "minimax_h3_image";
             /** Components */
             components?: {
                 [key: string]: string;
@@ -890,7 +890,7 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "minimax_h3_image";
             /** Components */
             components: {
                 [key: string]: string;

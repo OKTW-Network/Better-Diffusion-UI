@@ -36,6 +36,7 @@ BASE_MODELS: dict[str, tuple[models.ArchitectureId, ...]] = {
     "Anima": ("anima", "anima_3_8b"),
     "Krea 2": ("krea2",),
     "MOSS Image": ("moss_image",),
+    "MiniMax H3 Image": ("minimax_h3_image",),
 }
 LORA_TYPES = ("LORA", "LoCon", "DoRA")
 MODEL_TYPES = ("Checkpoint", *LORA_TYPES, "VAE")

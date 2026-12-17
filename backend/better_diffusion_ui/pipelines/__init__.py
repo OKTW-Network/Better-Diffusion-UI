@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from .. import models
-from . import anima, anima_3_8b, krea2, lora, moss_image, sdxl
+from . import anima, anima_3_8b, krea2, lora, minimax_h3_image, moss_image, sdxl
 from .common import PipelineRunner, compile_denoiser, set_vae_tiling
 
 _Loader = Callable[
@@ -24,6 +24,7 @@ _LOADERS: dict[models.ArchitectureId, _Loader] = {
     "moss_image": moss_image.load,
     "krea2": krea2.load,
     "krea2_turbo": krea2.load,
+    "minimax_h3_image": minimax_h3_image.load,
 }
 
 
