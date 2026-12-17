@@ -127,6 +127,20 @@ def test_rejects_unsafe_paths_and_invalid_params():
         )
 
 
+def test_size_limits_and_fixed_sampling_follow_the_architecture(monkeypatch):
+    with pytest.raises(ValueError, match="at most 2048 pixels per side"):
+        engine.GenerateParams(architecture="sdxl", prompt="cat", width=2304, height=1024)
+
+    big = models.ARCHITECTURES["sdxl"].model_copy(
+        update={"max_dimension": 4096, "max_area": 4096 * 2048, "fixed_sampling": True, "default_steps": 6}
+    )
+    monkeypatch.setitem(models.ARCHITECTURES, "sdxl", big)
+    p = engine.GenerateParams(architecture="sdxl", prompt="cat", width=4096, height=2048, steps=30, cfg=5.0)
+    assert (p.width, p.height, p.steps, p.cfg) == (4096, 2048, 6, big.default_cfg)
+    with pytest.raises(ValueError, match="pixels per image"):
+        engine.GenerateParams(architecture="sdxl", prompt="cat", width=4096, height=4096)
+
+
 def test_resolve_components_and_create_job_validation(model_root):
     models.ensure_model_dirs()
     resolved = models.resolve_components(

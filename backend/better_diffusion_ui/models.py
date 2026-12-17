@@ -47,6 +47,7 @@ class OnStatus(Protocol):
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
+MAX_DIMENSION = 8192  # the largest side any architecture allows; each sets its own ArchitectureInfo.max_dimension
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
 
 _SIGMA_SCHEDULES = ["Automatic", "Karras", "Exponential", "Beta", "SGM Uniform"]
@@ -182,8 +183,8 @@ class GenerateParams(SamplingOptions):
     loras: list[LoraRef] = Field(default_factory=list)
     prompt: str = Field(min_length=1)
     negative_prompt: str = ""
-    width: int = Field(1024, ge=256, le=2048, multiple_of=8)
-    height: int = Field(1024, ge=256, le=2048, multiple_of=8)
+    width: int = Field(1024, ge=256, le=MAX_DIMENSION, multiple_of=8, description="The architecture may allow less")
+    height: int = Field(1024, ge=256, le=MAX_DIMENSION, multiple_of=8, description="The architecture may allow less")
     steps: int = Field(25, ge=1, le=150)
     cfg: float = Field(7.0, ge=0, le=30)
     sampler: str | None = None
@@ -235,11 +236,18 @@ class GenerateParams(SamplingOptions):
                 if layer >= arch.dit_layers:
                     raise ValueError(f"{arch.label} skip layers must be 0-{arch.dit_layers - 1}, got {layer}")
 
+        if arch.fixed_sampling:
+            self.steps, self.cfg = arch.default_steps, arch.default_cfg
+
         mult = arch.dimension_multiple
         if self.width % mult != 0 or self.height % mult != 0:
             raise ValueError(
                 f"{arch.label} requires width and height divisible by {mult}, got {self.width}x{self.height}"
             )
+        if max(self.width, self.height) > arch.max_dimension:
+            raise ValueError(f"{arch.label} allows at most {arch.max_dimension} pixels per side")
+        if arch.max_area is not None and self.width * self.height > arch.max_area:
+            raise ValueError(f"{arch.label} allows at most {arch.max_area} pixels per image")
         return self
 
     def model_summary(self) -> str:
@@ -278,6 +286,12 @@ class DeviceInfo(BaseModel):
     triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
 
 
+class SizePreset(BaseModel):
+    label: str = Field(description="Aspect ratio, e.g. 16:9")
+    width: int
+    height: int
+
+
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str
@@ -298,6 +312,11 @@ class ArchitectureInfo(BaseModel):
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
     v_pred_unsupported_schedules: list[str] = Field(default_factory=list)
     dit_layers: int | None = Field(None, description="DiT block count; skip layer indices must be below it")
+    max_dimension: int = Field(2048, description="Largest width or height")
+    max_area: int | None = Field(None, description="Largest width * height, if below max_dimension squared")
+    fixed_sampling: bool = Field(False, description="Steps and CFG are fixed to the defaults (distilled checkpoints)")
+    default_size: tuple[int, int] | None = Field(None, description="(width, height) to switch to, if not 1024x1024")
+    size_presets: list[SizePreset] | None = Field(None, description="Replaces the UI's 1024-pixel size presets")
 
 
 class ModelsCatalog(BaseModel):
