@@ -272,6 +272,21 @@ def test_runner_generates_on_the_minimum_canvas_and_resizes_back(monkeypatch) ->
     assert sampler == "Euler"
 
 
+def test_decoded_pixels_are_denormalized_and_truncated_to_8_bits() -> None:
+    pipe = _pipe()
+    mean = torch.tensor(minimax_h3_image._PIXEL_MEAN).view(1, -1, 1, 1)
+    std = torch.tensor(minimax_h3_image._PIXEL_STD).view(1, -1, 1, 1)
+    # mid-gray to the left, 0.999 white to the right, in the VAE's ImageNet-normalized output space
+    gray = torch.full((1, 3, 2048, 2048), 0.5).index_fill_(3, torch.arange(1024, 2048), 0.999)
+    pipe.vae.decode = lambda z, return_dict=False: ((gray - mean) / std,)
+
+    with torch.inference_mode():
+        image = pipe(prompt="cat", width=2048, height=2048, generator=torch.Generator().manual_seed(1))
+
+    assert image.getpixel((0, 0)) == (127, 127, 127)  # truncated, as the release does, not rounded to 128
+    assert image.getpixel((2047, 0)) == (254, 254, 254)
+
+
 def test_runner_stops_when_cancelled() -> None:
     params = engine.GenerateParams(architecture="minimax_h3_image", prompt="cat", width=256, height=256, seed=1)
     steps: list[int] = []

@@ -387,7 +387,7 @@ class MiniMaxH3ImagePipeline(DiffusionPipeline):
         image = image.float() * torch.tensor(_PIXEL_STD, device=device).view(1, -1, 1, 1)
         image = (image + torch.tensor(_PIXEL_MEAN, device=device).view(1, -1, 1, 1)).clamp(0, 1)
         # The release truncates to 8 bits, then resizes the 8-bit image
-        pil = self.image_processor.numpy_to_pil((image * 255).to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy())[0]
+        pil = Image.fromarray((image[0] * 255).to(torch.uint8).permute(1, 2, 0).cpu().numpy())
         self.maybe_free_model_hooks()
         if (canvas_w, canvas_h) != (width, height):
             pil = self.image_processor.resize(pil, height, width)
