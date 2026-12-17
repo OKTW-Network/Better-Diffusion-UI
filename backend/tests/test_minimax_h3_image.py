@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -8,7 +9,7 @@ from safetensors.torch import save_file
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
 
 from better_diffusion_ui import engine
-from better_diffusion_ui.pipelines import common, lora, minimax_h3_image
+from better_diffusion_ui.pipelines import common, lora, minimax_h3_image, quant
 from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
 
 _CONFIG = {
@@ -317,6 +318,35 @@ def test_fused_qkv_lora_matches_the_delta_on_the_fused_weight(tmp_path) -> None:
     attn = pipe.transformer.transformer_blocks[0].attn
     merged = torch.cat([attn.get_submodule(n).weight for n in ("to_q", "to_k", "to_v")])
     torch.testing.assert_close(merged, qkv + up @ down)
+
+
+def test_adapter_injection_leaves_quantized_layers_quantized(tmp_path, monkeypatch) -> None:
+    model = _transformer()
+    dense = model.transformer_blocks[0].attn.to_q
+    q = (dense.weight / 0.01).round().clamp(-127, 127).to(torch.int8)
+    qw = QuantWeight("to_q", {"format": "int8_tensorwise"}, {"weight": q, "weight_scale": torch.full((32, 1), 0.01)})
+    model.transformer_blocks[0].attn.to_q = QuantLinear(qw, torch.float32, dense.bias)
+    down, up = torch.randn(2, 32), torch.randn(32, 2)
+    save_file(
+        {
+            "transformer_blocks.0.attn.to_q.lora_A.weight": down,
+            "transformer_blocks.0.attn.to_q.lora_B.weight": up,
+        },
+        tmp_path / "style.safetensors",
+    )
+    x = torch.randn(3, 32)
+    base = model.transformer_blocks[0].attn.to_q(x)
+    decodes = []
+    real = quant.dequantize
+    monkeypatch.setattr(quant, "dequantize", lambda *a: decodes.append(1) or real(*a))
+    pipe = SimpleNamespace(components={"transformer": model}, transformer=model)
+
+    lora.load(pipe, [(tmp_path / "style.safetensors", None)], "cpu", minimax_h3_image.adapt_lora_state_dict)
+
+    assert decodes == []  # peft only inspects the base weight; on the 33B DiT every decode costs seconds
+    assert "weight" in vars(QuantLinear) and isinstance(vars(QuantLinear)["weight"], property)
+    lora.set_weights(pipe, [1.0])
+    torch.testing.assert_close(model.transformer_blocks[0].attn.to_q(x) - base, x @ (up @ down).T)
 
 
 def test_original_vae_keys_convert_to_the_diffusers_layout() -> None:

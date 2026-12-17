@@ -136,6 +136,25 @@ class _CurveNormOut(MiniMaxH3ImageAdaLayerNormOut):
 class Transformer(MiniMaxH3ImageTransformer2DModel, PeftAdapterMixin):
     """diffusers' transformer with peft adapter loading, which it does not inherit."""
 
+    def load_lora_adapter(self, *args: Any, **kwargs: Any) -> Any:
+        """peft's adapter injection, with QuantLinear.weight a zero-strided stand-in of the layer's shape and dtype.
+
+        peft reads base_layer.weight several times per layer while it injects an adapter, only for its device and
+        dtype; on QuantLinear every read dequantizes (and unrotates) the layer, over 15 minutes on the 33B DiT.
+        """
+        # shortcut: swaps the shared QuantLinear.weight property for the call; drop once lora.load gives every model
+        # such a stand-in
+        real = quant.QuantLinear.weight
+        quant.QuantLinear.weight = property(
+            lambda layer: torch.zeros((), dtype=layer.dtype, device=layer.qweight.device).expand(
+                layer.out_features, layer.in_features
+            )
+        )
+        try:
+            return super().load_lora_adapter(*args, **kwargs)
+        finally:
+            quant.QuantLinear.weight = real
+
 
 class Vae(AutoencoderKLMiniMaxH3Image):
     """The VAE with the tiling it was released with (256-pixel tiles, 64-pixel overlap) left on.
