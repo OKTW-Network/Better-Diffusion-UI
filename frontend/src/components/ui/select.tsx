@@ -1,18 +1,28 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
+import { useInsertionEffect, useLayoutEffect, useRef } from "react"
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
 ) {
   const { onValueChange } = props
-  // Base UI re-emits the displayed value when the selected item leaves `items`; dropping it keeps the caller's stored value.
+  // When `value` and `items` change together, Base UI checks the new items against the old value
+  // within the commit and emits its initial value or null; dropping that keeps the caller's value.
+  // shortcut: fixed on Base UI master after 1.9.0, drop `committing` once a release includes it.
+  const committing = useRef(false)
+  useInsertionEffect(() => {
+    committing.current = true
+  })
+  useLayoutEffect(() => {
+    committing.current = false
+  })
   return (
     <SelectPrimitive.Root
       data-slot="select"
       {...props}
       onValueChange={(value, details) => {
-        if (value !== props.value) onValueChange?.(value, details)
+        if (!committing.current && value !== props.value) onValueChange?.(value, details)
       }}
     />
   )
