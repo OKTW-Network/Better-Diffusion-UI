@@ -352,3 +352,19 @@ def test_the_vae_tile_setting_keeps_the_released_tiling() -> None:
 
         assert vae.use_tiling
         assert (vae.tile_sample_min_height, vae.tile_sample_min_overlap_height) == (256, 64)
+
+
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("offload", ["sequential", "group"])
+def test_per_layer_offload_moves_the_vae_in_whole_for_the_tiled_decode(offload) -> None:
+    device = str(torch.accelerator.current_accelerator())
+    pipe = _pipe()
+    minimax_h3_image.apply_offload(pipe, device, offload)
+
+    decoder_layers = [m for m in pipe.vae.decoder.modules() if not list(m.children())]
+    assert not any(hasattr(m, "_hf_hook") or hasattr(m, "_diffusers_hook") for m in decoder_layers)
+    with torch.inference_mode():
+        image = pipe(prompt="cat", width=2048, height=2048, generator=torch.Generator().manual_seed(1))
+
+    assert image.size == (2048, 2048)
+    assert all(p.device.type == "cpu" for p in pipe.vae.parameters())  # back in RAM once decoded

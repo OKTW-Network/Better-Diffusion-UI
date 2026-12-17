@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import accelerate
 import torch
 from diffusers import (
     AutoencoderKLMiniMaxH3Image,
@@ -312,6 +313,12 @@ class MiniMaxH3ImagePipeline(DiffusionPipeline):
     """Text-to-image with MiniMax H3 Image's fixed six-step, guidance-distilled sampling."""
 
     model_cpu_offload_seq = "text_encoder->transformer->vae"
+    vae_offload: Any = None  # whole-VAE offload hook under per-layer offload, see load()
+
+    @property
+    def components(self) -> dict[str, Any]:
+        """Without the components left out of offload: the app's group offload walks this to add its hooks."""
+        return {k: v for k, v in super().components.items() if k not in self._exclude_from_cpu_offload}
 
     def __init__(
         self,
@@ -389,6 +396,8 @@ class MiniMaxH3ImagePipeline(DiffusionPipeline):
         # The release truncates to 8 bits, then resizes the 8-bit image
         pil = Image.fromarray((image[0] * 255).to(torch.uint8).permute(1, 2, 0).cpu().numpy())
         self.maybe_free_model_hooks()
+        if self.vae_offload is not None:
+            self.vae_offload.offload()
         if (canvas_w, canvas_h) != (width, height):
             pil = self.image_processor.resize(pil, height, width)
         return pil
@@ -426,6 +435,8 @@ class MiniMaxH3ImageRunner:
                 image = self.pipe(prompt=p.prompt, width=p.width, height=p.height, generator=generator)
         except BaseException:
             self.pipe.maybe_free_model_hooks()
+            if self.pipe.vae_offload is not None:
+                self.pipe.vae_offload.offload()
             raise
         return image, "Euler"
 
@@ -475,6 +486,19 @@ def load(
         common.report_phase("moving_to_gpu")
         pipe.to(device)
     lora.load(pipe, loras, device, adapt_lora_state_dict)
-    streamed = transformer.transformer_blocks if offload in ("group", "sequential") else ()
-    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
+    apply_offload(pipe, device, offload)
     return MiniMaxH3ImageRunner(pipe, device)
+
+
+def apply_offload(pipe: MiniMaxH3ImagePipeline, device: str, offload: models.CpuOffloadMode) -> None:
+    """The pipeline offload, with the DiT streamed per block and, under per-layer offload, the VAE moved in whole.
+
+    The tiled decode runs the decoder once per 256-pixel tile, so per-layer offload would copy every VAE weight in
+    again for each tile (minutes at 4 MP).
+    """
+    streamed = pipe.transformer.transformer_blocks if offload in ("group", "sequential") else ()
+    if streamed:
+        pipe._exclude_from_cpu_offload = ["vae"]
+    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
+    if streamed:
+        pipe.vae_offload = accelerate.cpu_offload_with_hook(pipe.vae, device)[1]
