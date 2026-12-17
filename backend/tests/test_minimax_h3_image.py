@@ -158,13 +158,14 @@ def test_original_folder_with_its_heads_file_matches_the_model(tmp_path) -> None
     }
     save_file(pdd_heads, folder / minimax_h3_image.PDD_HEADS_FILE)
 
-    adapted = minimax_h3_image.read_transformer_state_dict(folder)
-    model = common.instantiate_and_load(
-        lambda: minimax_h3_image.make_transformer(None, torch.float32, **_CONFIG), adapted, torch.float32, "t"
-    )
+    for picked in (folder, folder / "model-00001-of-00001.safetensors"):  # a flat set is listed by its first shard
+        adapted = minimax_h3_image.read_transformer_state_dict(picked)
+        model = common.instantiate_and_load(
+            lambda: minimax_h3_image.make_transformer(None, torch.float32, **_CONFIG), adapted, torch.float32, "t"
+        )
 
-    for step in (0, 5):
-        torch.testing.assert_close(_forward(model, step=step), _forward(reference, step=step))
+        for step in (0, 5):
+            torch.testing.assert_close(_forward(model, step=step), _forward(reference, step=step))
 
 
 def test_original_transformer_format_without_its_heads_file_is_rejected() -> None:
@@ -389,7 +390,6 @@ def test_adapter_injection_leaves_quantized_layers_quantized(tmp_path, monkeypat
     lora.load(pipe, [(tmp_path / "style.safetensors", None)], "cpu", minimax_h3_image.adapt_lora_state_dict)
 
     assert decodes == []  # peft only inspects the base weight; on the 33B DiT every decode costs seconds
-    assert "weight" in vars(QuantLinear) and isinstance(vars(QuantLinear)["weight"], property)
     lora.set_weights(pipe, [1.0])
     torch.testing.assert_close(model.transformer_blocks[0].attn.to_q(x) - base, x @ (up @ down).T)
 

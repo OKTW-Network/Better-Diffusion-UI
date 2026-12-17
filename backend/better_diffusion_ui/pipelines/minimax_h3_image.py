@@ -22,6 +22,7 @@ from diffusers import (
 from diffusers.image_processor import VaeImageProcessor
 from diffusers.loaders import PeftAdapterMixin
 from diffusers.loaders.lora_conversion_utils import _convert_non_diffusers_minimax_h3_lora_to_diffusers
+from diffusers.models.modeling_utils import get_parameter_dtype
 from diffusers.models.transformers.transformer_minimax_h3_image import (
     MiniMaxH3ImageAdaLayerNormModulation,
     MiniMaxH3ImageAdaLayerNormOut,
@@ -122,7 +123,7 @@ class _CurveModulation(MiniMaxH3ImageAdaLayerNormModulation):
     out_dtype: torch.dtype
 
     def forward(self, temb: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        temb = self.linear(temb.to(self.linear.weight.dtype)).to(self.out_dtype)
+        temb = self.linear(temb.to(get_parameter_dtype(self.linear))).to(self.out_dtype)
         return temb.view(-1, 6 * self.hidden_size).chunk(6, dim=-1)
 
 
@@ -130,7 +131,7 @@ class _CurveNormOut(MiniMaxH3ImageAdaLayerNormOut):
     """Final AdaLN of a pruned checkpoint, without SiLU for the same reason as _CurveModulation."""
 
     def forward(self, hidden_states: torch.Tensor, temb: torch.Tensor, timestep_indices: torch.Tensor) -> torch.Tensor:
-        shift, scale = self.linear(temb.to(self.linear.weight.dtype)).to(hidden_states.dtype).chunk(2, dim=-1)
+        shift, scale = self.linear(temb.to(get_parameter_dtype(self.linear))).to(hidden_states.dtype).chunk(2, dim=-1)
         hidden_states = self.norm(hidden_states)
         return hidden_states * (1.0 + scale.index_select(0, timestep_indices)) + shift.index_select(0, timestep_indices)
 
@@ -305,7 +306,9 @@ def adapt_transformer_state_dict(raw_sd: dict[str, Any], pdd_heads: dict[str, An
 
 def read_transformer_state_dict(path: Path) -> dict[str, Any]:
     """The transformer's weights from a file or shard folder, with an original folder's PDD_HEADS_FILE."""
-    heads = path / PDD_HEADS_FILE if path.is_dir() else None
+    # A shard set is picked by its first file, as a folder is; a lone single file never reads a neighbour's heads
+    folder = path if path.is_dir() else path.parent if models._SHARD_RE.match(path.name) else None
+    heads = folder / PDD_HEADS_FILE if folder is not None else None
     pdd_heads = common.load_safetensors(heads) if heads is not None and heads.is_file() else None
     return adapt_transformer_state_dict(common.load_safetensors(path), pdd_heads)
 
