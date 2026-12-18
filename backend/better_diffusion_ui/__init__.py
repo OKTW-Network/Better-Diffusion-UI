@@ -23,6 +23,11 @@ os.environ.setdefault("GPU_MAX_RESOURCE_CACHE_SIZE", "0")
 os.environ.setdefault("GPU_MAX_HW_QUEUES", "8")
 # One denoising step can overfill CUDA's default launch queue, which makes the CPU busy-wait; 4x is the maximum
 os.environ.setdefault("CUDA_SCALE_LAUNCH_QUEUES", "4x")
+# TunableOp benchmarks every candidate kernel of each GEMM; PyTorch's default limits (0 warmup iterations, 100 tuning
+# iterations, 30 ms) make the first image too slow
+os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_WARMUP_ITERATIONS", "1")
+os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_ITERATIONS", "10")
+os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_DURATION_MS", "10")
 # Under WSL2, Intel's driver caps each allocation at 1 GiB, below MOSS-Image's 1.9 GiB text embedding, so it runs out of
 # memory in every offload mode; use the 4 GiB limit Windows has. The driver ignores the override without the first key.
 if os.path.exists("/dev/dxg"):
