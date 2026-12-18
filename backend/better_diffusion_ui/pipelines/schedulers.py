@@ -261,7 +261,7 @@ class RESScheduler(RESMixin, EulerDiscreteScheduler):
     ) -> None:
         super().set_timesteps(num_inference_steps, device=device, timesteps=timesteps, sigmas=sigmas)
         if len(self.c) > 1:
-            log_sigmas = np.log(np.array(((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5))
+            log_sigmas = np.log((((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5).cpu().numpy())
             self.sigmas = self.res_layout(self.sigmas)
             t = [self._sigma_to_t(s, log_sigmas) for s in self.sigmas[:-1].numpy()]
             self.timesteps = torch.tensor(np.array(t), dtype=torch.float32, device=self.timesteps.device)

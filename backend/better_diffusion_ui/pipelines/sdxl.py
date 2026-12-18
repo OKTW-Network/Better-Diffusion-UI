@@ -375,7 +375,7 @@ class _TimestepBetaMixin:
     """
 
     def _convert_to_beta(self, in_sigmas: Any, num_inference_steps: int, alpha: float = 0.6, beta: float = 0.6):
-        sigmas = np.array(((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5)
+        sigmas = (((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5).cpu().numpy()
         t = scipy.stats.beta.ppf(1 - np.linspace(0, 1, num_inference_steps), alpha, beta) * (len(sigmas) - 1)
         return np.interp(t, np.arange(len(sigmas)), sigmas)
 

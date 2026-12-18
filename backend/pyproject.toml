@@ -47,4 +47,6 @@ dev = [
 filterwarnings = [
     "ignore:.*__array__:DeprecationWarning:diffusers\\.",
     "ignore:__array_wrap__:DeprecationWarning:(diffusers|numpy)\\.",
+    "ignore:Should have t[ab][<>]=t[01]:UserWarning:torchsde\\.",
+    "ignore:Already found a `peft_config` attribute in the model:UserWarning:peft\\.",
 ]
