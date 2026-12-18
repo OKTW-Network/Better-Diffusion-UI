@@ -1,4 +1,4 @@
-import { Download, Info, Menu, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react'
+import { Download, ImageIcon, Info, Menu, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
@@ -7,6 +7,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 const ACTION_CLASS = 'size-9 border border-border/80 shadow-sm desktop:size-7'
+const STAGE_FRAME_CLASS = 'rounded-xl shadow-lg ring-1 ring-foreground/20'
 
 interface GenerationStageProps {
   image: ImageMeta | null
@@ -64,6 +65,7 @@ export function GenerationStage({
   }, [busy])
   const generating = busy && !isHistory ? job : null
   const shownImage = generating ? null : image
+  const generatingLabel = generating?.status === 'queued' ? t('queued') : t('generating')
 
   let stageContent: ReactNode = null
   if (generating) {
@@ -76,9 +78,22 @@ export function GenerationStage({
     stageContent = (
       <div className="flex size-full items-center justify-center [container-type:size]">
         {generating.preview ? (
-          <img src={generating.preview} alt={t('generationPreview')} className="rounded-xl shadow-lg" style={style} />
+          <img src={generating.preview} alt={t('generationPreview')} className={STAGE_FRAME_CLASS} style={style} />
         ) : (
-          <div className="animate-pulse rounded-xl bg-muted/60 shadow-lg" style={style} />
+          <div
+            className="flex flex-col items-center justify-center gap-3 overflow-hidden rounded-xl border border-dashed border-foreground/20 bg-linear-to-b from-background/90 to-muted/85 p-4 text-center shadow-lg dark:from-card/85 dark:to-background/70"
+            style={style}
+          >
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-background/90 shadow-xs ring-1 ring-foreground/10 dark:bg-muted/80">
+              <ImageIcon className="size-5 text-muted-foreground" aria-hidden="true" />
+            </div>
+            <div className="grid max-w-full gap-0.5">
+              <p className="truncate text-xs font-medium text-foreground/85">{generatingLabel}</p>
+              <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+                {width} × {height}
+              </p>
+            </div>
+          </div>
         )}
       </div>
     )
@@ -88,7 +103,7 @@ export function GenerationStage({
         src={imageUrl(shownImage.id)}
         alt={shownImage.prompt}
         decoding="async"
-        className="max-h-full max-w-full rounded-xl object-contain shadow-lg"
+        className={cn(STAGE_FRAME_CLASS, 'max-h-full max-w-full object-contain')}
       />
     )
   } else if (!busy) {
@@ -109,7 +124,7 @@ export function GenerationStage({
   }
 
   const info = generating
-    ? { label: generating.status === 'queued' ? t('queued') : t('generating'), ...generating.params }
+    ? { label: generatingLabel, ...generating.params }
     : shownImage && { label: isHistory ? t('history') : t('generated'), ...shownImage }
 
   return (
