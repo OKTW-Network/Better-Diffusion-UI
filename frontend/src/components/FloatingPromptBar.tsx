@@ -43,7 +43,7 @@ export interface FloatingPromptBarProps {
   statusText: string | null
   statusDetail: string | null
   error: string | null
-  onDismissError: () => void
+  onDismissError?: () => void
   onGenerate: (assistSettings: PromptAssistSettings) => void
   /** No live connection to the server: generating is off. */
   disconnected: boolean
@@ -173,14 +173,16 @@ export function FloatingPromptBar({
           className="pointer-events-auto flex max-w-[38rem] items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/95 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md"
         >
           <span className="min-w-0 flex-1 break-words">{error}</span>
-          <button
-            type="button"
-            onClick={onDismissError}
-            aria-label={t('dismissError')}
-            className="rounded p-0.5 opacity-80 transition-opacity hover:opacity-100"
-          >
-            <X className="size-3.5" />
-          </button>
+          {onDismissError && (
+            <button
+              type="button"
+              onClick={onDismissError}
+              aria-label={t('dismissError')}
+              className="rounded p-0.5 opacity-80 transition-opacity hover:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
       )}
       {statusCard}

@@ -158,12 +158,8 @@ export function useGenerationJob({
   }
 
   function dismissError() {
-    setSubmitError(null)
-    if (job?.status === 'error' || connectionLost) {
-      setJob(null)
-      stopResume()
-      createdJobIdRef.current = null
-    }
+    if (submitError !== null) setSubmitError(null)
+    else if (job?.status === 'error') setJob(null)
   }
 
   return {
@@ -180,7 +176,7 @@ export function useGenerationJob({
     error,
     submit,
     cancel,
-    dismissError,
+    dismissError: submitError !== null || !connectionLost ? dismissError : undefined,
     reportError: setSubmitError,
   }
 }
