@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { getDanbooruTags } from '@/api/client'
+import { DANBOORU_KEY } from '@/api/queryKeys'
 import { SuggestionList } from '@/components/PromptAssist'
 import {
   DANBOORU_CATEGORIES,
-  DANBOORU_KEY,
   TAG_CATEGORIES,
   applySuggestion,
   currentToken,

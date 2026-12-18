@@ -12,32 +12,36 @@ from safetensors import SafetensorError
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
 
-from better_diffusion_ui import settings
-from better_diffusion_ui.pipelines import common
-from better_diffusion_ui.pipelines.common import (
-    StepPacer,
-    apply_group_offload,
-    async_randn_tensor,
-    compile_denoiser,
+from better_diffusion_ui import architectures, settings
+from better_diffusion_ui.pipelines import loading, runtime
+from better_diffusion_ui.pipelines.loading import (
     instantiate_and_load,
     load_safetensors,
-    pin_packed,
-    prepare_async_scheduler,
     report_load,
     report_phase,
-    reset_streamed_blocks,
-    side_stream,
-    stream_blocks,
     vae_image_channels,
 )
+from better_diffusion_ui.pipelines.offload import (
+    apply_group_offload,
+    compile_denoiser,
+    pin_packed,
+    reset_streamed_blocks,
+    stream_blocks,
+)
 from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight
+from better_diffusion_ui.pipelines.runtime import (
+    StepPacer,
+    async_randn_tensor,
+    prepare_async_scheduler,
+    side_stream,
+)
 
 
 @pytest.mark.parametrize("fast", [True, False])
 def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings.save(settings.SystemSettings(fast_safetensors=fast))
-    monkeypatch.setattr(common, "_READ_PIECE", 8)  # tensors split across reads, reads batched across tensors
+    monkeypatch.setattr(loading, "_READ_PIECE", 8)  # tensors split across reads, reads batched across tensors
     plain = {
         "a": torch.randn(3, 5, dtype=torch.bfloat16),
         "b": torch.arange(7, dtype=torch.uint8),
@@ -92,8 +96,8 @@ def test_load_safetensors_rejects_a_broken_file(tmp_path, monkeypatch, broken) -
 
 def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(common, "_READ_THREADS", 1)
-    monkeypatch.setattr(common, "_READ_PIECE", 64)
+    monkeypatch.setattr(loading, "_READ_THREADS", 1)
+    monkeypatch.setattr(loading, "_READ_PIECE", 64)
     save_file({"a": torch.zeros(1024)}, tmp_path / "m.safetensors")
     reads = []
 
@@ -104,7 +108,7 @@ def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatc
         time.sleep(0.01)
         return 64
 
-    monkeypatch.setattr(common, "_read_pieces", fail)
+    monkeypatch.setattr(loading, "_read_pieces", fail)
     with pytest.raises(OSError, match="drive disconnected"):
         load_safetensors(tmp_path / "m.safetensors")
     assert len(reads) < 4  # of 64 batches
@@ -112,7 +116,7 @@ def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatc
 
 def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(common, "_READ_PIECE", 4096 * 4)  # one read per tensor
+    monkeypatch.setattr(loading, "_READ_PIECE", 4096 * 4)  # one read per tensor
     paths = [tmp_path / "a.safetensors", tmp_path / "b.safetensors"]
     for path in paths:
         save_file({"x": torch.zeros(4096), "y": torch.zeros(4096)}, path)
@@ -124,11 +128,11 @@ def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, mon
         load_safetensors(paths[1])
         report_phase("moving_to_gpu")
 
-    loading = ("loading_model", {"name": "SDXL"})
+    loading_event = ("loading_model", {"name": "SDXL"})
     assert [e if isinstance(e, tuple) or e is None else round(e, 1) for e in events] == [
-        *(loading, 0.2, 0.5),
+        *(loading_event, 0.2, 0.5),
         ("converting_weights", {}),
-        *(loading, 0.7, 1.0),
+        *(loading_event, 0.7, 1.0),
         *(None, ("moving_to_gpu", {}), None),
     ]
 
@@ -505,7 +509,7 @@ def test_step_pacer_reports_steps_when_gpu_finishes_and_cancels_while_waiting(mo
         else:
             orig_sleep(0.001)
 
-    monkeypatch.setattr("better_diffusion_ui.pipelines.common.time.sleep", flip_cancel)
+    monkeypatch.setattr("better_diffusion_ui.pipelines.runtime.time.sleep", flip_cancel)
     pacer2 = StepPacer(3, reported.append, lambda: cancel_flag, device="cuda:0")
     try:
         assert pacer2.step_end(sched) is True
@@ -574,7 +578,6 @@ def test_async_randn_tensor_matches_diffusers_bit_for_bit(monkeypatch) -> None:
 def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> None:
     from diffusers import UniPCMultistepScheduler
 
-    from better_diffusion_ui import models
     from better_diffusion_ui.pipelines import schedulers, sdxl
 
     device = torch.accelerator.current_accelerator()
@@ -616,7 +619,7 @@ def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> Non
         torch.accelerator.synchronize()
         assert torch.equal(opt_lat, ref_lat), label
 
-    for name, schedules in models.SDXL_SAMPLERS.items():
+    for name, schedules in architectures.SDXL_SAMPLERS.items():
         for schedule in schedules:
             ref = sdxl._make_scheduler(name, schedule, seed=11)
             opt = sdxl._make_scheduler(name, schedule, seed=11)
@@ -631,7 +634,7 @@ def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> Non
                 label=("SDXL", name, schedule),
             )
 
-    for name, schedules in models.SHIFTED_FLOW_SAMPLERS.items():
+    for name, schedules in architectures.SHIFTED_FLOW_SAMPLERS.items():
         for schedule in schedules:
             ref = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0, torch.Generator("cpu").manual_seed(11))
             opt = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0, torch.Generator("cpu").manual_seed(11))
@@ -658,7 +661,7 @@ def test_prepare_async_scheduler_matches_all_app_schedulers_bit_for_bit() -> Non
 
 
 def test_prompt_cache_hits_evicts_lru_and_skips_errors() -> None:
-    cache = common.PromptCache()
+    cache = runtime.PromptCache()
     calls: list[str] = []
     statuses: list[str] = []
 
@@ -713,7 +716,7 @@ def test_prompt_cache_wrap_and_status() -> None:
     lora.unwrap_peft(pipe)
     lora.set_weights(pipe, [1.0])
 
-    cache = common.PromptCache()
+    cache = runtime.PromptCache()
     calls: list[tuple] = []
 
     def raw_encode(prompt, max_len=512, device=None):

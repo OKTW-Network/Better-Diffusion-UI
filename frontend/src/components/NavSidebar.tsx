@@ -1,4 +1,4 @@
-import { Boxes, History, Layers, X } from 'lucide-react'
+import { Boxes, History, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { thumbnailUrl, type ImageMeta } from '@/api/client'
@@ -7,12 +7,11 @@ import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-export type NavSection = 'history' | 'models' | 'profiles'
+export type NavSection = 'history' | 'models'
 
 const SECTIONS = [
   { id: 'history', icon: History, label: 'history' },
   { id: 'models', icon: Boxes, label: 'modelManager' },
-  { id: 'profiles', icon: Layers, label: 'profiles' },
 ] as const
 
 const LOADING_SLOTS = [0, 1, 2, 3]
@@ -45,77 +44,75 @@ export function NavSidebar({
   const { t } = useTranslation()
   const active = SECTIONS.find((s) => s.id === section)
 
-  let content: ReactNode
+  let content: ReactNode = null
   if (section === 'models') {
     content = models
-  } else if (section !== 'history') {
-    content = (
-      <p className="m-auto px-4 text-center text-xs text-muted-foreground">{t('comingSoon')}</p>
-    )
-  } else if (isLoading && images.length === 0) {
-    content = (
-      <div aria-busy="true" className="grid grid-cols-2 content-start gap-2 p-3">
-        {LOADING_SLOTS.map((slot) => (
-          <div
-            key={slot}
-            className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
-          />
-        ))}
-        <span className="sr-only">{t('loadingHistory')}</span>
-      </div>
-    )
-  } else if (images.length === 0) {
-    content = (
-      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-4 text-center">
-        <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-4 py-8">
-          <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <History className="size-5" aria-hidden="true" />
-          </div>
-          <div className="grid gap-1">
-            <p className="text-sm font-medium">{t('noHistoryYet')}</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t('historyEmptyHint')}</p>
+  } else if (section === 'history') {
+    if (isLoading && images.length === 0) {
+      content = (
+        <div aria-busy="true" className="grid grid-cols-2 content-start gap-2 p-3">
+          {LOADING_SLOTS.map((slot) => (
+            <div
+              key={slot}
+              className="aspect-square animate-pulse rounded-lg border border-border/40 bg-muted/50"
+            />
+          ))}
+          <span className="sr-only">{t('loadingHistory')}</span>
+        </div>
+      )
+    } else if (images.length === 0) {
+      content = (
+        <div className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-4 text-center">
+          <div className="my-auto flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/20 px-4 py-8">
+            <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <History className="size-5" aria-hidden="true" />
+            </div>
+            <div className="grid gap-1">
+              <p className="text-sm font-medium">{t('noHistoryYet')}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t('historyEmptyHint')}</p>
+            </div>
           </div>
         </div>
-      </div>
-    )
-  } else {
-    content = (
-      <VirtualThumbList
-        items={images}
-        getKey={(m) => m.id}
-        columns={2}
-        gap={8}
-        padding={12}
-        estimateSize={112}
-        activeIndex={selectedId ? images.findIndex((m) => m.id === selectedId) : -1}
-        className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3"
-      >
-        {(m) => (
-          <HistoryImageContextMenu key={m.id} imageId={m.id} onDelete={() => onDelete(m.id)}>
-            <button
-              type="button"
-              title={m.prompt}
-              aria-current={m.id === selectedId || undefined}
-              onClick={() => onSelect(m.id)}
-              className={cn(
-                'group aspect-square overflow-hidden rounded-lg border border-border/60 bg-muted/40 transition-shadow focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                m.id === selectedId
-                  ? 'ring-2 ring-primary ring-offset-2 ring-offset-background'
-                  : 'hover:ring-2 hover:ring-primary/70',
-              )}
-            >
-              <img
-                src={thumbnailUrl(m.id)}
-                alt={m.prompt}
-                loading="lazy"
-                decoding="async"
-                className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
-              />
-            </button>
-          </HistoryImageContextMenu>
-        )}
-      </VirtualThumbList>
-    )
+      )
+    } else {
+      content = (
+        <VirtualThumbList
+          items={images}
+          getKey={(m) => m.id}
+          columns={2}
+          gap={8}
+          padding={12}
+          estimateSize={112}
+          activeIndex={selectedId ? images.findIndex((m) => m.id === selectedId) : -1}
+          className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3"
+        >
+          {(m) => (
+            <HistoryImageContextMenu key={m.id} imageId={m.id} onDelete={() => onDelete(m.id)}>
+              <button
+                type="button"
+                title={m.prompt}
+                aria-current={m.id === selectedId || undefined}
+                onClick={() => onSelect(m.id)}
+                className={cn(
+                  'group aspect-square overflow-hidden rounded-lg border border-border/60 bg-muted/40 transition-shadow focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                  m.id === selectedId
+                    ? 'ring-2 ring-primary ring-offset-2 ring-offset-background'
+                    : 'hover:ring-2 hover:ring-primary/70',
+                )}
+              >
+                <img
+                  src={thumbnailUrl(m.id)}
+                  alt={m.prompt}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
+                />
+              </button>
+            </HistoryImageContextMenu>
+          )}
+        </VirtualThumbList>
+      )
+    }
   }
 
   return (

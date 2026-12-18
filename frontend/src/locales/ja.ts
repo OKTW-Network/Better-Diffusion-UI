@@ -27,8 +27,6 @@ const ja: Locale = {
   history: '履歴',
   menu: 'メニュー',
   modelManager: 'モデル管理',
-  profiles: 'プロファイル',
-  comingSoon: '近日公開',
   settings: '設定',
   backendOffline: 'バックエンドがオフラインです',
   auto: '自動',

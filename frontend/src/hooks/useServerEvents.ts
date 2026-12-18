@@ -1,17 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { CLIENT_ID, type ImageMeta, type Job, type ModelEntry } from '@/api/client'
+import { addImage, applyJobUpdate, isFinal, mergeJob, removeImage, replaceEntry, type JobUpdate, type ServerEvent } from '@/api/events'
 import {
-  addImage,
-  applyJobUpdate,
-  isFinal,
-  mergeJob,
-  removeImage,
-  replaceEntry,
-  type JobUpdate,
-  type ServerEvent,
-} from '@/api/events'
-import { DOWNLOADS_KEY, LIBRARY_KEY } from '@/components/useModelLibrary'
+  CIVITAI_STATUS_KEY,
+  DOWNLOADS_KEY,
+  HEALTH_KEY,
+  IMAGES_KEY,
+  LIBRARY_KEY,
+  MODELS_KEY,
+  SETTINGS_KEY,
+} from '@/api/queryKeys'
 
 /** `connecting` also covers the first seconds of a reconnect; `offline` is a real outage. */
 export type ConnectionStatus = 'connecting' | 'open' | 'offline'
@@ -38,7 +37,7 @@ const OFFLINE_GRACE_MS = 3000
 const BACKOFF_MS = [1000, 2000, 5000]
 const KNOWN_JOBS = 20
 // what may have changed while no stream was open
-const RESYNC_KEYS = [['images'], ['models'], LIBRARY_KEY, ['health'], ['settings'], ['civitai-status']]
+const RESYNC_KEYS = [IMAGES_KEY, MODELS_KEY, LIBRARY_KEY, HEALTH_KEY, SETTINGS_KEY, CIVITAI_STATUS_KEY]
 
 /** Keeps one /api/events stream open while the tab is visible and applies its messages to the query cache. */
 export function useServerEvents(handlers: ServerEventHandlers) {
@@ -98,11 +97,11 @@ export function useServerEvents(handlers: ServerEventHandlers) {
           remember(u)
           if (u.status === 'done') {
             const image = u.image
-            if (image) qc.setQueryData<ImageMeta[]>(['images'], (list) => addImage(list, image))
-            void qc.invalidateQueries({ queryKey: ['models'] }) // the job may have downloaded default components
+            if (image) qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImage(list, image))
+            void qc.invalidateQueries({ queryKey: MODELS_KEY }) // the job may have downloaded default components
           }
           // a GPU picked in settings while the job ran shows its real Triton result only now (device_info)
-          if (isFinal(u)) void qc.invalidateQueries({ queryKey: ['health'] })
+          if (isFinal(u)) void qc.invalidateQueries({ queryKey: HEALTH_KEY })
           handlersRef.current.onJob(u)
           break
         }
@@ -110,14 +109,14 @@ export function useServerEvents(handlers: ServerEventHandlers) {
           qc.setQueryData(DOWNLOADS_KEY, msg.downloads)
           break
         case 'image_deleted':
-          qc.setQueryData<ImageMeta[]>(['images'], (list) => removeImage(list, msg.id))
+          qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => removeImage(list, msg.id))
           handlersRef.current.onImageDeleted(msg.id)
           break
         case 'model_entry':
           qc.setQueryData<ModelEntry[]>(LIBRARY_KEY, (list) => replaceEntry(list, msg.entry))
           break
         case 'settings':
-          qc.setQueryData(['settings'], msg.settings)
+          qc.setQueryData(SETTINGS_KEY, msg.settings)
           break
         case 'invalidate':
           for (const key of msg.keys) void qc.invalidateQueries({ queryKey: [key] })

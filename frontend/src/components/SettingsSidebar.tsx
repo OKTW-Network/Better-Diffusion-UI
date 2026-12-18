@@ -1,17 +1,14 @@
 import { Moon, Settings, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type {
-  ArchitectureInfo,
-  DeviceInfo,
-  ModelsCatalog,
-  SystemSettings,
-} from '@/api/client'
+import type { ArchitectureInfo, DeviceInfo, ModelsCatalog } from '@/api/client'
 import { GenerationSettingsTab } from '@/components/GenerationSettingsTab'
 import { SystemSettingsTab } from '@/components/SystemSettingsTab'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { GenerationSettings } from '@/lib/generation'
 import { cn } from '@/lib/utils'
-import type { GenerationSettings, SettingsTab } from '@/types'
+
+export type SettingsTab = 'generation' | 'system'
 
 interface SettingsSidebarProps {
   params: GenerationSettings
@@ -25,11 +22,7 @@ interface SettingsSidebarProps {
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
   deviceInfo: DeviceInfo | undefined
-  healthError: boolean
-  systemSettings: SystemSettings
-  onSystemSettingsChange: (next: SystemSettings) => void
-  settingsDisabled?: boolean
-  settingsError?: string | null
+  serverOffline: boolean
   highlightedField: string | null
   darkMode: boolean
   onToggleDarkMode: () => void
@@ -54,11 +47,7 @@ export function SettingsSidebar({
   onArchitectureChange,
   onComponentChange,
   deviceInfo,
-  healthError,
-  systemSettings,
-  onSystemSettingsChange,
-  settingsDisabled = false,
-  settingsError = null,
+  serverOffline,
   highlightedField,
   darkMode,
   onToggleDarkMode,
@@ -70,7 +59,7 @@ export function SettingsSidebar({
   const { t } = useTranslation()
   let statusDotClass = 'bg-amber-500'
   let statusLabel = t('connecting')
-  if (healthError) {
+  if (serverOffline) {
     statusDotClass = 'bg-destructive'
     statusLabel = t('backendOffline')
   } else if (deviceInfo) {
@@ -165,11 +154,7 @@ export function SettingsSidebar({
           <SystemSettingsTab
             catalog={catalog}
             deviceInfo={deviceInfo}
-            healthError={healthError}
-            systemSettings={systemSettings}
-            onSystemSettingsChange={onSystemSettingsChange}
-            settingsDisabled={settingsDisabled}
-            settingsError={settingsError}
+            serverOffline={serverOffline}
           />
         </TabsContent>
       </Tabs>

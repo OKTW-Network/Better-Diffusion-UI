@@ -7,16 +7,17 @@ from pathlib import Path
 
 import torch
 
-from .. import models
-from . import anima, anima_3_8b, krea2, lora, moss_image, sdxl
-from .common import PipelineRunner, compile_denoiser, set_vae_tiling
+from .. import schemas
+from . import anima, anima_3_8b, krea2, loading, lora, moss_image, offload, runtime, sdxl
+from .offload import compile_denoiser, set_vae_tiling
+from .runtime import PipelineRunner
 
 _Loader = Callable[
-    [dict[str, Path], Path, torch.dtype, torch.dtype, str, models.CpuOffloadMode, list[tuple[Path, float | None]]],
+    [dict[str, Path], Path, torch.dtype, torch.dtype, str, schemas.CpuOffloadMode, list[tuple[Path, float | None]]],
     PipelineRunner,
 ]
 
-_LOADERS: dict[models.ArchitectureId, _Loader] = {
+_LOADERS: dict[schemas.ArchitectureId, _Loader] = {
     "sdxl": sdxl.load,
     "sdxl_split": sdxl.load_split,
     "anima": anima.load,
@@ -28,17 +29,17 @@ _LOADERS: dict[models.ArchitectureId, _Loader] = {
 
 
 def load_pipeline(
-    architecture: models.ArchitectureId,
+    architecture: schemas.ArchitectureId,
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    cpu_offload: models.CpuOffloadMode = "off",
+    cpu_offload: schemas.CpuOffloadMode = "off",
     loras: list[tuple[Path, float | None]] | None = None,
 ) -> PipelineRunner:
     """Load and configure the pipeline runner for the given model architecture."""
-    runner = _LOADERS[architecture](paths, config_dir, dtype, vae_dtype, device, cpu_offload, loras or [])
+    runner = _LOADERS[architecture](paths, tokenizer_dir, dtype, vae_dtype, device, cpu_offload, loras or [])
     runner.pipe.set_progress_bar_config(disable=True)
     return runner
 
@@ -47,6 +48,9 @@ __all__ = [
     "PipelineRunner",
     "compile_denoiser",
     "load_pipeline",
+    "loading",
     "lora",
+    "offload",
+    "runtime",
     "set_vae_tiling",
 ]

@@ -18,7 +18,7 @@ from PIL import Image
 from safetensors.torch import load_file
 from torch import nn
 
-from . import models
+from . import schemas
 
 log = logging.getLogger(__name__)
 
@@ -188,7 +188,7 @@ def _make(spec: _Spec, model: nn.Module) -> Callable[[torch.Tensor], torch.Tenso
 
 
 def decoder(
-    arch: str, device: str, dtype: torch.dtype, on_status: models.OnStatus | None = None
+    arch: str, device: str, dtype: torch.dtype, on_status: schemas.OnStatus | None = None
 ) -> Callable[[torch.Tensor], torch.Tensor] | None:
     """Load (downloading once) the architecture's tiny decoder; None if it is unavailable."""
     spec = SPECS.get(arch)

@@ -2,6 +2,7 @@ import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 import type { Job } from '@/api/client'
+import { formatBytes } from '@/lib/utils'
 import en, { type Locale } from '@/locales/en'
 
 declare module 'i18next' {
@@ -64,9 +65,6 @@ await i18n
 
 type Phase = NonNullable<Job['phase']>
 type PhaseArgs = NonNullable<Job['phase_args']>
-
-export const formatBytes = (n: number) =>
-  n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`
 
 const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string, string | null]> = {
   downloading: (a) => {

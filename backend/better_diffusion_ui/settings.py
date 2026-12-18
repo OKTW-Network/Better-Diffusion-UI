@@ -5,7 +5,7 @@ import threading
 
 from pydantic import BaseModel, Field
 
-from . import DATA, models
+from . import DATA, schemas
 
 SETTINGS_PATH = DATA / "settings.json"
 _lock = threading.Lock()
@@ -14,9 +14,9 @@ _pinned: "SystemSettings | None" = None
 
 class SystemSettings(BaseModel):
     device_index: int | None = Field(None, ge=0, description="GPU to run on; null picks the largest discrete GPU")
-    compute_dtype: models.Precision = Field("auto", description="diffusion model and text encoders")
-    vae_dtype: models.Precision = "auto"
-    cpu_offload: models.CpuOffloadMode = "off"
+    compute_dtype: schemas.Precision = Field("auto", description="diffusion model and text encoders")
+    vae_dtype: schemas.Precision = "auto"
+    cpu_offload: schemas.CpuOffloadMode = "off"
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
     torch_compile: bool = False

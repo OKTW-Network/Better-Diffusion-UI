@@ -3,34 +3,22 @@ import { Check, Loader2 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  cancelJob,
-  createJob,
   deleteImage,
   getHealth,
   getImages,
-  getJob,
   getModels,
-  getSettings,
-  SAMPLING_OPTION_KEYS,
-  updateSettings,
   type ArchitectureInfo,
   type GenerateParams,
   type ImageMeta,
-  type Job,
   type ModelEntry,
   type ModelsCatalog,
-  type SystemSettings,
 } from '@/api/client'
-import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
+import { HEALTH_KEY, IMAGES_KEY, MODELS_KEY } from '@/api/queryKeys'
+import type { PromptMode } from '@/components/FloatingPromptBar'
 import { GenerationStage } from '@/components/GenerationStage'
-import { HistoryInspectorPanel, type InspectedImage } from '@/components/HistoryInspectorPanel'
-const ModelLibrary = lazy(() =>
-  import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
-)
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
-import { SettingsSidebar } from '@/components/SettingsSidebar'
-import { entryKey, useDownloads, useIdentifyAll } from '@/components/useModelLibrary'
-import { useServerEvents } from '@/components/useServerEvents'
+import { ParamsInspectorPanel, type InspectedParams } from '@/components/ParamsInspectorPanel'
+import { SettingsSidebar, type SettingsTab } from '@/components/SettingsSidebar'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,17 +30,29 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
-import { phaseText } from '@/i18n'
+import { useGenerationJob } from '@/hooks/useGenerationJob'
+import { entryKey, useIdentifyAll } from '@/hooks/useModelActions'
+import {
+  archDefaults,
+  clampDimension,
+  defaultComponentForSlot,
+  ignoresNegativePrompt,
+  matchHistorySampler,
+  pickSamplingOptions,
+  removeDeletedModel,
+  resolveAspectRatio,
+  resolveSamplerForArch,
+  resolveScheduleForArch,
+  setModelComponent,
+  type GenerationSettings,
+} from '@/lib/generation'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import {
-  availableSamplers,
-  availableSchedules,
-  clampDimension,
-  ignoresNegativePrompt,
-  resolveAspectRatio,
-} from '@/lib/utils'
-import type { GenerationSettings, PromptMode, SettingsTab } from '@/types'
+import { stripSafetensorsExt } from '@/lib/utils'
+
+const ModelLibrary = lazy(() =>
+  import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
+)
 
 const EMPTY_IMAGES: ImageMeta[] = []
 const DESKTOP_QUERY = '(min-width: 768px) and (min-height: 500px)'
@@ -69,92 +69,6 @@ const getDesktopSnapshot = () => window.matchMedia(DESKTOP_QUERY).matches
 
 function useIsDesktop() {
   return useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, () => true)
-}
-
-// Names saved by older versions -> [sampler, schedule type]
-const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
-  EulerDiscreteScheduler: ['Euler', null],
-  FlowMatchEulerDiscreteScheduler: ['Euler', null],
-  'DPM++ 2M Karras': ['DPM++ 2M', 'Karras'],
-}
-
-function matchHistorySampler(
-  image: InspectedImage,
-  arch: ArchitectureInfo | undefined,
-): Pick<GenerateParams, 'sampler' | 'scheduler'> | null {
-  const [sampler, scheduler] = LEGACY_SAMPLER_NAMES[image.sampler] ?? [
-    image.sampler,
-    image.scheduler ?? null,
-  ]
-  return arch?.samplers?.includes(sampler) ? { sampler, scheduler } : null
-}
-
-function resolveSamplerForArch(
-  sampler: string | null | undefined,
-  arch: ArchitectureInfo | undefined,
-  prediction?: string | null,
-): string | null {
-  if (!arch) return sampler ?? null
-  const samplers = availableSamplers(arch, prediction)
-  if (samplers.length === 0) return null
-  if (sampler && samplers.includes(sampler)) return sampler
-  return arch.default_sampler && samplers.includes(arch.default_sampler)
-    ? arch.default_sampler
-    : samplers[0]
-}
-
-function resolveSchedulerForArch(
-  sampler: string | null,
-  scheduler: string | null | undefined,
-  arch: ArchitectureInfo | undefined,
-  prediction?: string | null,
-): string | null {
-  if (!arch) return scheduler ?? null
-  const schedules = availableSchedules(arch, sampler, prediction)
-  return scheduler && schedules.includes(scheduler) ? scheduler : (schedules[0] ?? null)
-}
-
-const RESET_SAMPLING_OPTIONS = Object.fromEntries(
-  SAMPLING_OPTION_KEYS.map((k) => [k, null]),
-) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
-
-const pickSamplingOptions = (m: InspectedImage) =>
-  Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
-    GenerateParams,
-    (typeof SAMPLING_OPTION_KEYS)[number]
-  >
-
-function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
-  return {
-    architecture: arch.id,
-    steps: arch.default_steps,
-    cfg: arch.default_cfg,
-    sampler: arch.default_sampler ?? null,
-    scheduler: null,
-    ...RESET_SAMPLING_OPTIONS,
-    a1111_prompt: p.a1111_prompt,
-    width: clampDimension(p.width, arch.dimension_multiple),
-    height: clampDimension(p.height, arch.dimension_multiple),
-  }
-}
-
-function defaultComponentForSlot(
-  slot: ArchitectureInfo['slots'][number],
-  files: ModelsCatalog['files'] | undefined,
-): string | undefined {
-  const localFiles = files?.[slot.folder] ?? []
-  const defaults = slot.default_files ?? []
-  const localDefault = defaults.find((f) => localFiles.includes(f))
-  if (slot.key === 'checkpoint' || slot.key === 'diffusion_model') {
-    return localDefault ?? localFiles[0] ?? defaults[0]
-  }
-  return localDefault ?? defaults[0] ?? localFiles[0]
-}
-
-function jobProgress(j: Job) {
-  const total = j.total_steps ?? j.params.steps
-  const ratio = j.progress ?? (total > 0 ? j.step / total : 0)
-  return Math.min(100, Math.max(0, ratio * 100))
 }
 
 type MobilePanel = 'none' | 'menu' | 'settings' | 'inspector'
@@ -175,15 +89,13 @@ export default function App() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   // device info only; whether the backend is reachable comes from the /api/events connection
-  const health = useQuery({ queryKey: ['health'], queryFn: getHealth, staleTime: Infinity, retry: false })
-  // /api/events keeps settings and history fresh; no refetch on window focus (the history rescans every image).
+  const health = useQuery({ queryKey: HEALTH_KEY, queryFn: getHealth, staleTime: Infinity, retry: false })
+  // /api/events keeps history fresh; no refetch on window focus (the history rescans every image).
   // Models keep it: files can be copied into the model folders by hand
-  const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: Infinity })
-  const models = useQuery({ queryKey: ['models'], queryFn: getModels })
-  const images = useQuery({ queryKey: ['images'], queryFn: getImages, staleTime: Infinity })
-  const downloads = useDownloads()
+  const catalog = useQuery({ queryKey: MODELS_KEY, queryFn: getModels })
+  const images = useQuery({ queryKey: IMAGES_KEY, queryFn: getImages, staleTime: Infinity })
   const identifyAll = useIdentifyAll()
-  const { refetch: refetchModels } = models
+  const { refetch: refetchModels } = catalog
 
   useEffect(() => {
     if (health.error?.message.startsWith('401')) location.reload()
@@ -197,10 +109,6 @@ export default function App() {
     const { prompt: _p, negative_prompt: _n, ...rest } = initialSession.params
     return rest
   })
-  const [job, setJob] = useState<Job | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [cancellingId, setCancellingId] = useState<string | null>(null)
-  const [submitError, setSubmitError] = useState<string | null>(null)
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
@@ -222,28 +130,24 @@ export default function App() {
   const [historyInspectorOpen, setHistoryInspectorOpen] = useState(true)
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false)
   const [mobileToast, setMobileToast] = useState<string | null>(null)
-  const [restoringJobId, setRestoringJobId] = useState(initialSession.jobId)
 
-  const submittingRef = useRef(false)
-  const createdJobIdRef = useRef<string | null>(null) // set before the render that shows the job
-  const resumeSeqRef = useRef(0) // a newer snapshot supersedes an earlier one's pending resume
   const feedbackTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
-  const settingsMutation = useMutation({
-    mutationFn: updateSettings,
-    onSuccess: (saved) => {
-      qc.setQueryData(['settings'], saved)
-      void qc.invalidateQueries({ queryKey: ['health'] }) // the GPU in use follows device_index
-    },
+  const generation = useGenerationJob({
+    initialJobId: initialSession.jobId,
+    onJobImage: setActiveImage,
+    onImageDeleted: (id) => setActiveImage((cur) => (cur?.id === id ? null : cur)),
   })
+  const { reportError } = generation
+
   const deleteImageMutation = useMutation({
     mutationFn: deleteImage,
     onSuccess: (_, id) => {
-      const currentList = qc.getQueryData<ImageMeta[]>(['images']) ?? EMPTY_IMAGES
+      const currentList = qc.getQueryData<ImageMeta[]>(IMAGES_KEY) ?? EMPTY_IMAGES
       const idx = currentList.findIndex((m) => m.id === id)
       const nextList = currentList.filter((m) => m.id !== id)
-      qc.setQueryData(['images'], nextList)
+      qc.setQueryData(IMAGES_KEY, nextList)
       setActiveImage((cur) => (cur?.id === id ? null : cur))
       setSelectedHistoryId((cur) => {
         if (cur !== id) return cur
@@ -252,33 +156,14 @@ export default function App() {
       })
     },
     onError: (err) => {
-      setSubmitError(String(err))
-      void qc.invalidateQueries({ queryKey: ['images'] })
+      reportError(String(err))
+      void qc.invalidateQueries({ queryKey: IMAGES_KEY })
     },
     onSettled: () => setPendingDeleteId(null),
   })
-  const { mutate: saveSettings } = settingsMutation
   const { mutate: runDeleteImage } = deleteImageMutation
   const handleDeleteImage = (id: string) => setPendingDeleteId(id)
-  const systemSettings: SystemSettings =
-    settingsMutation.isPending && settingsMutation.variables
-      ? settingsMutation.variables
-      : (settingsQuery.data ?? {
-          compute_dtype: 'auto',
-          vae_dtype: 'auto',
-          cpu_offload: 'off',
-          vae_tiling: true,
-          vae_tile_size: 512,
-          torch_compile: false,
-          quant_matmul: false,
-          lora_fuse: false,
-          tunable_op: false,
-          fast_safetensors: true,
-          cpu_rng: true,
-        })
 
-  const unfinished = job !== null && !isFinal(job)
-  const activeJobId = unfinished ? job.id : restoringJobId
   useEffect(() => {
     saveSessionState({
       params: { ...genParams, prompt, negative_prompt: negativePrompt },
@@ -287,64 +172,9 @@ export default function App() {
       showNegative,
       settingsTab,
       darkMode,
-      jobId: activeJobId,
+      jobId: generation.activeJobId,
     })
-  }, [genParams, prompt, negativePrompt, lockedRatio, promptMode, showNegative, settingsTab, darkMode, activeJobId])
-
-  // Full state of this tab's job, from a snapshot or a fetch; shows its image once done
-  function adoptJob(j: Job) {
-    setJob((cur) => (cur === null || cur.id === j.id ? mergeJob(cur ?? undefined, j) : cur))
-    const image = j.status === 'done' ? j.image : null
-    if (!image) return
-    setActiveImage(image)
-    // it may have finished after the history was fetched, with no stream open to report it
-    qc.setQueryData<ImageMeta[]>(['images'], (list) => addImage(list, image))
-  }
-
-  // a pending resume of an earlier job must not take over the screen once the user moved on
-  function stopResume() {
-    resumeSeqRef.current++
-    setRestoringJobId(undefined)
-  }
-
-  const serverEvents = useServerEvents({
-    onJob: (u) => {
-      // the updater, not the rendered `job`: a message may come between createJob's response and the next render
-      setJob((cur) => (cur?.id === u.id ? mergeJob(cur, u) : cur))
-      if (u.status === 'done' && u.image && (u.id === job?.id || u.id === createdJobIdRef.current)) {
-        setActiveImage(u.image)
-      }
-    },
-    // On every (re)connect: resume the job this tab tracks, also one running before a reload (e.g. a tab
-    // discarded while sleeping); one missing from the snapshot finished while no stream was open
-    onSnapshot: (active) => {
-      const seq = ++resumeSeqRef.current
-      const id = activeJobId
-      if (!id) return
-      const found = active.find((j) => j.id === id)
-      if (found) {
-        adoptJob(found)
-        setRestoringJobId(undefined)
-        return
-      }
-      const resume = async () => {
-        let j: Job | null
-        try {
-          j = await getJob(id)
-        } catch {
-          window.setTimeout(() => seq === resumeSeqRef.current && void resume(), 3000)
-          return
-        }
-        if (seq !== resumeSeqRef.current) return
-        if (j) adoptJob(j)
-        else setJob((cur) => (cur?.id === id ? { ...cur, status: 'error', error: t('lostConnection') } : cur))
-        setRestoringJobId(undefined)
-      }
-      void resume()
-    },
-    onImageDeleted: (id) => setActiveImage((cur) => (cur?.id === id ? null : cur)),
-    jobId: activeJobId,
-  })
+  }, [genParams, prompt, negativePrompt, lockedRatio, promptMode, showNegative, settingsTab, darkMode, generation.activeJobId])
 
   useEffect(() => {
     return () => {
@@ -357,13 +187,13 @@ export default function App() {
     }
   }, [])
 
-  const activeArch = models.data?.architectures.find((a) => a.id === genParams.architecture)
+  const activeArch = catalog.data?.architectures.find((a) => a.id === genParams.architecture)
   const effectiveGenParams: GenerationSettings = useMemo(() => {
     const effectiveComponents: Record<string, string> = { ...genParams.components }
-    if (models.data && activeArch) {
+    if (catalog.data && activeArch) {
       for (const slot of activeArch.slots) {
         if (slot.required && !(slot.key in effectiveComponents)) {
-          const picked = defaultComponentForSlot(slot, models.data.files)
+          const picked = defaultComponentForSlot(slot, catalog.data.files)
           if (picked) effectiveComponents[slot.key] = picked
         }
       }
@@ -373,9 +203,9 @@ export default function App() {
       ...genParams,
       components: effectiveComponents,
       sampler: effectiveSampler,
-      scheduler: resolveSchedulerForArch(effectiveSampler, genParams.scheduler, activeArch, genParams.prediction),
+      scheduler: resolveScheduleForArch(effectiveSampler, genParams.scheduler, activeArch, genParams.prediction),
     }
-  }, [genParams, models.data, activeArch])
+  }, [genParams, catalog.data, activeArch])
 
   const set = <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) =>
     setGenParams((p) => ({ ...p, [k]: v }))
@@ -384,35 +214,6 @@ export default function App() {
   const selectedHistory = selectedHistoryId
     ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
     : null
-
-  function describeJob(j: Job): [string, string | null] {
-    if (j.status === 'queued') {
-      // jobs from other tabs or devices run first
-      const ahead = jobsAhead(serverEvents.activeJobIds, j.id)
-      return [t('queued'), ahead > 0 ? t('jobsAhead', { count: ahead }) : null]
-    }
-    const phase = phaseText(j)
-    if (phase) return phase
-    if (j.step === 0) return [t('loadingModel'), null]
-    const total = j.total_steps ?? j.params.steps
-    let detail = `${j.step} / ${total}`
-    const rate = j.step_rate
-    if (rate) {
-      detail += ` · ${rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`}`
-      if (total > j.step) detail += ` · ${t('secondsLeft', { n: Math.ceil((total - j.step) / rate) })}`
-    }
-    return [t('generating'), detail]
-  }
-
-  // the job's state is unknown while the server is unreachable; resumed on reconnect if it still exists
-  const connectionLost = unfinished && serverEvents.status === 'offline'
-  const busy = unfinished && !connectionLost
-  // a job submitted without a stream would run unseen
-  const disconnected = serverEvents.status !== 'open'
-  const cancelling = busy && cancellingId === job.id
-  // not a destructuring assignment to `let`s: React Compiler drops the second element
-  const [statusText, statusDetail] = busy ? describeJob(job) : [null, null]
-  const progress = busy ? jobProgress(job) : 0
 
   // Reset open mobile drawer when entering desktop layout
   if (isDesktop && mobilePanel !== 'none') setMobilePanel('none')
@@ -484,7 +285,7 @@ export default function App() {
   }
 
   function handleArchitectureChange(arch: ArchitectureInfo) {
-    const files = models.data?.files
+    const files = catalog.data?.files
     setGenParams((p) => {
       const nextComponents: Record<string, string> = {}
       for (const slot of arch.slots) {
@@ -499,10 +300,7 @@ export default function App() {
   }
 
   function handleComponentChange(slotKey: string, value: string) {
-    setGenParams((p) => ({
-      ...p,
-      components: { ...p.components, [slotKey]: value },
-    }))
+    setGenParams((p) => setModelComponent(p, slotKey, value))
   }
 
   function applyFields(patch: Partial<GenerateParams>, feedbackKey: string) {
@@ -518,21 +316,22 @@ export default function App() {
     triggerFeedback(feedbackKey)
   }
 
-  function applyModel(m: InspectedImage) {
-    const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
+  function applyModel(m: InspectedParams) {
+    const targetArch = catalog.data?.architectures.find((a) => a.id === m.architecture)
     if (!targetArch) return
     setGenParams((p) => {
       if (p.architecture !== m.architecture) {
         return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
       }
-      const sampler = resolveSamplerForArch(p.sampler, targetArch, p.prediction)
+      const sampler = resolveSamplerForArch(p.sampler, targetArch, null)
       return {
         ...p,
         architecture: m.architecture,
         components: { ...m.components },
         loras: m.loras ?? [],
+        prediction: null,
         sampler,
-        scheduler: resolveSchedulerForArch(sampler, p.scheduler, targetArch, p.prediction),
+        scheduler: resolveScheduleForArch(sampler, p.scheduler, targetArch, null),
       }
     })
     triggerFeedback('model')
@@ -548,8 +347,8 @@ export default function App() {
     triggerFeedback('size')
   }
 
-  function applyAll(m: InspectedImage) {
-    const targetArch = models.data?.architectures.find((a) => a.id === m.architecture)
+  function applyAll(m: InspectedParams) {
+    const targetArch = catalog.data?.architectures.find((a) => a.id === m.architecture)
     const sampling = matchHistorySampler(m, targetArch)
     setGenParams((p) => ({
       ...p,
@@ -583,30 +382,20 @@ export default function App() {
     }
   }
 
-  // outside generate's try: React Compiler skips components with conditionals inside try/catch
-  function showCreatedJob(created: Job) {
-    stopResume()
-    createdJobIdRef.current = created.id
-    // its first messages (state, previews) may have arrived before this response
-    const known = serverEvents.knownJob(created.id)
-    setJob(known ? mergeJob(created, known) : created)
-    setActiveImage(known?.status === 'done' && known.image ? known.image : null)
-  }
-
-  async function generate(assistSettings: PromptAssistSettings) {
-    if (busy || disconnected || submittingRef.current) return
+  function generate(assistSettings: PromptAssistSettings) {
+    if (generation.busy || generation.disconnected || generation.submitting) return
     const tidiedPrompt = tidyPrompt(prompt, assistSettings)
     const tidiedNegative = tidyPrompt(negativePrompt, assistSettings)
     if (!tidiedPrompt.trim()) {
       if (promptMode === 'collapsed') setPromptMode('default')
-      setSubmitError(t('enterPromptFirst'))
+      generation.reportError(t('enterPromptFirst'))
       return
     }
     const missingSlot = activeArch?.slots.find(
       (s) => s.required && !(effectiveGenParams.components?.[s.key] ?? '').trim(),
     )
     if (missingSlot) {
-      setSubmitError(t('selectSlotFirst', { slot: missingSlot.label }))
+      generation.reportError(t('selectSlotFirst', { slot: missingSlot.label }))
       return
     }
 
@@ -615,7 +404,6 @@ export default function App() {
       if (v.trim()) cleanedComponents[k] = v.trim()
     }
 
-    setSubmitError(null)
     setSelectedHistoryId(null)
     const mult = activeArch?.dimension_multiple ?? 8
     const sanitizedGen: GenerationSettings = {
@@ -635,15 +423,7 @@ export default function App() {
       prompt: tidiedPrompt,
       negative_prompt: tidiedNegative,
     }
-    submittingRef.current = true
-    setSubmitting(true)
-    try {
-      showCreatedJob(await createJob(sanitized))
-    } catch (e) {
-      setSubmitError(String(e))
-    }
-    submittingRef.current = false
-    setSubmitting(false)
+    void generation.submit(sanitized)
   }
 
   function toggleDarkMode() {
@@ -672,7 +452,7 @@ export default function App() {
       const slot = arch.slots.find((s) => s.folder === e.folder)
       const defaultPrompt = (e.meta.default_prompt || e.meta.trigger_words?.join(', ') || '').trim()
       if (slot) {
-        setGenParams((p) => ({ ...p, components: { ...p.components, [slot.key]: e.name } }))
+        setGenParams((p) => setModelComponent(p, slot.key, e.name))
       }
       if (defaultPrompt) {
         setPrompt((cur) => (cur.trim() ? cur : defaultPrompt))
@@ -680,12 +460,12 @@ export default function App() {
     }
     triggerFeedback('model', {
       modelKey: entryKey(e),
-      toastField: e.name.replace(/\.safetensors$/i, ''),
+      toastField: stripSafetensorsExt(e.name),
     })
   }
 
   function applyLibraryModel(e: ModelEntry) {
-    const archs = models.data?.architectures ?? []
+    const archs = catalog.data?.architectures ?? []
     const arch = [activeArch, ...archs].find(
       (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
     )
@@ -698,7 +478,7 @@ export default function App() {
   }
 
   function handleModelDeleted(e: ModelEntry) {
-    qc.setQueryData<ModelsCatalog>(['models'], (prev) =>
+    qc.setQueryData<ModelsCatalog>(MODELS_KEY, (prev) =>
       prev
         ? {
             ...prev,
@@ -711,25 +491,8 @@ export default function App() {
     )
     setPendingArchSwitch((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
     setGenParams((p) => {
-      const arch = models.data?.architectures.find((a) => a.id === p.architecture)
-      if (!arch) return p
-      let componentsChanged = false
-      const nextComponents = { ...p.components }
-      for (const slot of arch.slots) {
-        if (slot.folder === e.folder && nextComponents[slot.key] === e.name) {
-          delete nextComponents[slot.key]
-          componentsChanged = true
-        }
-      }
-      const nextLoras =
-        arch.lora_folder === e.folder ? (p.loras ?? []).filter((l) => l.file !== e.name) : p.loras
-      const lorasChanged = (nextLoras?.length ?? 0) !== (p.loras?.length ?? 0)
-      if (!componentsChanged && !lorasChanged) return p
-      return {
-        ...p,
-        ...(componentsChanged ? { components: nextComponents } : {}),
-        ...(lorasChanged ? { loras: nextLoras } : {}),
-      }
+      const arch = catalog.data?.architectures.find((a) => a.id === p.architecture)
+      return arch ? removeDeletedModel(p, arch, e.folder, e.name, catalog.data?.files) : p
     })
   }
 
@@ -745,8 +508,7 @@ export default function App() {
     navSection === 'models' ? (
       <Suspense fallback={<Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}>
         <ModelLibrary
-          architectures={models.data?.architectures ?? []}
-          downloads={downloads}
+          architectures={catalog.data?.architectures ?? []}
           identifyAll={identifyAll}
           currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
           appliedModelKey={recentlyAppliedModel}
@@ -757,23 +519,9 @@ export default function App() {
       </Suspense>
     ) : null
 
-  let displayError = submitError
-  if (!displayError && connectionLost) displayError = t('lostConnection')
-  else if (!displayError && job?.status === 'error') displayError = job.error ?? t('generationFailed')
-
-  let settingsError: string | null = null
-  if (settingsMutation.isError) {
-    settingsError = String(settingsMutation.error)
-  } else if (settingsQuery.isError) {
-    settingsError = String(settingsQuery.error)
-  }
-
   const handleSizeChange = (width: number, height: number) =>
     setGenParams((p) => ({ ...p, width, height }))
   const handleRefreshModels = () => void refetchModels()
-  const handleSystemSettingsChange = (next: SystemSettings) => saveSettings(next)
-  const settingsDisabled =
-    settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending
 
   const navSidebar = (
     <NavSidebar
@@ -800,17 +548,13 @@ export default function App() {
       onSizeChange={handleSizeChange}
       lockedRatio={lockedRatio}
       onLockedRatioChange={setLockedRatio}
-      catalog={models.data}
+      catalog={catalog.data}
       onRefreshModels={handleRefreshModels}
-      isRefreshingModels={models.isFetching}
+      isRefreshingModels={catalog.isFetching}
       onArchitectureChange={handleArchitectureChange}
       onComponentChange={handleComponentChange}
       deviceInfo={health.data}
-      healthError={serverEvents.status === 'offline'}
-      systemSettings={systemSettings}
-      onSystemSettingsChange={handleSystemSettingsChange}
-      settingsDisabled={settingsDisabled}
-      settingsError={settingsError}
+      serverOffline={generation.connectionStatus === 'offline'}
       highlightedField={recentlyApplied}
       darkMode={darkMode}
       onToggleDarkMode={toggleDarkMode}
@@ -825,9 +569,9 @@ export default function App() {
   const stageImage = selectedHistory ?? activeImage
   const inspectorOpen = selectedHistory ? historyInspectorOpen : liveInspectorOpen
   const setInspectorOpen = selectedHistory ? setHistoryInspectorOpen : setLiveInspectorOpen
-  let inspected: InspectedImage | null = stageImage
-  if (busy && !selectedHistory) {
-    const p = job.params
+  let inspected: InspectedParams | null = stageImage
+  if (generation.busy && !selectedHistory && generation.job) {
+    const p = generation.job.params
     const fallbacks = { components: p.components ?? {}, loras: p.loras ?? [] }
     inspected = { ...p, ...fallbacks, seed: p.seed ?? '', sampler: p.sampler ?? '' }
   }
@@ -840,15 +584,15 @@ export default function App() {
       <GenerationStage
         image={stageImage}
         isHistory={selectedHistory !== null}
-        busy={busy}
-        job={job}
+        busy={generation.busy}
+        job={generation.job}
         activeSummary={activeSummary}
         inspector={
           isDesktop &&
           inspected &&
           inspectorOpen && (
-            <HistoryInspectorPanel
-              image={inspected}
+            <ParamsInspectorPanel
+              params={inspected}
               recentlyApplied={recentlyApplied}
               applicableSampler={matchHistorySampler(inspected, activeArch)}
               optionDefaults={activeArch?.defaults}
@@ -887,32 +631,17 @@ export default function App() {
           onModeChange: setPromptMode,
           showNegative,
           onShowNegativeChange: setShowNegative,
-          busy,
-          progress,
-          statusText,
-          statusDetail,
-          error: displayError,
-          onDismissError: () => {
-            setSubmitError(null)
-            if (job?.status === 'error' || connectionLost) {
-              setJob(null)
-              stopResume()
-              createdJobIdRef.current = null
-            }
-          },
+          busy: generation.busy,
+          progress: generation.progress,
+          statusText: generation.statusText,
+          statusDetail: generation.statusDetail,
+          error: generation.error,
+          onDismissError: generation.dismissError,
           onGenerate: generate,
-          disconnected,
-          submitting,
-          cancelling,
-          onCancel: () => {
-            if (!job || cancelling) return
-            const id = job.id
-            setCancellingId(id)
-            cancelJob(id).catch((e) => {
-              setCancellingId((cur) => (cur === id ? null : cur))
-              setSubmitError(String(e))
-            })
-          },
+          disconnected: generation.disconnected,
+          submitting: generation.submitting,
+          cancelling: generation.cancelling,
+          onCancel: generation.cancel,
           highlightField: recentlyApplied,
         }}
       />
@@ -943,8 +672,8 @@ export default function App() {
               className={`${MOBILE_SHEET_CLASS} max-w-[85vw] pl-[env(safe-area-inset-left)] data-[side=left]:w-80`}
             >
               {inspected && (
-                <HistoryInspectorPanel
-                  image={inspected}
+                <ParamsInspectorPanel
+                  params={inspected}
                   recentlyApplied={recentlyApplied}
                   applicableSampler={matchHistorySampler(inspected, activeArch)}
                   optionDefaults={activeArch?.defaults}
@@ -1020,7 +749,7 @@ export default function App() {
             <AlertDialogDescription>
               {pendingArchSwitch &&
                 t('switchArchDesc', {
-                  name: pendingArchSwitch.entry.name.replace(/\.safetensors$/i, ''),
+                  name: stripSafetensorsExt(pendingArchSwitch.entry.name),
                   target: pendingArchSwitch.targetArch.label,
                   current: activeArch?.label ?? genParams.architecture,
                 })}

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from safetensors.numpy import save_file
 
-from better_diffusion_ui import auth, civitai, library, models, server
+from better_diffusion_ui import auth, civitai, civitai_downloads, library, models, server
 
 
 @pytest.fixture
@@ -76,8 +76,8 @@ def test_search_opens_model_by_url_or_id_and_falls_back_to_text(monkeypatch):
     result = civitai.search("https://civitai.com/models/123?modelVersionId=456")
     assert [v.id for v in result.items[0].versions] == [456, 1]
     assert result.items[0].is_lora is True
-    assert civitai._model({"id": 2, "type": "Checkpoint"}).is_lora is False
-    assert civitai._model({"id": 3, "type": "DoRA"}).is_lora is True
+    assert civitai.parse_model({"id": 2, "type": "Checkpoint"}).is_lora is False
+    assert civitai.parse_model({"id": 3, "type": "DoRA"}).is_lora is True
     assert civitai.search("2077").items == [] and calls[-2:] == ["/models/2077", "/models"]
 
 
@@ -175,7 +175,7 @@ def test_download_resumes_verifies_hash_and_writes_sidecar(model_root, monkeypat
     monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_urlopen)
 
     def make(sha):
-        return civitai.Download(
+        return civitai_downloads.Download(
             id="d",
             folder="sdxl/lora",
             name="a.safetensors",
@@ -190,9 +190,9 @@ def test_download_resumes_verifies_hash_and_writes_sidecar(model_root, monkeypat
     dl = make(hashlib.sha256(payload).hexdigest())
     target = model_root / "sdxl/lora/a.safetensors"
     with pytest.raises(civitai.CivitaiError, match="closed early"):
-        civitai._download(dl)
+        civitai_downloads._download(dl)
     assert part.stat().st_size == 6000 and not target.exists()
-    civitai._download(dl)
+    civitai_downloads._download(dl)
     assert target.read_bytes() == payload and not part.exists()
     assert requests[1].headers["Range"] == "bytes=6000-"
     # the key must not follow the redirect to the storage host
@@ -205,21 +205,21 @@ def test_download_resumes_verifies_hash_and_writes_sidecar(model_root, monkeypat
     target.unlink()
     part.write_bytes(payload[:4000])
     with pytest.raises(civitai.CivitaiError, match="SHA-256"):
-        civitai._download(make("0" * 64))
+        civitai_downloads._download(make("0" * 64))
     assert not part.exists() and not target.exists()
 
     # shutdown keeps the partial file for a later resume; a user cancel removes it
     part.write_bytes(payload[:4000])
     dl = make(None)
-    monkeypatch.setattr(civitai, "downloads", {"d": dl})
-    monkeypatch.setattr(civitai, "_shutting_down", False)
-    civitai.shutdown()
+    monkeypatch.setattr(civitai_downloads, "downloads", {"d": dl})
+    monkeypatch.setattr(civitai_downloads, "_shutting_down", False)
+    civitai_downloads.shutdown()
     with pytest.raises(InterruptedError):
-        civitai._download(dl)
+        civitai_downloads._download(dl)
     assert part.exists()
-    civitai._shutting_down = False
+    civitai_downloads._shutting_down = False
     with pytest.raises(InterruptedError):
-        civitai._download(dl)
+        civitai_downloads._download(dl)
     assert not part.exists()
 
 
@@ -256,8 +256,8 @@ def test_identify_and_download_endpoints(model_root, monkeypatch):
         raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_urlopen)
-    monkeypatch.setattr(civitai, "downloads", {})
-    monkeypatch.setattr(civitai, "_queue", asyncio.Queue())
+    monkeypatch.setattr(civitai_downloads, "downloads", {})
+    monkeypatch.setattr(civitai_downloads, "_queue", asyncio.Queue())
 
     res = client.post("/api/models/identify", params={"folder": "sdxl/lora", "name": "a.safetensors"})
     assert res.status_code == 200 and res.json()["found"]

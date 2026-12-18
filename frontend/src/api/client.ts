@@ -49,16 +49,17 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json()
 }
 
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
 export const signIn = (token: string) =>
   api<void>('/auth', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
 export const getHealth = () => api<DeviceInfo>('/health')
 export const getSettings = () => api<SystemSettings>('/settings')
-export const updateSettings = (s: SystemSettings) =>
-  api<SystemSettings>('/settings', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(s),
-  })
+export const updateSettings = (s: SystemSettings) => api<SystemSettings>('/settings', jsonInit('PUT', s))
 export const collectGarbage = () => api<void>('/gc', { method: 'POST' })
 export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')
@@ -73,20 +74,10 @@ export const getJob = async (id: string): Promise<Job | null> => {
   return res.json()
 }
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
-export const createJob = (p: GenerateParams) =>
-  api<Job>('/jobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(p),
-  })
+export const createJob = (p: GenerateParams) => api<Job>('/jobs', jsonInit('POST', p))
 
 const modelQuery = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
   new URLSearchParams({ folder: m.folder, name: m.name }).toString()
-const jsonInit = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-})
 
 export const getModelLibrary = () => api<ModelEntry[]>('/models/library')
 export const getModelHeader = (m: ModelEntry) => api<HeaderInfo>(`/models/header?${modelQuery(m)}`)

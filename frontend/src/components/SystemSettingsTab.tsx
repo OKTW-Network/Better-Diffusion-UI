@@ -1,17 +1,24 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Power, Trash2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   collectGarbage,
+  getSettings,
   shutdownServer,
+  updateSettings,
   type CpuOffloadMode,
   type DeviceInfo,
   type ModelsCatalog,
   type Precision,
   type SystemSettings,
 } from '@/api/client'
-import { GroupHeading } from '@/components/GenerationSettingsTab'
+import { HEALTH_KEY, SETTINGS_KEY } from '@/api/queryKeys'
+import {
+  GroupHeading,
+  SelectSetting,
+  SwitchSetting,
+} from '@/components/settings/SettingsControls'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,25 +32,28 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { NumberField } from '@/components/ui/number-field'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { LANGUAGES } from '@/i18n'
-import { clampDimension } from '@/lib/utils'
+import { clampDimension } from '@/lib/generation'
 
 interface SystemSettingsTabProps {
   catalog: ModelsCatalog | undefined
   deviceInfo: DeviceInfo | undefined
-  healthError: boolean
-  systemSettings: SystemSettings
-  onSystemSettingsChange: (next: SystemSettings) => void
-  settingsDisabled: boolean
-  settingsError: string | null
+  serverOffline: boolean
+}
+
+const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
+  compute_dtype: 'auto',
+  vae_dtype: 'auto',
+  cpu_offload: 'off',
+  vae_tiling: true,
+  vae_tile_size: 512,
+  torch_compile: false,
+  quant_matmul: false,
+  lora_fuse: false,
+  tunable_op: false,
+  fast_safetensors: true,
+  cpu_rng: true,
 }
 
 const CPU_OFFLOAD_OPTIONS = [
@@ -58,54 +68,25 @@ const PRECISION_SETTINGS = [
   { key: 'vae_dtype', label: 'vaePrecision', description: 'vaePrecisionDesc' },
 ] as const
 
-function SwitchSetting({
-  id,
-  label,
-  checked,
-  disabled,
-  description,
-  onCheckedChange,
-  children,
-}: {
-  id: string
-  label: string
-  checked: boolean
-  disabled: boolean
-  description: ReactNode
-  onCheckedChange: (checked: boolean) => void
-  children?: ReactNode
-}) {
-  return (
-    <section className="grid gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id} className="text-xs text-muted-foreground">
-          {label}
-        </Label>
-        <Switch
-          id={id}
-          checked={checked}
-          disabled={disabled}
-          onCheckedChange={onCheckedChange}
-        />
-      </div>
-      <p className="text-[11px] text-muted-foreground">{description}</p>
-      {children}
-    </section>
-  )
-}
-
 export function SystemSettingsTab({
   catalog,
   deviceInfo,
-  healthError,
-  systemSettings,
-  onSystemSettingsChange,
-  settingsDisabled,
-  settingsError,
+  serverOffline,
 }: SystemSettingsTabProps) {
   const { t, i18n } = useTranslation()
+  const qc = useQueryClient()
   const id = useId()
   const [confirmShutdown, setConfirmShutdown] = useState(false)
+
+  // /api/events keeps settings fresh; no refetch on window focus
+  const settingsQuery = useQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings, staleTime: Infinity })
+  const settingsMutation = useMutation({
+    mutationFn: updateSettings,
+    onSuccess: (saved) => {
+      qc.setQueryData(SETTINGS_KEY, saved)
+      void qc.invalidateQueries({ queryKey: HEALTH_KEY }) // the GPU in use follows device_index
+    },
+  })
   const gcMutation = useMutation({ mutationFn: collectGarbage })
   const shutdownMutation = useMutation({
     mutationFn: shutdownServer,
@@ -113,8 +94,20 @@ export function SystemSettingsTab({
   })
   const resetShutdown = shutdownMutation.reset
   useEffect(() => {
-    if (!healthError) resetShutdown()
-  }, [healthError, resetShutdown])
+    if (!serverOffline) resetShutdown()
+  }, [serverOffline, resetShutdown])
+
+  const systemSettings: SystemSettings =
+    settingsMutation.isPending && settingsMutation.variables
+      ? settingsMutation.variables
+      : (settingsQuery.data ?? DEFAULT_SYSTEM_SETTINGS)
+  const settingsDisabled =
+    settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending
+  let settingsError: string | null = null
+  if (settingsMutation.isError) settingsError = String(settingsMutation.error)
+  else if (settingsQuery.isError) settingsError = String(settingsQuery.error)
+
+  const saveSettings = (next: SystemSettings) => settingsMutation.mutate(next)
 
   const gpuName = deviceInfo?.gpu
   const noTriton = deviceInfo?.triton === false
@@ -154,125 +147,57 @@ export function SystemSettingsTab({
   return (
     <>
       <GroupHeading>{t('interface')}</GroupHeading>
-      <section className="grid gap-1.5">
-        <Label htmlFor={`${id}-language`} className="text-xs text-muted-foreground">
-          {t('language')}
-        </Label>
-        <Select
-          value={i18n.resolvedLanguage ?? 'en'}
-          items={LANGUAGES}
-          onValueChange={(v) => {
-            if (v) void i18n.changeLanguage(v)
-          }}
-        >
-          <SelectTrigger id={`${id}-language`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {LANGUAGES.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </section>
+      <SelectSetting
+        id={`${id}-language`}
+        label={t('language')}
+        value={i18n.resolvedLanguage ?? 'en'}
+        items={LANGUAGES}
+        onValueChange={(v) => void i18n.changeLanguage(v)}
+      />
 
       <GroupHeading>{t('device')}</GroupHeading>
-      <section className="grid gap-1.5">
-        <Label htmlFor={`${id}-device`} className="text-xs text-muted-foreground">
-          GPU
-        </Label>
-        <Select
-          value={
-            deviceInfo?.gpus.some((g) => g.index === systemSettings.device_index)
-              ? String(systemSettings.device_index)
-              : 'auto'
-          }
-          items={gpuOptions}
-          disabled={settingsDisabled || !deviceInfo?.gpus.length}
-          onValueChange={(v) => {
-            if (!v) return
-            onSystemSettingsChange({
-              ...systemSettings,
-              device_index: v === 'auto' ? null : Number(v),
-            })
-          }}
-        >
-          <SelectTrigger id={`${id}-device`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {gpuOptions.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-[11px] text-muted-foreground">
-          {t('gpuAutoDesc')}
-        </p>
-      </section>
+      <SelectSetting
+        id={`${id}-device`}
+        label="GPU"
+        value={
+          deviceInfo?.gpus.some((g) => g.index === systemSettings.device_index)
+            ? String(systemSettings.device_index)
+            : 'auto'
+        }
+        items={gpuOptions}
+        disabled={settingsDisabled || !deviceInfo?.gpus.length}
+        description={t('gpuAutoDesc')}
+        onValueChange={(v) =>
+          saveSettings({
+            ...systemSettings,
+            device_index: v === 'auto' ? null : Number(v),
+          })
+        }
+      />
 
       {PRECISION_SETTINGS.map(({ key, label, description }) => (
-        <section key={key} className="grid gap-1.5">
-          <Label htmlFor={`${id}-${key}`} className="text-xs text-muted-foreground">
-            {t(label)}
-          </Label>
-          <Select
-            value={systemSettings[key]}
-            items={precisionItems}
-            disabled={settingsDisabled}
-            onValueChange={(v) => {
-              if (v) onSystemSettingsChange({ ...systemSettings, [key]: v })
-            }}
-          >
-            <SelectTrigger id={`${id}-${key}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {precisionItems.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-[11px] text-muted-foreground">{t(description)}</p>
-        </section>
+        <SelectSetting
+          key={key}
+          id={`${id}-${key}`}
+          label={t(label)}
+          value={systemSettings[key]}
+          items={precisionItems}
+          disabled={settingsDisabled}
+          description={t(description)}
+          onValueChange={(v) => saveSettings({ ...systemSettings, [key]: v })}
+        />
       ))}
 
       <GroupHeading>{t('memory')}</GroupHeading>
-      <section className="grid gap-1.5">
-        <Label htmlFor={`${id}-cpu-offload`} className="text-xs text-muted-foreground">
-          {t('cpuOffload')}
-        </Label>
-        <Select
-          value={systemSettings.cpu_offload}
-          items={offloadItems}
-          disabled={settingsDisabled}
-          onValueChange={(v) => {
-            if (!v) return
-            onSystemSettingsChange({
-              ...systemSettings,
-              cpu_offload: v as CpuOffloadMode,
-            })
-          }}
-        >
-          <SelectTrigger id={`${id}-cpu-offload`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {offloadItems.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-[11px] text-muted-foreground">{activeOffload.description}</p>
-      </section>
+      <SelectSetting
+        id={`${id}-cpu-offload`}
+        label={t('cpuOffload')}
+        value={systemSettings.cpu_offload}
+        items={offloadItems}
+        disabled={settingsDisabled}
+        description={activeOffload.description}
+        onValueChange={(v) => saveSettings({ ...systemSettings, cpu_offload: v })}
+      />
 
       <section className="grid gap-1.5">
         <div className="flex items-center justify-between gap-2">
@@ -285,7 +210,7 @@ export function SystemSettingsTab({
             checked={systemSettings.vae_tiling}
             disabled={settingsDisabled}
             onCheckedChange={(checked) =>
-              onSystemSettingsChange({ ...systemSettings, vae_tiling: checked })
+              saveSettings({ ...systemSettings, vae_tiling: checked })
             }
           />
         </div>
@@ -301,7 +226,7 @@ export function SystemSettingsTab({
           onValueCommitted={(v) => {
             const next = clampDimension(v ?? NaN, 64)
             if (next !== systemSettings.vae_tile_size) {
-              onSystemSettingsChange({ ...systemSettings, vae_tile_size: next })
+              saveSettings({ ...systemSettings, vae_tile_size: next })
             }
           }}
           className="tabular-nums"
@@ -318,7 +243,7 @@ export function SystemSettingsTab({
         checked={torchCompile}
         disabled={settingsDisabled || noTriton}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, torch_compile: checked })
+          saveSettings({ ...systemSettings, torch_compile: checked })
         }
         description={
           <>
@@ -334,7 +259,7 @@ export function SystemSettingsTab({
         checked={torchCompile && systemSettings.quant_matmul}
         disabled={settingsDisabled || !torchCompile}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, quant_matmul: checked })
+          saveSettings({ ...systemSettings, quant_matmul: checked })
         }
         description={t('quantMatmulDesc')}
       />
@@ -345,7 +270,7 @@ export function SystemSettingsTab({
         checked={systemSettings.lora_fuse}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, lora_fuse: checked })
+          saveSettings({ ...systemSettings, lora_fuse: checked })
         }
         description={t('fuseLoraDesc')}
       />
@@ -356,7 +281,7 @@ export function SystemSettingsTab({
         checked={systemSettings.tunable_op}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, tunable_op: checked })
+          saveSettings({ ...systemSettings, tunable_op: checked })
         }
         description={t('tunableOpDesc')}
       />
@@ -367,7 +292,7 @@ export function SystemSettingsTab({
         checked={systemSettings.fast_safetensors}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, fast_safetensors: checked })
+          saveSettings({ ...systemSettings, fast_safetensors: checked })
         }
         description={t('fastLoadingDesc')}
       />
@@ -379,7 +304,7 @@ export function SystemSettingsTab({
         checked={systemSettings.cpu_rng}
         disabled={settingsDisabled}
         onCheckedChange={(checked) =>
-          onSystemSettingsChange({ ...systemSettings, cpu_rng: checked })
+          saveSettings({ ...systemSettings, cpu_rng: checked })
         }
         description={t('cpuRandomDesc')}
       >
@@ -393,7 +318,7 @@ export function SystemSettingsTab({
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">GPU</span>
             <span className="truncate font-medium">
-              {gpuName ?? (healthError ? t('backendOffline') : t('none'))}
+              {gpuName ?? (serverOffline ? t('backendOffline') : t('none'))}
             </span>
           </div>
           <div className="flex items-center justify-between gap-3">

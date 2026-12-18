@@ -15,8 +15,9 @@ from diffusers.pipelines.krea2.pipeline_krea2 import calculate_shift
 from PIL import Image
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
 
-from .. import models
-from . import common, lora, quant
+from .. import schemas
+from . import loading, lora, quant, runtime
+from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
 
 _CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
@@ -68,7 +69,7 @@ def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
     Unscaled fp8 linears stay fp8 and dequantize per forward instead of doubling in size as bf16.
     """
     sd = {
-        common.strip_any_prefix(k, _CHECKPOINT_PREFIXES): quant.wrap_unscaled_fp8(k, v) if k.endswith(".weight") else v
+        loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES): quant.wrap_unscaled_fp8(k, v) if k.endswith(".weight") else v
         for k, v in raw_sd.items()
     }
     if "img_in.weight" in sd:
@@ -90,7 +91,7 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
     out: dict[str, torch.Tensor] = {}
     for key, tensor in sd.items():
         if key.endswith(".diff_b"):
-            out[name(common.strip_any_prefix(key, _LORA_PREFIXES).removesuffix(".diff_b")) + ".diff_b"] = tensor
+            out[name(loading.strip_any_prefix(key, _LORA_PREFIXES).removesuffix(".diff_b")) + ".diff_b"] = tensor
     pairs = {k: v for k, v in sd.items() if not k.endswith(".diff_b")}
     for base, (down, up) in lora.fold_alpha(pairs, _LORA_PREFIXES).items():
         out[f"{name(base)}.lora_A.weight"] = down
@@ -104,7 +105,7 @@ class Krea2Runner:
     def __init__(self, pipe: Any, device: str) -> None:
         self.pipe = pipe
         self.device = device
-        self._prompt_cache = common.PromptCache()
+        self._prompt_cache = runtime.PromptCache()
         pipe.get_text_hidden_states = self._prompt_cache.wrap(
             pipe.get_text_hidden_states,
             lambda: pipe.text_encoder,
@@ -116,11 +117,11 @@ class Krea2Runner:
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: models.OnStatus | None = None,
+        on_status: schemas.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, str]:
+    ) -> tuple[Image.Image, dict[str, Any]]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         shift = shift_for(p.architecture, p.width, p.height)
         # Krea2Pipeline's mu reaches set_timesteps, which the grid schedulers ignore, so the shift is set here
@@ -131,7 +132,7 @@ class Krea2Runner:
         try:
             with (
                 self._prompt_cache.status(on_status),
-                common.track_scheduler_steps(
+                runtime.track_scheduler_steps(
                     self.pipe.scheduler,
                     on_step,
                     cancelled,
@@ -155,49 +156,46 @@ class Krea2Runner:
         except BaseException:
             self.pipe.maybe_free_model_hooks()
             raise
-        return image, p.sampler
+        return image, {}
 
 
 def load(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
 ) -> Krea2Runner:
     """Load Krea 2 (Raw or Turbo, same architecture) component safetensors into a Krea2Runner."""
-    raw_sd = common.load_safetensors(paths["diffusion_model"])
-    module_paths = [common.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
-    transformer = common.instantiate_and_load(
+    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
+    transformer = loading.instantiate_and_load(
         Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), dtype, "Krea 2 Transformer"
     )
     del raw_sd
 
     # Prompts are text-only, so the vision tower in the checkpoint is never built
-    text_encoder = common.instantiate_and_load(
+    text_encoder = loading.instantiate_and_load(
         lambda: Qwen3VLTextModel(Qwen3VLTextConfig(**_TEXT_ENCODER_CONFIG)),
-        lambda m: common.adapt_llm_text_encoder_state_dict(
-            common.load_safetensors(paths["text_encoder"]), set(m.state_dict())
+        lambda m: loading.adapt_llm_text_encoder_state_dict(
+            loading.load_safetensors(paths["text_encoder"]), set(m.state_dict())
         ),
         dtype,
         "Krea 2 Qwen3-VL Text Encoder",
     )
 
-    vae = common.load_qwen_image_vae(paths["vae"], vae_dtype, "Krea 2 VAE")
+    vae = loading.load_qwen_image_vae(paths["vae"], vae_dtype, "Krea 2 VAE")
 
     pipe = Krea2Pipeline(
         scheduler=FlowMatchEulerDiscreteScheduler(),
         vae=vae,
         text_encoder=text_encoder,
-        tokenizer=common.load_qwen_tokenizer(config_dir / "text_encoder"),
+        tokenizer=loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder"),
         transformer=transformer,
     )
-    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
-        common.report_phase("moving_to_gpu")
-        pipe.to(device)
-    lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
+    offload_mod.move_and_load_loras(pipe, device, offload, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     streamed = transformer.transformer_blocks if offload in ("group", "sequential") else ()
-    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
+    offload_mod.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
     return Krea2Runner(pipe, device)

@@ -10,27 +10,27 @@ from pathlib import Path
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from . import DATA, models
+from . import DATA, schemas
 
 OUTPUTS = DATA / "outputs"
 THUMB_SIDE = 256  # history tiles are ~112 CSS px squares; covers 2x DPR
 _ID = re.compile(r"(\d{4})(\d{2})(\d{2})-\d{6}-[0-9a-f]{4}")
 
 
-class ImageMeta(models.SamplingOptions):
+class ImageMeta(schemas.SamplingOptions):
     id: str
     created_at: str
     model: str
-    architecture: models.ArchitectureId
+    architecture: schemas.ArchitectureId
     components: dict[str, str]
-    loras: list[models.LoraRef] = []  # noqa: RUF012
+    loras: list[schemas.LoraRef] = []  # noqa: RUF012
     prompt: str
     negative_prompt: str
     width: int
     height: int
     steps: int
     cfg: float
-    seed: models.Seed
+    seed: schemas.Seed
     sampler: str
     scheduler: str | None = None
     duration_sec: float

@@ -44,14 +44,14 @@ Keep `@babel/core` (and `@types/babel__core`) on Babel 7: with Babel 8, `babel-p
 
 ## Backend Constraints
 
-- **Processes**: generation runs in a spawned child process because GPU work can hold the GIL for seconds. The server process must never import torch (`engine`, `pipelines`); types shared with the child live in `models`. Only the server reads `settings.json`; the child gets a copy with each job.
+- **Processes**: generation runs in a spawned child process (`worker_process.py`) because GPU work can hold the GIL for seconds. The server process must never import torch (`engine`, `pipelines`); types shared with the child live in `schemas` and `models`. Only the server reads `settings.json`; the child gets a copy with each job.
 - **Inference mode**: `engine.generate` runs loading, LoRA updates and generation under one `torch.inference_mode()`. Weights that require grad take another matmul path and give different images per offload mode. Code that mutates model tensors in place must run inside it.
 - **Precision**: `auto` is bf16 wherever it runs, emulated or not, since newer models overflow to black images in fp16; it falls back to fp16 only if bf16 cannot run at all. Emulated bf16 only logs a warning, and never on XPU, where `is_bf16_supported(including_emulation=False)` answers `False` unless `ocloc` is installed. With `auto`, SDXL runs UNet and CLIP in fp16 unless the UNet weights are bf16.
 - **Quantized layers** stay quantized in memory and are never mutated. LoRA applies to the dequantized weights, or to layer outputs with INT8 / FP8 Matmul. GGUF, bitsandbytes and compressed-tensors are unsupported.
 - **Krea 2** transformer weights are under Krea 2 Community License and must **not** be auto-downloaded (the HF repo is gated; a download the user starts from the Civitai browser counts as accepting the license and is allowed).
 - **Civitai**: the API key stays on the server and must not follow redirects to the storage host. Only `.safetensors` files are accepted. Downloads have their own queue, never the GPU job worker.
 - **Live updates**: each visible tab holds one `/api/events` SSE stream (`events.py`); the frontend polls nothing. Jobs and downloads are diffed by the broadcaster, but a handler that changes other data must call `events.invalidate(<query key>)` (or `events.post`) so other tabs refresh.
-- **UI text**: the backend reports progress as a `models.Phase` code plus `phase_args`, never text. Strings live in `frontend/src/locales/`, and every key is needed in every language.
+- **UI text**: the backend reports progress as a `schemas.Phase` code plus `phase_args`, never text. Strings live in `frontend/src/locales/`, and every key is needed in every language.
 
 ## Licensing
 

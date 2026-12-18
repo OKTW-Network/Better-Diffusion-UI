@@ -27,8 +27,6 @@ const zhCN: Locale = {
   history: '历史记录',
   menu: '菜单',
   modelManager: '模型管理',
-  profiles: '配置文件',
-  comingSoon: '即将推出',
   settings: '设置',
   backendOffline: '后端离线',
   auto: '自动',

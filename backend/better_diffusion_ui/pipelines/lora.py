@@ -17,7 +17,7 @@ from peft.tuners.lora import LoraLayer
 from safetensors.torch import load_file
 from transformers.utils import logging as transformers_logging
 
-from . import common, quant
+from . import loading, quant
 
 
 def adapter_name(index: int) -> str:
@@ -141,7 +141,7 @@ def fold_alpha(sd: dict[str, torch.Tensor], prefixes: tuple[str, ...]) -> dict[s
     """Group Kohya / ComfyUI LoRA tensors into {module: (down, up)} with alpha / rank folded into up."""
     pairs: dict[str, dict[str, torch.Tensor]] = {}
     for key, tensor in sd.items():
-        key = common.strip_any_prefix(key, prefixes)
+        key = loading.strip_any_prefix(key, prefixes)
         for suffix, part in (
             (".lora_down.weight", "A"),
             (".lora_A.weight", "A"),
@@ -192,7 +192,7 @@ def load(
     """
     if not loras:
         return
-    common.report_phase("applying_loras")
+    loading.report_phase("applying_loras")
     transformers_logging.disable_progress_bar()  # text encoder adapters print a "Loading weights" bar each
     biases: list[dict[str, torch.Tensor]] = []
     for i, (path, _) in enumerate(loras):

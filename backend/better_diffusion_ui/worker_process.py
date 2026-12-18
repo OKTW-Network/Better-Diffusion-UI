@@ -12,9 +12,9 @@ import threading
 import traceback
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from . import models, settings
+from . import models, schemas, settings
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -25,7 +25,7 @@ _lock = threading.Lock()
 _proc: multiprocessing.process.BaseProcess | None = None
 _conn = None
 _cancel = None
-_infos: dict[int | None, models.DeviceInfo] | None = None  # per GPU index, probed in the child on first use
+_infos: dict[int | None, schemas.DeviceInfo] | None = None  # per GPU index, probed in the child on first use
 _starting = False
 
 
@@ -76,7 +76,7 @@ def _run(engine, p: models.GenerateParams, send: Callable[[tuple], None], cancel
 
     threading.Thread(target=abort_download, daemon=True).start()
     try:
-        image, sampler = engine.generate(
+        image, meta = engine.generate(
             p,
             lambda s: send(("step", s)),
             cancel.is_set,
@@ -85,7 +85,7 @@ def _run(engine, p: models.GenerateParams, send: Callable[[tuple], None], cancel
             lambda url: send(("preview", url)),
             lambda pr: send(("progress", pr)),
         )
-        send(("done", image, sampler))
+        send(("done", image, meta))
     except Exception as e:  # noqa: BLE001 - the server re-raises and logs it
         tb = traceback.format_exc()
         try:
@@ -133,12 +133,12 @@ def _ready() -> None:
         _starting = False
 
 
-def device_info() -> models.DeviceInfo:
+def device_info() -> schemas.DeviceInfo:
     if _infos is None:
         with _lock:
             _ready()
     known = next(iter(_infos.values()))
-    index = models.pick_gpu(settings.load().device_index, known.gpus)
+    index = schemas.pick_gpu(settings.load().device_index, known.gpus)
     if index in _infos:
         return _infos[index]
     if not _lock.acquire(blocking=False):
@@ -168,11 +168,11 @@ def generate(
     p: models.GenerateParams,
     on_step: Callable[[int], None],
     cancelled: Callable[[], bool],
-    on_status: models.OnStatus,
+    on_status: schemas.OnStatus,
     on_total_steps: Callable[[int], None],
     on_preview: Callable[[str], None],
     on_progress: Callable[[float | None], None],
-) -> tuple[Image.Image, str]:
+) -> tuple[Image.Image, dict[str, Any]]:
     """Same contract as engine.generate, run in the child. Blocking; call it from a thread."""
     with _lock:
         _ready()

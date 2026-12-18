@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import generation, models, store
+from . import models, schemas, store, worker_process
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     step_rate: float | None = Field(None, description="Denoising speed in steps per second")
-    phase: models.Phase | None = Field(None, description="Current non-step phase; the UI turns it into localized text")
+    phase: schemas.Phase | None = Field(None, description="Current non-step phase; the UI turns it into localized text")
     phase_args: dict[str, str | int] = Field(
         default_factory=dict, description="Values for `phase`, e.g. model name or bytes downloaded"
     )
@@ -129,7 +129,7 @@ async def _run_job(job: Job) -> None:
     def on_total_steps(total: int) -> None:
         job.total_steps = total
 
-    def on_status(phase: models.Phase, /, **args: str | int) -> None:
+    def on_status(phase: schemas.Phase, /, **args: str | int) -> None:
         job.phase, job.phase_args = phase, args
         log_progress(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
 
@@ -140,8 +140,8 @@ async def _run_job(job: Job) -> None:
         job.progress = None if p is None else min(1.0, max(0.0, p))
 
     try:
-        image, sampler = await asyncio.to_thread(
-            generation.generate,
+        image, meta = await asyncio.to_thread(
+            worker_process.generate,
             job.params,
             on_step,
             lambda: job.cancel,
@@ -156,11 +156,14 @@ async def _run_job(job: Job) -> None:
             job.status = "cancelled"
             return
         on_status("saving")
-        fields = job.params.model_dump() | {
-            "model": job.params.model_summary(),
-            "sampler": sampler,
-            "duration_sec": round(time.perf_counter() - start, 2),
-        }
+        fields = (
+            job.params.model_dump()
+            | meta
+            | {
+                "model": job.params.model_summary(),
+                "duration_sec": round(time.perf_counter() - start, 2),
+            }
+        )
         job.image = await asyncio.to_thread(store.save, image, fields)
         job.phase, job.phase_args = None, {}
         job.progress = None

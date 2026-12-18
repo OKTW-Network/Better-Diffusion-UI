@@ -2,10 +2,9 @@ import { Download, Info, Menu, SlidersHorizontal, Sparkles, Trash2, X } from 'lu
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
-import { FloatingPromptBar } from '@/components/FloatingPromptBar'
+import { FloatingPromptBar, type FloatingPromptBarProps } from '@/components/FloatingPromptBar'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { FloatingPromptBarProps } from '@/types'
 
 const ACTION_CLASS = 'size-9 border border-border/80 shadow-sm desktop:size-7'
 

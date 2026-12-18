@@ -12,7 +12,7 @@ from better_diffusion_ui.pipelines import anima_3_8b
 def test_anima_v2_context_runs_positive_and_negative_conditioning() -> None:
     torch.manual_seed(0)
     with init_empty_weights():
-        transformer = anima_3_8b.AnimaV2Transformer(
+        transformer = anima_3_8b.Anima38BTransformer(
             num_layers=1,
             num_attention_heads=2,
             attention_head_dim=16,
@@ -88,7 +88,7 @@ def test_anima_38_runner_offloads_hooks_if_semantic_encoding_fails(monkeypatch) 
 
     transformer = SimpleNamespace(prompts=["stale"], semantic=["stale"])
     pipe = SimpleNamespace(transformer=transformer)
-    runner = anima_3_8b.Anima38Runner(pipe, "cpu", [FakeHook()], None, None, anima_3_8b._BindSemanticStep())
+    runner = anima_3_8b.Anima38BRunner(pipe, "cpu", [FakeHook()], None, None, anima_3_8b._BindSemanticStep())
     encoded = []
 
     def encode_semantic(_encoder, _tokenizer, text, _device):
@@ -128,7 +128,7 @@ def test_anima_38_runner_caches_semantic_and_offloads_hook(monkeypatch) -> None:
 
     transformer = SimpleNamespace(prompts=[], semantic=[], _prompt_slots=[])
     pipe = SimpleNamespace(transformer=transformer)
-    runner = anima_3_8b.Anima38Runner(
+    runner = anima_3_8b.Anima38BRunner(
         pipe, "cpu", [FakeHook(0), FakeHook(1)], None, None, anima_3_8b._BindSemanticStep()
     )
 
@@ -138,7 +138,7 @@ def test_anima_38_runner_caches_semantic_and_offloads_hook(monkeypatch) -> None:
 
     def fake_super_generate(self, p, on_step, cancelled, **kwargs):
         events.append(("super", len(transformer.semantic)))
-        return None, p.sampler
+        return None, {}
 
     monkeypatch.setattr(anima_3_8b, "encode_semantic", fake_encode)
     monkeypatch.setattr(anima_3_8b.anima.AnimaRunner, "generate", fake_super_generate)

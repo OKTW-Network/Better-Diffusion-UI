@@ -2,9 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getDownloads, identifyModel, type ModelDownload, type ModelEntry } from '@/api/client'
 import { replaceEntry } from '@/api/events'
+import { DOWNLOADS_KEY, LIBRARY_KEY } from '@/api/queryKeys'
 
-export const LIBRARY_KEY = ['model-library']
-export const DOWNLOADS_KEY = ['civitai-downloads']
 const EMPTY_DOWNLOADS: ModelDownload[] = []
 
 export const entryKey = (e: Pick<ModelEntry, 'folder' | 'name'>) => `${e.folder}/${e.name}`

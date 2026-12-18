@@ -1,0 +1,186 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job } from '@/api/client'
+import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
+import { IMAGES_KEY } from '@/api/queryKeys'
+import { useServerEvents } from '@/hooks/useServerEvents'
+import { phaseText } from '@/i18n'
+import { jobProgress } from '@/lib/generation'
+
+interface UseGenerationJobOptions {
+  initialJobId: string | undefined
+  onJobImage: (image: ImageMeta | null) => void
+  onImageDeleted: (id: string) => void
+}
+
+export function useGenerationJob({
+  initialJobId,
+  onJobImage,
+  onImageDeleted,
+}: UseGenerationJobOptions) {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+
+  const [job, setJob] = useState<Job | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [restoringJobId, setRestoringJobId] = useState(initialJobId)
+
+  const submittingRef = useRef(false)
+  const createdJobIdRef = useRef<string | null>(null) // set before the render that shows the job
+  const resumeSeqRef = useRef(0) // a newer snapshot supersedes an earlier one's pending resume
+
+  const unfinished = job !== null && !isFinal(job)
+  const activeJobId = unfinished ? job.id : restoringJobId
+
+  // Full state of this tab's job, from a snapshot or a fetch; shows its image once done
+  function adoptJob(j: Job) {
+    setJob((cur) => (cur === null || cur.id === j.id ? mergeJob(cur ?? undefined, j) : cur))
+    const image = j.status === 'done' ? j.image : null
+    if (!image) return
+    onJobImage(image)
+    // it may have finished after the history was fetched, with no stream open to report it
+    qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImage(list, image))
+  }
+
+  // a pending resume of an earlier job must not take over the screen once the user moved on
+  function stopResume() {
+    resumeSeqRef.current++
+    setRestoringJobId(undefined)
+  }
+
+  const serverEvents = useServerEvents({
+    onJob: (u) => {
+      // the updater, not the rendered `job`: a message may come between createJob's response and the next render
+      setJob((cur) => (cur?.id === u.id ? mergeJob(cur, u) : cur))
+      if (u.status === 'done' && u.image && (u.id === job?.id || u.id === createdJobIdRef.current)) {
+        onJobImage(u.image)
+      }
+    },
+    // On every (re)connect: resume the job this tab tracks, also one running before a reload (e.g. a tab
+    // discarded while sleeping); one missing from the snapshot finished while no stream was open
+    onSnapshot: (active) => {
+      const seq = ++resumeSeqRef.current
+      const id = activeJobId
+      if (!id) return
+      const found = active.find((j) => j.id === id)
+      if (found) {
+        adoptJob(found)
+        setRestoringJobId(undefined)
+        return
+      }
+      const resume = async () => {
+        let j: Job | null
+        try {
+          j = await getJob(id)
+        } catch {
+          window.setTimeout(() => seq === resumeSeqRef.current && void resume(), 3000)
+          return
+        }
+        if (seq !== resumeSeqRef.current) return
+        if (j) adoptJob(j)
+        else setJob((cur) => (cur?.id === id ? { ...cur, status: 'error', error: t('lostConnection') } : cur))
+        setRestoringJobId(undefined)
+      }
+      void resume()
+    },
+    onImageDeleted,
+    jobId: activeJobId,
+  })
+
+  // the job's state is unknown while the server is unreachable; resumed on reconnect if it still exists
+  const connectionLost = unfinished && serverEvents.status === 'offline'
+  const busy = unfinished && !connectionLost
+  // a job submitted without a stream would run unseen
+  const disconnected = serverEvents.status !== 'open'
+  const cancelling = busy && cancellingId === job.id
+  const ahead = busy && job.status === 'queued' ? jobsAhead(serverEvents.activeJobIds, job.id) : 0
+
+  function describeJob(j: Job): [string, string | null] {
+    if (j.status === 'queued') {
+      return [t('queued'), ahead > 0 ? t('jobsAhead', { count: ahead }) : null]
+    }
+    const phase = phaseText(j)
+    if (phase) return phase
+    if (j.step === 0) return [t('loadingModel'), null]
+    const total = j.total_steps ?? j.params.steps
+    let detail = `${j.step} / ${total}`
+    const rate = j.step_rate
+    if (rate) {
+      detail += ` · ${rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`}`
+      if (total > j.step) detail += ` · ${t('secondsLeft', { n: Math.ceil((total - j.step) / rate) })}`
+    }
+    return [t('generating'), detail]
+  }
+
+  // not a destructuring assignment to `let`s: React Compiler drops the second element
+  const [statusText, statusDetail] = busy ? describeJob(job) : [null, null]
+  const progress = busy ? jobProgress(job) : 0
+
+  let error = submitError
+  if (!error && connectionLost) error = t('lostConnection')
+  else if (!error && job?.status === 'error') error = job.error ?? t('generationFailed')
+
+  // outside submit's try: React Compiler skips hooks/components with conditionals inside try/catch
+  function showCreatedJob(created: Job) {
+    stopResume()
+    createdJobIdRef.current = created.id
+    // its first messages (state, previews) may have arrived before this response
+    const known = serverEvents.knownJob(created.id)
+    setJob(known ? mergeJob(created, known) : created)
+    onJobImage(known?.status === 'done' && known.image ? known.image : null)
+  }
+
+  async function submit(params: GenerateParams): Promise<void> {
+    if (busy || disconnected || submittingRef.current) return
+    setSubmitError(null)
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      showCreatedJob(await createJob(params))
+    } catch (e) {
+      setSubmitError(String(e))
+    }
+    submittingRef.current = false
+    setSubmitting(false)
+  }
+
+  function cancel() {
+    if (!job || cancelling) return
+    const id = job.id
+    setCancellingId(id)
+    cancelJob(id).catch((e) => {
+      setCancellingId((cur) => (cur === id ? null : cur))
+      setSubmitError(String(e))
+    })
+  }
+
+  function dismissError() {
+    setSubmitError(null)
+    if (job?.status === 'error' || connectionLost) {
+      setJob(null)
+      stopResume()
+      createdJobIdRef.current = null
+    }
+  }
+
+  return {
+    job,
+    activeJobId,
+    busy,
+    submitting,
+    cancelling,
+    disconnected,
+    connectionStatus: serverEvents.status,
+    progress,
+    statusText,
+    statusDetail,
+    error,
+    submit,
+    cancel,
+    dismissError,
+    reportError: setSubmitError,
+  }
+}

@@ -4,12 +4,12 @@ import { Loader2, RefreshCw, Settings2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { refreshDanbooruTags } from '@/api/client'
+import { DANBOORU_KEY } from '@/api/queryKeys'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import type { AssistSettings } from '@/components/usePromptAssist'
-import { DANBOORU_KEY, TAG_CATEGORIES, tagText, type Suggestion, type TagCategory } from '@/lib/promptAssist'
+import type { AssistSettings } from '@/hooks/usePromptAssist'
+import { TAG_CATEGORIES, tagText, type Suggestion, type TagCategory } from '@/lib/promptAssist'
 import { cn } from '@/lib/utils'
-import type { FloatingPromptBarProps } from '@/types'
 
 const CATEGORY_COLORS: Record<TagCategory, string> = {
   quality: 'text-pink-600 dark:text-pink-400',
@@ -112,7 +112,7 @@ export function PromptAssistMenu({
   danbooruQuery,
   a1111Prompt,
   onA1111PromptChange,
-}: AssistSettings & Pick<FloatingPromptBarProps, 'a1111Prompt' | 'onA1111PromptChange'>) {
+}: AssistSettings & { a1111Prompt: boolean | null; onA1111PromptChange: (on: boolean) => void }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const refresh = useMutation({

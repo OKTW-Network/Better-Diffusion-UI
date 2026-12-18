@@ -12,13 +12,14 @@ from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint
 from PIL import Image
 from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
-from .. import models
+from .. import schemas
 from ..vendor.pipeline_moss_image import (
     MOSSImagePipeline,
     MOSSImageScheduler,
     MOSSImageTransformer,
 )
-from . import common, lora
+from . import loading, lora, runtime
+from . import offload as offload_mod
 from .schedulers import make_flow_scheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
@@ -50,7 +51,7 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
 
 def adapt_flux2_vae_state_dict(raw_sd: dict[str, torch.Tensor], config: Any) -> dict[str, torch.Tensor]:
     """Normalize a FLUX.2 VAE safetensors dict for AutoencoderKLFlux2, preserving bn stats."""
-    stripped = {common.strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
+    stripped = {loading.strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
     if "encoder.down_blocks.0.resnets.0.conv1.weight" in stripped:
         return stripped
 
@@ -65,7 +66,7 @@ def adapt_transformer_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, t
     """Adapt MOSS-Image DiT weights from fused qkv to split q/k/v attention projections."""
     adapted: dict[str, torch.Tensor] = {}
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, ("model.diffusion_model.", "diffusion_model."))
+        key = loading.strip_any_prefix(raw_key, ("model.diffusion_model.", "diffusion_model."))
         if ".proj.qkv." in key:
             prefix, suffix = key.split(".proj.qkv.", 1)
             q, k_t, v = tensor.chunk(3, dim=0)
@@ -81,13 +82,13 @@ def _make_scheduler(sampler: str, shift: float, generator: torch.Generator | Non
     return make_flow_scheduler(sampler, MOSSImageScheduler(shift=shift), generator)
 
 
-class MossImageRunner:
+class MOSSImageRunner:
     """Adapter around MOSSImagePipeline adding step progress/cancel via scheduler.step."""
 
     def __init__(self, pipe: Any, device: str) -> None:
         self.pipe = pipe
         self.device = device
-        self._prompt_cache = common.PromptCache()
+        self._prompt_cache = runtime.PromptCache()
         pipe.encode_prompt = self._prompt_cache.wrap(
             pipe.encode_prompt, lambda: pipe.text_encoder, lambda: pipe._execution_device
         )
@@ -97,17 +98,17 @@ class MossImageRunner:
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: models.OnStatus | None = None,
+        on_status: schemas.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, str]:
+    ) -> tuple[Image.Image, dict[str, Any]]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, generator)
         try:
             with (
                 self._prompt_cache.status(on_status),
-                common.track_scheduler_steps(
+                runtime.track_scheduler_steps(
                     self.pipe.scheduler,
                     on_step,
                     cancelled,
@@ -136,15 +137,15 @@ class MossImageRunner:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise
-        return image, p.sampler
+        return image, {}
 
 
 def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:
     """Load the FLUX.2 VAE; its state dict is freed on return instead of staying in RAM through the rest of load."""
-    sd = common.load_safetensors(path)
-    return common.instantiate_and_load(
+    sd = loading.load_safetensors(path)
+    return loading.instantiate_and_load(
         lambda: AutoencoderKLFlux2(
-            decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **common.vae_image_channels(sd)
+            decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **loading.vae_image_channels(sd)
         ),
         lambda m: adapt_flux2_vae_state_dict(sd, m.config),
         vae_dtype,  # upstream uses fp32, doubling decode VRAM; bf16 decodes fine
@@ -154,26 +155,26 @@ def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:
 
 def load(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
-) -> MossImageRunner:
-    """Load MOSS-Image component safetensors into a MossImageRunner."""
-    transformer = common.instantiate_and_load(
+) -> MOSSImageRunner:
+    """Load MOSS-Image component safetensors into a MOSSImageRunner."""
+    transformer = loading.instantiate_and_load(
         MOSSImageTransformer,
-        adapt_transformer_state_dict(common.load_safetensors(paths["diffusion_model"])),
+        adapt_transformer_state_dict(loading.load_safetensors(paths["diffusion_model"])),
         dtype,
         "MOSS-Image Transformer",
     )
 
     # Prompts are text-only, so the vision tower in the checkpoint is never built
-    text_encoder = common.instantiate_and_load(
+    text_encoder = loading.instantiate_and_load(
         lambda: Qwen3_5TextModel(Qwen3_5TextConfig(**_TEXT_ENCODER_CONFIG)),
-        lambda m: common.adapt_llm_text_encoder_state_dict(
-            common.load_safetensors(paths["text_encoder"]), set(m.state_dict())
+        lambda m: loading.adapt_llm_text_encoder_state_dict(
+            loading.load_safetensors(paths["text_encoder"]), set(m.state_dict())
         ),
         dtype,
         "MOSS-Image Text Encoder",
@@ -185,16 +186,13 @@ def load(
         transformer=transformer,
         scheduler=MOSSImageScheduler(),
         text_encoder=text_encoder,
-        tokenizer=common.load_qwen_tokenizer(config_dir / "text_encoder"),
+        tokenizer=loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder"),
         vae=vae,
     )
     module_paths = [n for n, _ in transformer.named_modules()]
-    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
-        common.report_phase("moving_to_gpu")
-        pipe.to(device)
-    lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
+    offload_mod.move_and_load_loras(pipe, device, offload, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     # streamed, since per-layer offload would reload them for every guidance branch
-    streamed = [*transformer.text_embedder.blocks, *transformer.layers]
-    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
+    streamed = [*transformer.text_embedder.blocks, *transformer.layers] if offload in ("group", "sequential") else ()
+    offload_mod.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
 
-    return MossImageRunner(pipe, device)
+    return MOSSImageRunner(pipe, device)

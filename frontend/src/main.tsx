@@ -5,6 +5,7 @@ import './index.css'
 import './i18n'
 import App from './App.tsx'
 import { signIn } from './api/client'
+import { HEALTH_KEY } from './api/queryKeys'
 import { SignIn } from './components/SignIn'
 import { loadSessionState } from './lib/sessionState'
 
@@ -27,7 +28,7 @@ try {
     unauthorized = true
   } else if (res.ok) {
     const healthData = await res.json().catch(() => null)
-    if (healthData) queryClient.setQueryData(['health'], healthData)
+    if (healthData) queryClient.setQueryData(HEALTH_KEY, healthData)
   }
 } catch {
   // Ignore boot network errors; App handles offline state via useQuery.

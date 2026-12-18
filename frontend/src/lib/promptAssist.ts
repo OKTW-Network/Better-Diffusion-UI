@@ -9,8 +9,6 @@ export const DANBOORU_CATEGORIES: Record<number, TagCategory> = {
   5: 'meta',
 }
 
-export const DANBOORU_KEY = ['danbooru-tags']
-
 export interface PromptAssistSettings {
   sources: Record<TagCategory, boolean>
   autoSpaceAfterComma: boolean

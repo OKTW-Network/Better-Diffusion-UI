@@ -5,9 +5,12 @@ import {
   ignoresNegativePrompt,
   lockedDimensionBounds,
   matchesSizePreset,
+  removeDeletedModel,
   resolveAspectRatio,
   scaleLockedDimensions,
-} from '../src/lib/utils.ts'
+  setModelComponent,
+  type GenerationSettings,
+} from '../src/lib/generation.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
   for (const arch of ['sdxl', 'krea2_turbo', 'anima', 'anima_3_8b', 'moss_image'] as const) {
@@ -150,4 +153,79 @@ describe('dimension aspect ratio locking', () => {
       assert.equal(resolveAspectRatio(992, 1280, multiple), 992 / 1280)
     }
   })
+})
+
+it('resets prediction only when the primary model slot changes', () => {
+  const base: GenerationSettings = {
+    architecture: 'sdxl',
+    components: { checkpoint: 'old.safetensors', vae: 'vae1.safetensors' },
+    loras: [],
+    width: 1024,
+    height: 1024,
+    steps: 25,
+    cfg: 7,
+    sampler: 'Euler a',
+    scheduler: null,
+    prediction: 'epsilon',
+    seed: null,
+  }
+
+  const afterCheckpoint = setModelComponent(base, 'checkpoint', 'vpred.safetensors')
+  assert.equal(afterCheckpoint.components?.checkpoint, 'vpred.safetensors')
+  assert.equal(afterCheckpoint.prediction, null)
+
+  const afterDiffusionModel = setModelComponent(base, 'diffusion_model', 'unet.safetensors')
+  assert.equal(afterDiffusionModel.components?.diffusion_model, 'unet.safetensors')
+  assert.equal(afterDiffusionModel.prediction, null)
+
+  const afterVae = setModelComponent(base, 'vae', 'vae2.safetensors')
+  assert.equal(afterVae.components?.vae, 'vae2.safetensors')
+  assert.equal(afterVae.prediction, 'epsilon')
+})
+
+it('resets prediction when deleting the active or implicit-default primary model, not VAE or LoRA', () => {
+  const arch = {
+    lora_folder: 'sdxl/lora',
+    slots: [
+      { key: 'checkpoint', label: 'Checkpoint', folder: 'sdxl/checkpoint', required: true, default_files: [] },
+      { key: 'vae', label: 'VAE', folder: 'sdxl/vae', required: false, default_files: [] },
+    ],
+  }
+  const files = {
+    'sdxl/checkpoint': ['default.safetensors', 'other.safetensors'],
+    'sdxl/vae': ['vae1.safetensors'],
+  }
+  const base: GenerationSettings = {
+    architecture: 'sdxl',
+    components: { checkpoint: 'other.safetensors', vae: 'vae1.safetensors' },
+    loras: [{ file: 'style.safetensors', weight: 1 }],
+    width: 1024,
+    height: 1024,
+    steps: 25,
+    cfg: 7,
+    sampler: 'Euler a',
+    scheduler: null,
+    prediction: 'epsilon',
+    seed: null,
+  }
+
+  const deletedExplicit = removeDeletedModel(base, arch, 'sdxl/checkpoint', 'other.safetensors', files)
+  assert.equal(deletedExplicit.components?.checkpoint, undefined)
+  assert.equal(deletedExplicit.components?.vae, 'vae1.safetensors')
+  assert.equal(deletedExplicit.prediction, null)
+
+  const implicitBase: GenerationSettings = { ...base, components: {} }
+  const deletedImplicit = removeDeletedModel(implicitBase, arch, 'sdxl/checkpoint', 'default.safetensors', files)
+  assert.equal(deletedImplicit.prediction, null)
+
+  const deletedOtherCkpt = removeDeletedModel(base, arch, 'sdxl/checkpoint', 'default.safetensors', files)
+  assert.equal(deletedOtherCkpt, base)
+
+  const deletedVae = removeDeletedModel(base, arch, 'sdxl/vae', 'vae1.safetensors', files)
+  assert.equal(deletedVae.components?.vae, undefined)
+  assert.equal(deletedVae.prediction, 'epsilon')
+
+  const deletedLora = removeDeletedModel(base, arch, 'sdxl/lora', 'style.safetensors', files)
+  assert.deepEqual(deletedLora.loras, [])
+  assert.equal(deletedLora.prediction, 'epsilon')
 })

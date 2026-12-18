@@ -22,8 +22,8 @@ from PIL import Image
 from torch import nn
 from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
-from .. import models, prompt_syntax
-from . import anima, common, lora, quant
+from .. import prompt_syntax, schemas
+from . import anima, loading, lora, quant, runtime
 
 QWEN35_LAYERS = (7, 15, 23, 31)
 _QWEN35_PAD = 151643
@@ -137,7 +137,7 @@ class SemanticConnector(nn.Module):
         self.v2_attentions = _cross_attentions(1024, blocks)
 
 
-class AnimaV2Transformer(CosmosTransformer3DModel):
+class Anima38BTransformer(CosmosTransformer3DModel):
     """Anima's DiT that owns the native text adapter and the connector, since both run on every call.
 
     encoder_hidden_states is a [B, 1, 1] index into `prompts`, set by `PromptSlot` in place of the embeddings.
@@ -229,7 +229,7 @@ class AnimaV2Transformer(CosmosTransformer3DModel):
 class PromptSlot(nn.Module):
     """Stands in for the pipeline's text conditioner, handing the transformer a prompt index instead."""
 
-    def __init__(self, transformer: AnimaV2Transformer) -> None:
+    def __init__(self, transformer: Anima38BTransformer) -> None:
         super().__init__()
         object.__setattr__(self, "_transformer", transformer)  # not a submodule, so offload never moves the DiT
 
@@ -249,7 +249,7 @@ class PromptSlot(nn.Module):
         raise ValueError("LoRAs that train the text adapter (llm_adapter) are not supported for Anima 3.8B")
 
 
-class _BindSemanticStep(anima._T5WeightsStep):
+class _BindSemanticStep(anima.T5WeightsStep):
     """Pairs the positive prompt with its Qwen3.5 states by output name, whatever order diffusers runs them in.
 
     The negative prompt keeps native Anima conditioning, as in the reference ComfyUI workflow.
@@ -301,7 +301,7 @@ def adapt_qwen35_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
     dropped = (f"layers.{QWEN35_LAYERS[-1]}.mlp.", f"layers.{QWEN35_LAYERS[-1]}.post_attention_layernorm.")
     adapted: dict[str, Any] = {}
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, ("model.language_model.", "model."))
+        key = loading.strip_any_prefix(raw_key, ("model.language_model.", "model."))
         # norm.* here is the old v1 adapter's projection head (or a full model's final norm), unused by v2
         if key.startswith(("norm.", "lm_head.", *dropped)):
             continue
@@ -316,11 +316,11 @@ def encode_semantic(encoder: Qwen3_5TextModel, tokenizer: Any, text: str, device
     return [states[i + 1] for i in QWEN35_LAYERS]
 
 
-def split_bundle(raw_sd: dict[str, Any]) -> dict[str, Any]:
-    """Map a Semantic Connector v2 bundle onto AnimaV2Transformer's state dict."""
+def adapt_bundle_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
+    """Map a Semantic Connector v2 bundle onto Anima38BTransformer's state dict."""
     connector = {}
     for key in list(raw_sd):
-        bare = common.strip_any_prefix(key, anima._CHECKPOINT_PREFIXES)
+        bare = loading.strip_any_prefix(key, anima.CHECKPOINT_PREFIXES)
         if bare.startswith(_CONNECTOR):
             connector[bare] = raw_sd.pop(key)
     if not connector:
@@ -329,7 +329,7 @@ def split_bundle(raw_sd: dict[str, Any]) -> dict[str, Any]:
     return transformer_sd | {f"llm_adapter.{k}": v for k, v in conditioner_sd.items()} | connector
 
 
-class Anima38Runner(anima.AnimaRunner):
+class Anima38BRunner(anima.AnimaRunner):
     """AnimaRunner plus the Qwen3.5 encoder, which the Anima pipeline has no component slot for."""
 
     def __init__(
@@ -339,16 +339,16 @@ class Anima38Runner(anima.AnimaRunner):
         offload_hooks: list[Any],
         text_encoder_2: Qwen3_5TextModel,
         tokenizer: Any,
-        t5_step: anima._T5WeightsStep,
+        t5_step: anima.T5WeightsStep,
     ) -> None:
         super().__init__(pipe, device, offload_hooks, t5_step)
         self.text_encoder_2 = text_encoder_2
         self.tokenizer = tokenizer
-        self._semantic_cache = common.PromptCache()
+        self._semantic_cache = runtime.PromptCache()
 
     def generate(
         self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
-    ) -> tuple[Image.Image, str]:
+    ) -> tuple[Image.Image, dict[str, Any]]:
         transformer = self.pipe.transformer
         transformer.prompts, transformer._prompt_slots = [], []
         on_status = kwargs.get("on_status")
@@ -380,35 +380,35 @@ class Anima38Runner(anima.AnimaRunner):
 
 def load(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
-) -> Anima38Runner:
-    """Load Anima 3.8B component safetensors into an Anima38Runner."""
-    raw_sd = common.load_safetensors(paths["diffusion_model"])
-    module_paths = [common.strip_any_prefix(k, anima._CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
-    transformer_sd = split_bundle(raw_sd)
+) -> Anima38BRunner:
+    """Load Anima 3.8B component safetensors into an Anima38BRunner."""
+    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    module_paths = [loading.strip_any_prefix(k, anima.CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
+    transformer_sd = adapt_bundle_state_dict(raw_sd)
     del raw_sd
     num_layers = anima.num_transformer_blocks(transformer_sd)
-    transformer = common.instantiate_and_load(
-        lambda: AnimaV2Transformer(**anima._TRANSFORMER_CONFIG, num_layers=num_layers),
+    transformer = loading.instantiate_and_load(
+        lambda: Anima38BTransformer(**anima.TRANSFORMER_CONFIG, num_layers=num_layers),
         transformer_sd,
         dtype,
         "Anima 3.8B Transformer",
     )
     del transformer_sd
-    text_encoder_2 = common.instantiate_and_load(
+    text_encoder_2 = loading.instantiate_and_load(
         build_qwen35_encoder,
-        adapt_qwen35_state_dict(common.load_safetensors(paths["text_encoder_2"])),
+        adapt_qwen35_state_dict(loading.load_safetensors(paths["text_encoder_2"])),
         dtype,
         "Anima 3.8B Qwen3.5 Text Encoder",
     )
     pipe, hooks = anima.build_pipe(
         paths,
-        config_dir,
+        tokenizer_dir,
         dtype,
         vae_dtype,
         device,
@@ -423,5 +423,5 @@ def load(
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = t5_step
         core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
-    tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder_2")
-    return Anima38Runner(pipe, device, hooks, text_encoder_2, tokenizer, t5_step)
+    tokenizer = loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder_2")
+    return Anima38BRunner(pipe, device, hooks, text_encoder_2, tokenizer, t5_step)

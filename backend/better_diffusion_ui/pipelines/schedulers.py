@@ -24,7 +24,7 @@ from diffusers import (
 )
 from diffusers.schedulers.scheduling_utils import SchedulerOutput
 
-from .common import async_randn_tensor, to_device_unqueued
+from .runtime import async_randn_tensor, to_device_unqueued
 
 _ER_INTEGRATION_POINTS = 200
 
@@ -401,7 +401,7 @@ def _grid(cls: type) -> type:
 
 
 _DPM = DPMSolverMultistepScheduler
-# sampler -> (scheduler class, kwargs); names match models.FLOW_SAMPLERS
+# sampler -> (scheduler class, kwargs); names match architectures.FLOW_SAMPLERS
 FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
     name: (_grid(cls), kwargs)
     for name, (cls, kwargs) in {

@@ -5,7 +5,7 @@ import torch
 from safetensors.torch import save_file
 
 from better_diffusion_ui.pipelines import quant
-from better_diffusion_ui.pipelines.common import instantiate_and_load, load_safetensors
+from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_safetensors
 from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
 
 N, K, ROT = 32, 64, 16

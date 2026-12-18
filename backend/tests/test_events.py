@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from better_diffusion_ui import civitai, engine, events, jobs
+from better_diffusion_ui import civitai_downloads, events, jobs, models
 
 
 @pytest.fixture(autouse=True)
@@ -18,7 +18,7 @@ def fresh_events(monkeypatch):
     monkeypatch.setattr(events, "_downloads", [])
     monkeypatch.setattr(events, "_downloads_at", float("-inf"))
     monkeypatch.setattr(jobs, "jobs", {})
-    monkeypatch.setattr(civitai, "downloads", {})
+    monkeypatch.setattr(civitai_downloads, "downloads", {})
 
 
 def _subscriber(size: int = events.QUEUE_SIZE, client: str | None = None, job: str | None = None) -> asyncio.Queue:
@@ -36,7 +36,7 @@ def _drain(q: asyncio.Queue) -> list[dict]:
 
 
 def _job(job_id: str, **fields) -> jobs.Job:
-    params = engine.GenerateParams(
+    params = models.GenerateParams(
         architecture="sdxl", components={"checkpoint": "sdxl.safetensors"}, prompt="cat", steps=3, seed=1
     )
     job = jobs.Job(id=job_id, params=params, total_steps=3, **fields)
@@ -114,10 +114,10 @@ def test_snapshot_lists_unfinished_jobs_in_submission_order_with_their_last_prev
 
 def test_finished_download_refreshes_the_model_lists():
     q = _subscriber()
-    dl = civitai.Download.model_construct(
+    dl = civitai_downloads.Download.model_construct(
         id="d", folder="loras", name="x.safetensors", model_name="x", file_id=1, url="u", model={}
     )
-    civitai.downloads[dl.id] = dl
+    civitai_downloads.downloads[dl.id] = dl
     events.tick(now=0)
     dl.status = "done"
     events.tick(now=0.1)  # within DOWNLOAD_INTERVAL: held back

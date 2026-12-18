@@ -12,16 +12,16 @@ import {
   type ModelDownload,
   type ModelEntry,
 } from '@/api/client'
+import { CIVITAI_STATUS_KEY, DOWNLOADS_KEY, civitaiSearchKey } from '@/api/queryKeys'
 import { CoverImage } from '@/components/CoverImage'
-import { DOWNLOADS_KEY, entryKey } from '@/components/useModelLibrary'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { formatBytes } from '@/i18n'
-import { cn } from '@/lib/utils'
+import { entryKey, useDownloads } from '@/hooks/useModelActions'
+import { cn, formatBytes } from '@/lib/utils'
 
 const SFW_MAX_LEVEL = 2
 const NSFW_KEY = 'better-diffusion-ui:civitai-nsfw'
@@ -69,15 +69,14 @@ interface CivitaiBrowserProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   library: ModelEntry[]
-  downloads: ModelDownload[]
 }
 
-export function CivitaiBrowser({ open, onOpenChange, library, downloads }: CivitaiBrowserProps) {
+export function CivitaiBrowser({ open, onOpenChange, library }: CivitaiBrowserProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [includeNsfw, setIncludeNsfw] = useState(() => localStorage.getItem(NSFW_KEY) === '1')
   const status = useQuery({
-    queryKey: ['civitai-status'],
+    queryKey: CIVITAI_STATUS_KEY,
     queryFn: getCivitaiStatus,
     enabled: open,
     staleTime: 60_000,
@@ -100,7 +99,7 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
     nsfw: includeNsfw,
   }
   const results = useInfiniteQuery({
-    queryKey: ['civitai-search', q],
+    queryKey: civitaiSearchKey(q),
     queryFn: ({ pageParam }) => searchCivitai(q, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -110,7 +109,7 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
   const keyMutation = useMutation({
     mutationFn: setCivitaiKey,
     onSuccess: (s) => {
-      qc.setQueryData(['civitai-status'], s)
+      qc.setQueryData(CIVITAI_STATUS_KEY, s)
       setKeyInput('')
     },
   })
@@ -191,7 +190,6 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
             <ModelView
               model={selected}
               library={library}
-              downloads={downloads}
               onBack={() => setSelected(null)}
             />
           )}
@@ -296,16 +294,15 @@ export function CivitaiBrowser({ open, onOpenChange, library, downloads }: Civit
 function ModelView({
   model,
   library,
-  downloads,
   onBack,
 }: {
   model: CivitaiModel
   library: ModelEntry[]
-  downloads: ModelDownload[]
   onBack: () => void
 }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
+  const downloads = useDownloads()
   const [versionId, setVersionId] = useState(model.versions[0]?.id)
   const [folders, setFolders] = useState<Record<number, string>>({})
   const version = model.versions.find((v) => v.id === versionId) ?? model.versions[0]

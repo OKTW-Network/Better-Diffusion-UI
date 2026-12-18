@@ -7,7 +7,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from better_diffusion_ui import civitai, engine, events, generation, jobs, main, models, server
+from better_diffusion_ui import civitai_downloads, events, jobs, main, models, schemas, server, worker_process
 from better_diffusion_ui.main import rotate_log
 
 
@@ -63,10 +63,10 @@ def test_triton_falls_back_to_tinycc_only_without_msvc(monkeypatch, tmp_path):
 
 
 def test_ctrl_c_cancels_jobs_and_exits_cleanly(monkeypatch):
-    job = jobs.Job(id="j1", params=engine.GenerateParams(architecture="sdxl", prompt="x"), status="running")
+    job = jobs.Job(id="j1", params=models.GenerateParams(architecture="sdxl", prompt="x"), status="running")
     monkeypatch.setattr(jobs, "jobs", {job.id: job})
-    monkeypatch.setattr(civitai, "_shutting_down", False)
-    monkeypatch.setattr(civitai, "downloads", {})
+    monkeypatch.setattr(civitai_downloads, "_shutting_down", False)
+    monkeypatch.setattr(civitai_downloads, "downloads", {})
     monkeypatch.setattr(events, "_closed", False)
     monkeypatch.setattr(events, "_loop", None)
     monkeypatch.setattr(models, "ensure_model_dirs", lambda: None)
@@ -91,11 +91,11 @@ def test_cli_ignores_unknown_args(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(main, "use_tinycc_without_msvc", lambda: None)
     monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
-    monkeypatch.setattr(generation, "start", lambda: None)
+    monkeypatch.setattr(worker_process, "start", lambda: None)
     monkeypatch.setattr(
-        generation,
+        worker_process,
         "device_info",
-        lambda: models.DeviceInfo(
+        lambda: schemas.DeviceInfo(
             torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, device_index=None, gpus=[], triton=False
         ),
     )

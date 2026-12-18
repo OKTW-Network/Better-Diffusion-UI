@@ -6,8 +6,7 @@ interface VirtualThumbListProps<T> extends Omit<HTMLAttributes<HTMLDivElement>, 
   getKey: (item: T) => string
   children: (item: T) => ReactNode
   columns?: number
-  horizontal?: boolean
-  /** Gap between items and main-axis padding in px; set cross-axis padding with className. */
+  /** Gap between items and vertical padding in px; set horizontal padding with className. */
   gap: number
   padding: number
   estimateSize: number
@@ -21,7 +20,6 @@ export function VirtualThumbList<T>({
   getKey,
   children,
   columns = 1,
-  horizontal = false,
   gap,
   padding,
   estimateSize,
@@ -36,7 +34,6 @@ export function VirtualThumbList<T>({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => estimateSize,
     getItemKey: (row) => getKey(items[row * columns]),
-    horizontal,
     gap,
     paddingStart: padding,
     paddingEnd: padding,
@@ -57,10 +54,10 @@ export function VirtualThumbList<T>({
   const offset = rows[0]?.start ?? 0
   return (
     <div ref={scrollRef} {...props}>
-      <div style={horizontal ? { width: total } : { height: total }}>
+      <div style={{ height: total }}>
         <div
-          className={horizontal ? 'flex' : 'flex flex-col'}
-          style={{ gap, transform: horizontal ? `translateX(${offset}px)` : `translateY(${offset}px)` }}
+          className="flex flex-col"
+          style={{ gap, transform: `translateY(${offset}px)` }}
         >
           {rows.map((row) => (
             <div

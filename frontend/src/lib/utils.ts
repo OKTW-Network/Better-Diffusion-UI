@@ -1,120 +1,13 @@
-import type { ArchitectureInfo, GenerateParams } from '@/api/client'
-
 export { cn } from 'cn'
 
-/** Below 1, Anima and MOSS steer toward the negative prompt; the other architectures skip it. */
-export function ignoresNegativePrompt(
-  architecture: GenerateParams['architecture'],
-  cfg: number,
-): boolean {
-  const guidesBelowOne = ['anima', 'anima_3_8b', 'moss_image'].includes(architecture)
-  return cfg === 1 || (cfg < 1 && !guidesBelowOne)
-}
+export const formatBytes = (n: number) =>
+  n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(2)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`
 
-export function availableSamplers(
-  arch: ArchitectureInfo | undefined,
-  prediction: string | null | undefined,
-): string[] {
-  const samplers = arch?.samplers ?? []
-  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_samplers ?? []) : []
-  return samplers.filter((s) => !unsupported.includes(s))
-}
+export const stripSafetensorsExt = (name: string) => name.replace(/\.safetensors$/i, '')
 
-export function availableSchedules(
-  arch: ArchitectureInfo | undefined,
-  sampler: string | null | undefined,
-  prediction: string | null | undefined,
-): string[] {
-  const schedules = (sampler && arch?.schedulers?.[sampler]) || []
-  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_schedules ?? []) : []
-  return schedules.filter((s) => !unsupported.includes(s))
-}
+export const sliderFirst = (v: number | readonly number[]) => (typeof v === 'number' ? v : v[0])
 
-const MAX_SEED = 2n ** 64n - 1n
-
-export function clampSeed(digits: string): string {
-  let n = BigInt(digits)
-  while (n > MAX_SEED) n /= 10n
-  return String(n)
-}
-
-const MIN_DIM = 256
-const MAX_DIM = 2048
-const MIN_RATIO = MIN_DIM / MAX_DIM
-const MAX_RATIO = MAX_DIM / MIN_DIM
-
-export function clampDimension(n: number, multiple = 8): number {
-  const clamped = Math.min(MAX_DIM, Math.max(MIN_DIM, Number.isFinite(n) ? n : 1024))
-  return Math.round(clamped / multiple) * multiple
-}
-
-function safeAspectRatio(ratio: number): number {
-  if (!Number.isFinite(ratio) || ratio <= 0) return 1
-  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio))
-}
-
-export function lockedDimensionBounds(ratio: number, multiple = 8) {
-  const r = safeAspectRatio(ratio)
-  return {
-    minWidth: clampDimension(MIN_DIM * r, multiple),
-    maxWidth: clampDimension(MAX_DIM * r, multiple),
-    minHeight: clampDimension(MIN_DIM / r, multiple),
-    maxHeight: clampDimension(MAX_DIM / r, multiple),
-  }
-}
-
-export function scaleLockedDimensions(
-  axis: 'width' | 'height',
-  value: number,
-  ratio: number,
-  multiple = 8,
-): { width: number; height: number } {
-  const r = safeAspectRatio(ratio)
-  const bounds = lockedDimensionBounds(r, multiple)
-  const v = Number.isFinite(value) ? value : 1024
-  if (axis === 'width') {
-    const width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple)
-    return { width, height: clampDimension(width / r, multiple) }
-  }
-  const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple)
-  return { width: clampDimension(height * r, multiple), height }
-}
-
-export interface SizePreset {
-  label: string
-  w: number
-  h: number
-  ratio: number
-}
-
-export const SIZE_PRESETS: readonly SizePreset[] = [
-  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
-  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
-  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
-  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
-  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
-  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
-]
-
-export function matchesSizePreset(
-  preset: SizePreset,
-  width: number,
-  height: number,
-  multiple = 8,
-): boolean {
-  if (width <= 0 || height <= 0) return false
-  if (width === preset.w && height === preset.h) return true
-  return (
-    Math.round(width / preset.ratio / multiple) * multiple === height ||
-    Math.round((height * preset.ratio) / multiple) * multiple === width
-  )
-}
-
-export function resolveAspectRatio(width: number, height: number, multiple = 8): number {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
-  const preset = SIZE_PRESETS.find((p) => matchesSizePreset(p, width, height, multiple))
-  if (preset) return preset.ratio
-  const swapped = SIZE_PRESETS.find((p) => matchesSizePreset(p, height, width, multiple))
-  if (swapped) return 1 / swapped.ratio
-  return width / height
-}
+export const highlightClass = (highlightedField: string | null, field: string) =>
+  highlightedField === field || highlightedField === 'all'
+    ? 'ring-2 ring-primary/70 rounded-lg p-1.5 -m-1.5 transition-shadow'
+    : 'transition-shadow'

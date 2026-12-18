@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from starlette.datastructures import Headers
 
-from . import civitai, jobs
+from . import civitai_downloads, jobs
 
 log = logging.getLogger(__name__)
 TICK = 0.05
@@ -133,7 +133,7 @@ def _download_messages(now: float) -> list[dict]:
     if now - _downloads_at < DOWNLOAD_INTERVAL:
         return []
     _downloads_at = now
-    current = [d.model_dump(mode="json") for d in civitai.downloads.values()]
+    current = [d.model_dump(mode="json") for d in civitai_downloads.downloads.values()]
     if current == _downloads:
         return []
     was_done = {d["id"] for d in _downloads if d["status"] == "done"}

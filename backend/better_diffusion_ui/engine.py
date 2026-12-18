@@ -10,13 +10,15 @@ import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any
 
 import torch
 from PIL import Image
 from torch._dynamo.callback import callback_handler
 
-from . import DATA, model_downloads, models, pipelines, preview, settings
-from .models import DeviceInfo, GenerateParams, GpuInfo
+from . import DATA, architectures, hf_downloads, models, pipelines, preview, schemas, settings
+from .models import GenerateParams
+from .schemas import DeviceInfo, GpuInfo
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +77,7 @@ def gpus() -> list[GpuInfo]:
 
 
 def _device_index(s: settings.SystemSettings | None = None) -> int | None:
-    return models.pick_gpu((settings.load() if s is None else s).device_index, gpus())
+    return schemas.pick_gpu((settings.load() if s is None else s).device_index, gpus())
 
 
 def _device(s: settings.SystemSettings | None = None) -> str:
@@ -93,7 +95,7 @@ def _device(s: settings.SystemSettings | None = None) -> str:
 _DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 
 
-def _dtype(precision: models.Precision) -> torch.dtype:
+def _dtype(precision: schemas.Precision) -> torch.dtype:
     """auto is bf16 even when emulated, since newer models and SDXL's VAE overflow in fp16; fp16 if bf16 cannot run."""
     if precision != "auto":
         return _DTYPES[precision]
@@ -161,14 +163,14 @@ def free_memory() -> None:
 
 def _load(
     p: GenerateParams,
-    on_status: models.OnStatus | None = None,
+    on_status: schemas.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
     *,
     s: settings.SystemSettings | None = None,
 ):
     global _pipe, _loaded_key
-    arch = models.ARCHITECTURES[p.architecture]
+    arch = architectures.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
     s = settings.load() if s is None else s
     device = _device(s)
@@ -203,21 +205,23 @@ def _load(
     torch.compiler.reset()
     free_memory()
 
-    paths = model_downloads.ensure_components(
+    paths = hf_downloads.ensure_components(
         p.architecture, p.components, on_status=on_status, cancelled=cancelled, on_progress=on_progress
     )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
-    config_dir = model_downloads.ensure_config(arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress)
+    tokenizer_dir = hf_downloads.ensure_tokenizers(
+        arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress
+    )
     if cancelled and cancelled():
         raise InterruptedError("cancelled")
 
     compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
-    with pipelines.common.report_load(
+    with pipelines.loading.report_load(
         paths.values(), on_status, on_progress, name=arch.label, offload=offload, compile=compile_mode
     ):
         pipe = pipelines.load_pipeline(
-            p.architecture, paths, config_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
+            p.architecture, paths, tokenizer_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
         )
     if compile_:
         pipelines.compile_denoiser(pipe, device, quant_matmul)
@@ -229,12 +233,12 @@ def generate(
     p: GenerateParams,
     on_step: Callable[[int], None],
     cancelled: Callable[[], bool],
-    on_status: models.OnStatus | None = None,
+    on_status: schemas.OnStatus | None = None,
     on_total_steps: Callable[[int], None] | None = None,
     on_preview: Callable[[str], None] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
-) -> tuple[Image.Image, str]:
-    """Return (image, sampler name). Blocking; call it from a thread."""
+) -> tuple[Image.Image, dict[str, Any]]:
+    """Return (image, resolved_meta). Blocking; call it from a thread."""
     s = settings.load()
     # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device.
     # Load in inference mode too: matmul folds strided inputs differently for weights that require grad, so weights
@@ -247,13 +251,13 @@ def _generate(
     p: GenerateParams,
     on_step: Callable[[int], None],
     cancelled: Callable[[], bool],
-    on_status: models.OnStatus | None,
+    on_status: schemas.OnStatus | None,
     on_total_steps: Callable[[int], None] | None,
     on_preview: Callable[[str], None] | None,
     on_progress: Callable[[float | None], None] | None,
     *,
     s: settings.SystemSettings | None = None,
-) -> tuple[Image.Image, str]:
+) -> tuple[Image.Image, dict[str, Any]]:
     s = settings.load() if s is None else s
     pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress, s=s)
     if cancelled():
@@ -270,12 +274,12 @@ def _generate(
 
     def publish(image: torch.Tensor, decoded: torch.Event) -> None:
         try:
-            if not pipelines.common.wait_event(decoded, cancelled, poll=0.005) or cancelled():
+            if not pipelines.runtime.wait_event(decoded, cancelled, poll=0.005) or cancelled():
                 return
             if image.device.type != "cpu":
                 # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
                 # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
-                with pipelines.common.side_stream(image.device):
+                with pipelines.runtime.side_stream(image.device):
                     image = image.cpu()
             on_preview(preview.to_data_url(image))  # type: ignore[misc]
         except Exception:  # a broken preview must never fail the generation itself
@@ -312,11 +316,11 @@ def _generate(
     finally:
         if previews is not None:
             previews.shutdown()  # jobs clears job.preview after we return; don't let a late preview land after that
-        pipelines.common.reset_streamed_blocks()
+        pipelines.offload.reset_streamed_blocks()
 
 
 @contextlib.contextmanager
-def _compile_and_tuning_status(on_status: models.OnStatus, cancelled: Callable[[], bool]):
+def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[[], bool]):
     """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts.
 
     Both run inside the first denoiser forward, before any scheduler.step checks for cancellation: abort at the next

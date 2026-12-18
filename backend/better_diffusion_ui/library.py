@@ -13,7 +13,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 from safetensors import SafetensorError, safe_open
 
-from . import models
+from . import architectures, models
 
 SIDECAR_SUFFIX = ".bdui.json"
 # .preview.<ext> is the cover convention A1111, Forge and ComfyUI tools share, so existing covers show up as-is
@@ -67,7 +67,7 @@ class HeaderInfo(BaseModel):
 
 def resolve(folder: str, name: str) -> Path:
     """Validate a model reference coming from a request; raises ValueError / FileNotFoundError."""
-    if folder not in models.SLOT_FOLDERS:
+    if folder not in architectures.SLOT_FOLDERS:
         raise ValueError(f"unknown model folder: {folder}")
     clean = models.validate_component_relpath(name)
     target = models.model_path(folder, clean)
@@ -125,7 +125,9 @@ def entry(folder: str, target: Path) -> ModelEntry:
 
 def list_entries() -> list[ModelEntry]:
     files = models.catalog().files
-    return [entry(folder, models.MODELS / folder / name) for folder in models.SLOT_FOLDERS for name in files[folder]]
+    return [
+        entry(folder, models.MODELS / folder / name) for folder in architectures.SLOT_FOLDERS for name in files[folder]
+    ]
 
 
 def sha256(target: Path) -> str | None:

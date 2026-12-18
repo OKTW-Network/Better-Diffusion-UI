@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import shutil
@@ -12,8 +13,8 @@ from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressRep
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import engine, model_downloads, models, server
-from better_diffusion_ui.pipelines import anima, anima_3_8b, common, moss_image, quant, sdxl
+from better_diffusion_ui import architectures, engine, hf_downloads, models, server
+from better_diffusion_ui.pipelines import anima, anima_3_8b, loading, moss_image, quant, sdxl
 
 
 @pytest.fixture
@@ -165,7 +166,7 @@ def test_resolve_components_and_create_job_validation(model_root):
 
     bad_params = engine.GenerateParams(architecture="sdxl", components={}, prompt="cat")
     with pytest.raises(HTTPException) as bad_exc:
-        server.create_job(bad_params)
+        asyncio.run(server.create_job(bad_params))
     assert bad_exc.value.status_code == 400
 
     params = engine.GenerateParams(
@@ -174,7 +175,7 @@ def test_resolve_components_and_create_job_validation(model_root):
         prompt="a cat",
     )
     with pytest.raises(HTTPException) as exc:
-        server.create_job(params)
+        asyncio.run(server.create_job(params))
     assert exc.value.status_code == 400
     assert "missing.safetensors" in exc.value.detail
 
@@ -197,10 +198,10 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
         downloaded.write_bytes(payload)
         return str(downloaded)
 
-    monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
+    monkeypatch.setattr(hf_downloads, "hf_hub_download", fake_hf_hub_download)
 
     progress: list[tuple[int, int]] = []
-    target = model_downloads.download_default_weight(
+    target = hf_downloads.download_default_weight(
         "anima",
         "diffusion_model",
         filename="anima-aesthetic-v1.1.safetensors",
@@ -216,7 +217,7 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     assert not list(anima_dir.glob(".hf_dl_*"))
 
     # Existing target skips hf_hub_download completely
-    model_downloads.download_default_weight("anima", "diffusion_model", filename="anima-aesthetic-v1.1.safetensors")
+    hf_downloads.download_default_weight("anima", "diffusion_model", filename="anima-aesthetic-v1.1.safetensors")
     assert len(seen_calls) == 1
 
     # Cancel mid-transfer leaves no target; the partial file belongs to huggingface_hub, which deletes it
@@ -231,21 +232,21 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
 
     turbo = {"architecture": "anima", "slot_key": "diffusion_model", "filename": "anima-turbo-v1.2.safetensors"}
     with pytest.raises(InterruptedError):
-        model_downloads.download_default_weight(**turbo, cancelled=cancel_after(3))
+        hf_downloads.download_default_weight(**turbo, cancelled=cancel_after(3))
     turbo_target = anima_dir / "anima-turbo-v1.2.safetensors"
     assert not turbo_target.exists()
 
     # Cancel after the transfer finished keeps the file hidden in staging and reuses it on retry
     staging_dir = anima_dir / ".hf_dl_anima-turbo-v1.2"
     with pytest.raises(InterruptedError):
-        model_downloads.download_default_weight(**turbo, cancelled=cancel_after(5))
+        hf_downloads.download_default_weight(**turbo, cancelled=cancel_after(5))
     assert not turbo_target.exists()
     assert len(list(staging_dir.rglob("*.safetensors"))) == 1
     assert models.catalog().files["anima/transformer"] == ["anima-aesthetic-v1.1.safetensors"]
 
     calls_before = len(seen_calls)
     progress.clear()
-    resumed = model_downloads.download_default_weight(**turbo, on_progress=lambda d, t: progress.append((d, t)))
+    resumed = hf_downloads.download_default_weight(**turbo, on_progress=lambda d, t: progress.append((d, t)))
     assert resumed == turbo_target
     assert resumed.read_bytes() == b"0123456789"
     assert len(seen_calls) == calls_before + 1 and progress == []
@@ -254,7 +255,7 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
 
 def test_progress_tqdm_tracks_xet_transfer_bar_only():
     progress: list[tuple[int, int]] = []
-    tqdm_cls = model_downloads._make_progress_tqdm(lambda d, t: progress.append((d, t)), None)
+    tqdm_cls = hf_downloads._make_progress_tqdm(lambda d, t: progress.append((d, t)), None)
     with XetDownloadProgressReporter(
         reconstruction_desc="model.safetensors: reconstructing file",
         transfer_desc="model.safetensors: downloading bytes",
@@ -276,7 +277,7 @@ def test_progress_tqdm_tracks_xet_transfer_bar_only():
     assert progress == [(200, 1000), (600, 1000), (950, 1000)]
 
 
-def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
+def test_ensure_tokenizers_fetches_missing_files_only(model_root, monkeypatch):
     models.ensure_model_dirs()
     calls: list[dict] = []
     fail_at = {"call": 2}
@@ -290,35 +291,35 @@ def test_ensure_config_fetches_missing_files_only(model_root, monkeypatch):
         dst.write_text(kwargs["filename"])
         return str(dst)
 
-    monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
+    monkeypatch.setattr(hf_downloads, "hf_hub_download", fake_hf_hub_download)
 
-    moss = models.ARCHITECTURES["moss_image"]
+    moss = architectures.ARCHITECTURES["moss_image"]
     arch_dir = model_root / "moss_image"
 
     cfg_progress: list[float | None] = []
     with pytest.raises(RuntimeError, match="network drop"):
-        model_downloads.ensure_config(moss, on_progress=cfg_progress.append)
+        hf_downloads.ensure_tokenizers(moss, on_progress=cfg_progress.append)
     assert cfg_progress[0] == 0.0
     assert cfg_progress[-1] is None
     assert not (arch_dir / ".hf_cfg").exists()
     assert {c["repo_id"] for c in calls} == {"OpenMOSS-Team/MOSS-Image-SFT"}
-    assert {c["revision"] for c in calls} == {models.MOSS_CONFIG_REVISION}
+    assert {c["revision"] for c in calls} == {architectures.MOSS_CONFIG_REVISION}
     assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "tokenizer/tokenizer.json"
     (arch_dir / "text_encoder" / "tokenizer.json").write_text("edited")
 
     fail_at["call"] = None
     calls.clear()
     cfg_progress.clear()
-    assert model_downloads.ensure_config(moss, on_progress=cfg_progress.append) == arch_dir
+    assert hf_downloads.ensure_tokenizers(moss, on_progress=cfg_progress.append) == arch_dir
     assert cfg_progress == [0.0, 1.0, None]
     assert [c["filename"] for c in calls] == ["tokenizer/chat_template.jinja"]
     assert (arch_dir / "text_encoder" / "tokenizer.json").read_text() == "edited"
     assert sorted(p.relative_to(arch_dir).as_posix() for p in arch_dir.rglob("*") if p.is_file()) == sorted(
-        dst for src in models.CONFIG_SOURCES["moss_image"] for dst in src.files
+        dst for src in architectures.TOKENIZER_SOURCES["moss_image"] for dst in src.files
     )
 
     calls.clear()
-    model_downloads.ensure_config(moss)
+    hf_downloads.ensure_tokenizers(moss)
     assert calls == []
 
 
@@ -357,14 +358,14 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         bar.close()
         return str(dst)
 
-    monkeypatch.setattr(model_downloads, "hf_hub_download", fake_hf_hub_download)
+    monkeypatch.setattr(hf_downloads, "hf_hub_download", fake_hf_hub_download)
 
     sft = "moss_image_sft_bf16"
     (model_root / "moss_image" / "text_encoder" / "te.safetensors").write_bytes(b"x")
     (model_root / "moss_image" / "vae" / "vae.safetensors").write_bytes(b"x")
     shard_folder = model_root / "moss_image" / "transformer" / sft
     with pytest.raises(InterruptedError):
-        model_downloads.download_default_weight(
+        hf_downloads.download_default_weight(
             "moss_image", "diffusion_model", filename=sft, cancelled=lambda: len(calls) >= 3
         )
     assert not shard_folder.exists()
@@ -373,7 +374,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
 
     statuses: list[tuple[str, dict]] = []
     comp_progress: list[float | None] = []
-    paths = model_downloads.ensure_components(
+    paths = hf_downloads.ensure_components(
         "moss_image",
         {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"},
         on_status=lambda phase, **args: statuses.append((phase, args)),
@@ -394,7 +395,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert (phase, args["name"]) == ("downloading", "Diffusion Model")
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
-    loaded = common.load_safetensors(paths["diffusion_model"])
+    loaded = loading.load_safetensors(paths["diffusion_model"])
     expected = {k: v for shard in shards for k, v in shard.items()}
     assert loaded.keys() == expected.keys()
     assert all(torch.equal(loaded[k], v) for k, v in expected.items())
@@ -402,9 +403,9 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     (shard_folder / "diffusion_pytorch_model-00003-of-00003.safetensors").unlink()
     assert models.catalog().files["moss_image/transformer"] == []
     with pytest.raises(FileNotFoundError, match="missing"):
-        common.load_safetensors(shard_folder)
+        loading.load_safetensors(shard_folder)
     calls.clear()
-    model_downloads.ensure_components(
+    hf_downloads.ensure_components(
         "moss_image", {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"}
     )
     assert calls == [
@@ -414,7 +415,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert models.catalog().files["moss_image/transformer"] == [sft]
 
     progress: list[tuple[int, int]] = []
-    model_downloads.download_default_weight(
+    hf_downloads.download_default_weight(
         "moss_image",
         "diffusion_model",
         filename="moss_image_base_bf16",
@@ -424,7 +425,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert [done for done, _ in progress] == sorted(done for done, _ in progress)
 
     with pytest.raises(ValueError, match="do not match"):
-        model_downloads.download_default_weight("moss_image", "text_encoder")
+        hf_downloads.download_default_weight("moss_image", "text_encoder")
     assert not (model_root / "escape.safetensors").exists()
 
 
@@ -432,7 +433,7 @@ def test_anima_3_8b_pairs_semantic_states_with_the_positive_prompt():
     from diffusers.modular_pipelines import PipelineState
 
     fake = SimpleNamespace(prompts=[], _prompt_slots=[], dtype=torch.float32)
-    fake.add_prompt = lambda **native: anima_3_8b.AnimaV2Transformer.add_prompt(fake, **native)
+    fake.add_prompt = lambda **native: anima_3_8b.Anima38BTransformer.add_prompt(fake, **native)
     fake.semantic = ["positive"]
     components = SimpleNamespace(
         transformer=fake, text_conditioner=anima_3_8b.PromptSlot(fake), _execution_device=torch.device("cpu")
@@ -485,8 +486,10 @@ def test_state_dict_adapters():
         anima.split_diffusion_state_dict({"blocks.0.self_attn.q_proj.weight": torch.zeros(2, 2)})
 
     with pytest.raises(ValueError, match="Semantic Connector"):
-        anima_3_8b.split_bundle(dict(raw_anima))
-    bundle = anima_3_8b.split_bundle(raw_anima | {"net.anima_v2_connector.v2_query_norms.0.weight": torch.ones(2)})
+        anima_3_8b.adapt_bundle_state_dict(dict(raw_anima))
+    bundle = anima_3_8b.adapt_bundle_state_dict(
+        raw_anima | {"net.anima_v2_connector.v2_query_norms.0.weight": torch.ones(2)}
+    )
     assert {
         "anima_v2_connector.v2_query_norms.0.weight",
         "llm_adapter.embed.weight",
@@ -569,7 +572,7 @@ def test_load_sdxl_clip_l_and_clip_g_formats():
     assert holds(sdxl._load_clip_l(clip_l_sd, cfg, torch.float32), clip_l_ref)
 
     with pytest.raises(ValueError, match="missing"):
-        common.instantiate_and_load(
+        loading.instantiate_and_load(
             lambda: CLIPTextModel(cfg),
             {"embeddings.token_embedding.weight": clip_l_ref["embeddings.token_embedding.weight"]},
             torch.float32,
@@ -660,12 +663,12 @@ def _runner_params(arch: str, **overrides) -> engine.GenerateParams:
 
 def test_moss_runner_progress_cancel_and_restore():
     pipe = _DummyMossPipe()
-    runner = moss_image.MossImageRunner(pipe, "cpu")
+    runner = moss_image.MOSSImageRunner(pipe, "cpu")
     params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42, shift=2.5, slg_layers=[24])
     events: list[int | str] = []
-    _, sampler = runner.generate(params, on_step=events.append, cancelled=lambda: False, on_status=events.append)
+    _, meta = runner.generate(params, on_step=events.append, cancelled=lambda: False, on_status=events.append)
     assert events == ["preparing", 1, 2, 3, "decoding"]
-    assert sampler == "Euler"
+    assert meta == {}
     assert pipe.free_calls == 0
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"

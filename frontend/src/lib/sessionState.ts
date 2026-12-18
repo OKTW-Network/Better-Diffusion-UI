@@ -1,5 +1,6 @@
 import type { GenerateParams } from '@/api/client'
-import type { PromptMode, SettingsTab } from '@/types'
+import type { PromptMode } from '@/components/FloatingPromptBar'
+import type { SettingsTab } from '@/components/SettingsSidebar'
 
 const STORAGE_KEY = 'better-diffusion-ui:session-state:v1'
 

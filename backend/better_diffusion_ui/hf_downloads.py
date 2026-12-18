@@ -1,4 +1,4 @@
-"""Auto-download default .safetensors weights and the config/tokenizer files they need via huggingface_hub."""
+"""Auto-download default .safetensors weights and the tokenizer files they need via huggingface_hub."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from huggingface_hub import hf_hub_download
 from huggingface_hub.utils import tqdm as hf_tqdm
 
-from . import models
+from . import architectures, models, schemas
 
 SHARD_INDEX_SUFFIX = ".safetensors.index.json"
 
@@ -68,16 +68,16 @@ def _make_progress_tqdm(
 
 
 def download_default_weight(
-    architecture: models.ArchitectureId,
+    architecture: schemas.ArchitectureId,
     slot_key: str,
     filename: str | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> Path:
     """Download a default .safetensors weight for an architecture slot directly into data/models."""
-    arch = models.ARCHITECTURES[architecture]
+    arch = architectures.ARCHITECTURES[architecture]
     slot = next((s for s in arch.slots if s.key == slot_key), None)
-    src = models.find_default_source(architecture, slot_key, filename) if slot is not None else None
+    src = architectures.find_default_source(architecture, slot_key, filename) if slot is not None else None
     if slot is None or not slot.default_files:
         raise ValueError(f"no default weight source for {architecture}.{slot_key}")
     if src is None:
@@ -138,16 +138,16 @@ def download_default_weight(
 
 
 def ensure_components(
-    architecture: models.ArchitectureId,
+    architecture: schemas.ArchitectureId,
     components: dict[str, str],
-    on_status: models.OnStatus | None = None,
+    on_status: schemas.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
 ) -> dict[str, Path]:
     """Resolve component paths, automatically downloading any missing default .safetensors weights."""
     paths = models.resolve_components(architecture, components, allow_missing_defaults=True)
     try:
-        for slot in models.ARCHITECTURES[architecture].slots:
+        for slot in architectures.ARCHITECTURES[architecture].slots:
             path = paths.get(slot.key)
             if path is None or models.component_ready(path):
                 continue
@@ -177,17 +177,17 @@ def ensure_components(
     return paths
 
 
-def ensure_config(
-    arch: models.ArchitectureInfo,
-    on_status: models.OnStatus | None = None,
+def ensure_tokenizers(
+    arch: schemas.ArchitectureInfo,
+    on_status: schemas.OnStatus | None = None,
     cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float | None], None] | None = None,
 ) -> Path:
-    """Return the architecture folder after downloading any missing config/tokenizer files into it."""
+    """Return the architecture folder after downloading any missing tokenizer files into it."""
     target = models.MODELS / arch.folder
     missing = [
         (src, dst, repo_file)
-        for src in models.CONFIG_SOURCES[arch.folder]
+        for src in architectures.TOKENIZER_SOURCES[arch.folder]
         for dst, repo_file in src.files.items()
         if not (target / dst).is_file()
     ]

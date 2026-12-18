@@ -193,13 +193,13 @@ def run(argv: list[str] | None = None) -> None:
             "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile. "
             "Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
         )
-    from . import generation
+    from . import worker_process
 
-    generation.start()  # after CC is set, which the child inherits; it loads the GPU stack while the server loads
+    worker_process.start()  # after CC is set, which the child inherits; it loads the GPU stack while the server loads
     log.info("Loading diffusion libraries and web server...")
     from . import server  # noqa: F401
 
-    info = generation.device_info()
+    info = worker_process.device_info()
     log.info("Loaded in %.1fs (PyTorch %s).", time.perf_counter() - t0, info.torch)
     if not info.gpus:
         log.warning("No GPU detected.")

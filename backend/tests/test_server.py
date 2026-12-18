@@ -1,3 +1,4 @@
+import asyncio
 import os
 import stat
 from types import SimpleNamespace
@@ -6,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from better_diffusion_ui import auth, civitai, engine, events, jobs, server, store
+from better_diffusion_ui import auth, civitai_downloads, events, jobs, models, server, store
 from tests.test_store import FIELDS
 
 
@@ -42,15 +43,26 @@ def test_truncated_image_thumbnail_is_404_not_crash(tmp_path, monkeypatch, fixed
 
 
 def test_shutdown_cancels_jobs_and_stops_server(monkeypatch, fixed_token):
-    job = jobs.Job(id="j1", params=engine.GenerateParams(architecture="sdxl", prompt="x"), status="running")
+    job = jobs.Job(id="j1", params=models.GenerateParams(architecture="sdxl", prompt="x"), status="running")
     monkeypatch.setattr(jobs, "jobs", {job.id: job})
-    monkeypatch.setattr(civitai, "_shutting_down", False)
-    monkeypatch.setattr(civitai, "downloads", {})
+    monkeypatch.setattr(civitai_downloads, "_shutting_down", False)
+    monkeypatch.setattr(civitai_downloads, "downloads", {})
     monkeypatch.setattr(events, "_closed", False)
     monkeypatch.setattr(events, "_loop", None)
     client = _client()
 
     assert client.delete("/api/server").status_code == 503
+
+    orig_cancel = jobs.cancel
+
+    def cancel_with_concurrent_submit(j: jobs.Job) -> None:
+        orig_cancel(j)
+        if "j2" not in jobs.jobs:
+            jobs.jobs["j2"] = jobs.Job(
+                id="j2", params=models.GenerateParams(architecture="sdxl", prompt="y"), status="queued"
+            )
+
+    monkeypatch.setattr(jobs, "cancel", cancel_with_concurrent_submit)
 
     srv = SimpleNamespace(should_exit=False)
     monkeypatch.setattr(server.app.state, "uvicorn_server", srv, raising=False)
@@ -71,3 +83,44 @@ def test_auth_token_creates_and_reloads_file(tmp_path, monkeypatch):
         assert auth.token() == t1
     finally:
         auth.token.cache_clear()
+
+
+def test_job_endpoints_run_on_event_loop(monkeypatch, fixed_token):
+    async def idle():
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(jobs, "jobs", {})
+    monkeypatch.setattr(jobs, "_queue", asyncio.Queue())
+    monkeypatch.setattr(jobs, "worker", idle)
+    monkeypatch.setattr(civitai_downloads, "worker", idle)
+    monkeypatch.setattr(events, "broadcaster", idle)
+    monkeypatch.setattr(models, "ensure_model_dirs", lambda: None)
+    monkeypatch.setattr(models, "resolve_components", lambda *_a, **_k: {})
+    loops: list[tuple[str, asyncio.AbstractEventLoop]] = []
+    orig_submit, orig_job, orig_cancel = jobs.submit, server._job, jobs.cancel
+
+    def wrap_submit(*args, **kwargs):
+        loops.append(("submit", asyncio.get_running_loop()))
+        return orig_submit(*args, **kwargs)
+
+    def wrap_job(*args, **kwargs):
+        loops.append(("job", asyncio.get_running_loop()))
+        return orig_job(*args, **kwargs)
+
+    def wrap_cancel(*args, **kwargs):
+        loops.append(("cancel", asyncio.get_running_loop()))
+        return orig_cancel(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "submit", wrap_submit)
+    monkeypatch.setattr(server, "_job", wrap_job)
+    monkeypatch.setattr(jobs, "cancel", wrap_cancel)
+
+    with _client() as client:
+        res = client.post("/api/jobs", json={"architecture": "sdxl", "prompt": "cat", "steps": 2, "seed": 1})
+        assert res.status_code == 200
+        job_id = res.json()["id"]
+        assert client.get(f"/api/jobs/{job_id}").json()["status"] == "queued"
+        assert client.delete(f"/api/jobs/{job_id}").json()["status"] == "cancelled"
+
+    assert [name for name, _ in loops] == ["submit", "job", "job", "cancel"]
+    assert len({loop for _, loop in loops}) == 1

@@ -23,18 +23,18 @@ const OPTION_LABELS = {
   skip_layer_stop: 'skipEnd',
 } as const satisfies Record<(typeof SAMPLING_OPTION_KEYS)[number], string>
 
-export type InspectedImage = Omit<ImageMeta, 'id' | 'model' | 'duration_sec' | 'created_at'> &
+export type InspectedParams = Omit<ImageMeta, 'id' | 'model' | 'duration_sec' | 'created_at'> &
   Partial<Pick<ImageMeta, 'duration_sec' | 'created_at'>>
 
-interface HistoryInspectorPanelProps {
-  image: InspectedImage
+interface ParamsInspectorPanelProps {
+  params: InspectedParams
   recentlyApplied: string | null
   applicableSampler?: Pick<GenerateParams, 'sampler' | 'scheduler'> | null
   optionDefaults?: SamplingOptions
   onApplyFields: (patch: Partial<GenerateParams>, feedbackKey: string) => void
-  onApplyModel: (image: InspectedImage) => void
+  onApplyModel: (params: InspectedParams) => void
   onApplySize: (width: number, height: number) => void
-  onApplyAll: (image: InspectedImage) => void
+  onApplyAll: (params: InspectedParams) => void
   onClose?: () => void
   className?: string
 }
@@ -82,8 +82,8 @@ function ParamCard({ label, applied, onApply, children }: ParamCardProps) {
   )
 }
 
-export function HistoryInspectorPanel({
-  image,
+export function ParamsInspectorPanel({
+  params,
   recentlyApplied,
   applicableSampler = null,
   optionDefaults,
@@ -93,13 +93,13 @@ export function HistoryInspectorPanel({
   onApplyAll,
   onClose,
   className,
-}: HistoryInspectorPanelProps) {
+}: ParamsInspectorPanelProps) {
   const { t, i18n } = useTranslation()
   const isApplied = (key: string) => recentlyApplied === key || recentlyApplied === 'all'
-  const componentEntries = Object.entries(image.components)
-  const samplerLabel = image.scheduler ? `${image.sampler} · ${image.scheduler}` : image.sampler
+  const componentEntries = Object.entries(params.components)
+  const samplerLabel = params.scheduler ? `${params.sampler} · ${params.scheduler}` : params.sampler
   const optionEntries = SAMPLING_OPTION_KEYS.flatMap((k) => {
-    const v = image[k]
+    const v = params[k]
     return v === null || v === undefined ? [] : [[k, v] as const]
   })
   const isApplicable = (k: keyof SamplingOptions) => optionDefaults?.[k] != null
@@ -146,7 +146,7 @@ export function HistoryInspectorPanel({
           variant={recentlyApplied === 'all' ? 'secondary' : 'default'}
           size="sm"
           className="h-9 w-full gap-1.5 desktop:h-8"
-          onClick={() => onApplyAll(image)}
+          onClick={() => onApplyAll(params)}
         >
           {recentlyApplied === 'all' ? (
             <>
@@ -166,10 +166,10 @@ export function HistoryInspectorPanel({
         <ParamCard
           label={t('prompt')}
           applied={isApplied('prompt')}
-          onApply={() => onApplyFields({ prompt: image.prompt }, 'prompt')}
+          onApply={() => onApplyFields({ prompt: params.prompt }, 'prompt')}
         >
           <p className="thin-scrollbar max-h-28 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap">
-            {image.prompt}
+            {params.prompt}
           </p>
         </ParamCard>
 
@@ -177,32 +177,32 @@ export function HistoryInspectorPanel({
           label={t('negativePrompt')}
           applied={isApplied('negative_prompt')}
           onApply={() =>
-            onApplyFields({ negative_prompt: image.negative_prompt }, 'negative_prompt')
+            onApplyFields({ negative_prompt: params.negative_prompt }, 'negative_prompt')
           }
         >
           <p
             className={cn(
               'thin-scrollbar max-h-24 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap',
-              !image.negative_prompt && 'italic text-muted-foreground',
+              !params.negative_prompt && 'italic text-muted-foreground',
             )}
           >
-            {image.negative_prompt || t('noneParen')}
+            {params.negative_prompt || t('noneParen')}
           </p>
         </ParamCard>
 
         <ParamCard
           label={t('model')}
           applied={isApplied('model')}
-          onApply={() => onApplyModel(image)}
+          onApply={() => onApplyModel(params)}
         >
           <div className="grid gap-1 font-mono text-[11px] break-all">
-            <div className="font-sans text-xs font-medium">{image.architecture}</div>
+            <div className="font-sans text-xs font-medium">{params.architecture}</div>
             {componentEntries.map(([slot, file]) => (
               <div key={slot} className="text-muted-foreground">
                 <span className="text-foreground/80">{slot}:</span> {file}
               </div>
             ))}
-            {image.loras?.map((lora) => (
+            {params.loras?.map((lora) => (
               <div key={lora.file} className="text-muted-foreground">
                 <span className="text-foreground/80">LoRA:</span> {lora.file} ({lora.weight})
               </div>
@@ -213,10 +213,10 @@ export function HistoryInspectorPanel({
         <ParamCard
           label={t('sizeWH')}
           applied={isApplied('size')}
-          onApply={() => onApplySize(image.width, image.height)}
+          onApply={() => onApplySize(params.width, params.height)}
         >
           <p className="text-xs font-medium tabular-nums">
-            {image.width} × {image.height}
+            {params.width} × {params.height}
           </p>
         </ParamCard>
 
@@ -263,28 +263,28 @@ export function HistoryInspectorPanel({
         <ParamCard
           label={t('steps')}
           applied={isApplied('steps')}
-          onApply={() => onApplyFields({ steps: image.steps }, 'steps')}
+          onApply={() => onApplyFields({ steps: params.steps }, 'steps')}
         >
-          <p className="text-xs font-medium tabular-nums">{image.steps}</p>
+          <p className="text-xs font-medium tabular-nums">{params.steps}</p>
         </ParamCard>
 
         <ParamCard
           label={t('cfgScale')}
           applied={isApplied('cfg')}
-          onApply={() => onApplyFields({ cfg: image.cfg }, 'cfg')}
+          onApply={() => onApplyFields({ cfg: params.cfg }, 'cfg')}
         >
-          <p className="text-xs font-medium tabular-nums">{image.cfg}</p>
+          <p className="text-xs font-medium tabular-nums">{params.cfg}</p>
         </ParamCard>
 
         <ParamCard
           label={t('seed')}
           applied={isApplied('seed')}
-          onApply={() => onApplyFields({ seed: image.seed }, 'seed')}
+          onApply={() => onApplyFields({ seed: params.seed }, 'seed')}
         >
-          <p className="font-mono text-xs tabular-nums">{image.seed}</p>
+          <p className="font-mono text-xs tabular-nums">{params.seed}</p>
         </ParamCard>
 
-        {(!applicableSampler || image.created_at) && (
+        {(!applicableSampler || params.created_at) && (
           <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
             {!applicableSampler && (
               <div className="flex items-center justify-between gap-2">
@@ -294,16 +294,16 @@ export function HistoryInspectorPanel({
                 </span>
               </div>
             )}
-            {image.created_at && (
+            {params.created_at && (
               <>
                 <div className="flex items-center justify-between gap-2">
                   <span>{t('duration')}</span>
-                  <span className="tabular-nums text-foreground/80">{image.duration_sec}s</span>
+                  <span className="tabular-nums text-foreground/80">{params.duration_sec}s</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span>{t('created')}</span>
                   <span className="tabular-nums text-foreground/80">
-                    {new Date(image.created_at).toLocaleString(i18n.language)}
+                    {new Date(params.created_at).toLocaleString(i18n.language)}
                   </span>
                 </div>
               </>

@@ -25,8 +25,6 @@ const en = {
   history: 'History',
   menu: 'Menu',
   modelManager: 'Models',
-  profiles: 'Profiles',
-  comingSoon: 'Coming soon',
   settings: 'Settings',
   backendOffline: 'Backend offline',
   auto: 'Auto',

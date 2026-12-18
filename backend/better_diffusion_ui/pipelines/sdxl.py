@@ -48,8 +48,9 @@ from transformers import (
     CLIPTokenizer,
 )
 
-from .. import models, prompt_syntax, settings
-from . import common, lora
+from .. import architectures, prompt_syntax, schemas, settings
+from . import loading, lora, runtime
+from . import offload as offload_mod
 from .schedulers import (
     AsyncUniPCMultistepScheduler,
     DPMPP3MSDEScheduler,
@@ -103,8 +104,8 @@ _CLIP_G_CONFIG = {
 
 def _load_vae(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> AutoencoderKL:
     is_diffusers = "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd
-    return common.instantiate_and_load(
-        lambda: AutoencoderKL(**_VAE_CONFIG, **common.vae_image_channels(raw_sd)),
+    return loading.instantiate_and_load(
+        lambda: AutoencoderKL(**_VAE_CONFIG, **loading.vae_image_channels(raw_sd)),
         lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
         dtype,
         "SDXL VAE",
@@ -125,7 +126,7 @@ def _adapt_clip_l_state_dict(
     needs_prefix = expected_keys is not None and any(k.startswith("text_model.") for k in expected_keys)
     adapted: dict[str, torch.Tensor] = {}
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, prefixes)
+        key = loading.strip_any_prefix(raw_key, prefixes)
         if needs_prefix:
             if not key.startswith("text_model."):
                 key = f"text_model.{key}"
@@ -136,7 +137,7 @@ def _adapt_clip_l_state_dict(
 
 
 def _load_clip_l(raw_sd: dict[str, torch.Tensor], cfg: CLIPTextConfig, dtype: torch.dtype) -> CLIPTextModel:
-    return common.instantiate_and_load(
+    return loading.instantiate_and_load(
         lambda: CLIPTextModel(cfg),
         lambda model: _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys())),
         dtype,
@@ -148,7 +149,7 @@ def _adapt_clip_g_state_dict(
     raw_sd: dict[str, torch.Tensor], model: CLIPTextModelWithProjection
 ) -> dict[str, torch.Tensor]:
     hf_prefixes = ("conditioner.embedders.1.transformer.", "text_encoder_2.", "clip_g.")
-    stripped_hf = {common.strip_any_prefix(k, hf_prefixes): v for k, v in raw_sd.items()}
+    stripped_hf = {loading.strip_any_prefix(k, hf_prefixes): v for k, v in raw_sd.items()}
     if any(k.startswith("text_model.encoder.layers.") for k in stripped_hf):
         return stripped_hf
     if any(k.startswith("encoder.layers.") for k in stripped_hf):
@@ -181,7 +182,7 @@ def _adapt_clip_g_state_dict(
 def _load_clip_g(
     raw_sd: dict[str, torch.Tensor], cfg: CLIPTextConfig, dtype: torch.dtype
 ) -> CLIPTextModelWithProjection:
-    return common.instantiate_and_load(
+    return loading.instantiate_and_load(
         lambda: CLIPTextModelWithProjection(cfg),
         lambda model: _adapt_clip_g_state_dict(raw_sd, model),
         dtype,
@@ -196,11 +197,11 @@ def _load_unet(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> UNet2DCon
         sd = raw_sd
         if not any(k.startswith("model.diffusion_model.") for k in sd):
             sd = {
-                f"model.diffusion_model.{common.strip_any_prefix(k, ('diffusion_model.',))}": v for k, v in sd.items()
+                f"model.diffusion_model.{loading.strip_any_prefix(k, ('diffusion_model.',))}": v for k, v in sd.items()
             }
         return convert_ldm_unet_checkpoint(sd, model.config)
 
-    return common.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
+    return loading.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
 
 
 _TokenChunk = tuple[list[int], list[float]]
@@ -409,7 +410,7 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     if v_pred:
         if "rescale_betas_zero_snr" not in params:
             raise ValueError(f"{sampler} does not support v-prediction models")
-        if schedule in models.SDXL_NO_V_PRED_SCHEDULES:
+        if schedule in architectures.SDXL_NO_V_PRED_SCHEDULES:
             raise ValueError(f"The {schedule} schedule does not support v-prediction models")
         # shortcut: assumes v-prediction SDXL models use zero terminal SNR (NoobAI, Illustrious);
         # read the checkpoint's "ztsnr" key separately if a v-pred model without it shows up
@@ -579,26 +580,26 @@ class SDXLRunner:
         self.device = device
         self.v_pred = v_pred  # detected from the checkpoint, used when prediction is "auto"
         self._cross_attns = cross_attns
-        self._prompt_cache = common.PromptCache()
+        self._prompt_cache = runtime.PromptCache()
 
     def generate(
         self,
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: models.OnStatus | None = None,
+        on_status: schemas.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, str]:
+    ) -> tuple[Image.Image, dict[str, Any]]:
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
-        p.prediction = "v_prediction" if v_pred else "epsilon"  # saved metadata records what actually ran
+        actual_prediction = "v_prediction" if v_pred else "epsilon"
         self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
         if on_latents is not None:
             _preview_x0(scheduler, on_latents)  # before prepare_async_scheduler, which hands step() a CPU timestep
-        common.prepare_async_scheduler(scheduler, self.device)
+        runtime.prepare_async_scheduler(scheduler, self.device)
 
-        pacer = common.StepPacer(
+        pacer = runtime.StepPacer(
             p.steps,
             on_step,
             cancelled,
@@ -670,7 +671,7 @@ class SDXLRunner:
             if hasattr(self.pipe, "maybe_free_model_hooks"):
                 self.pipe.maybe_free_model_hooks()
             raise
-        return image, p.sampler
+        return image, {"prediction": actual_prediction}
 
 
 def _build_pipeline(
@@ -678,30 +679,27 @@ def _build_pipeline(
     text_encoder: CLIPTextModel,
     text_encoder_2: CLIPTextModelWithProjection,
     vae: AutoencoderKL,
-    config_dir: Path,
+    tokenizer_dir: Path,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     v_pred: bool,
     loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
-    tokenizer_dir = str(config_dir / "text_encoder")
+    te_tokenizer_dir = str(tokenizer_dir / "text_encoder")
     _wrap_vae_decode_cast(vae)
     pipe = StableDiffusionXLPipeline(
         vae=vae,
         text_encoder=text_encoder,
         text_encoder_2=text_encoder_2,
-        tokenizer=CLIPTokenizer.from_pretrained(tokenizer_dir, local_files_only=True, model_max_length=77),
+        tokenizer=CLIPTokenizer.from_pretrained(te_tokenizer_dir, local_files_only=True, model_max_length=77),
         # CLIP-G shares CLIP-L's vocab and merges and only pads with "!"
         tokenizer_2=CLIPTokenizer.from_pretrained(
-            tokenizer_dir, local_files_only=True, model_max_length=77, pad_token="!"
+            te_tokenizer_dir, local_files_only=True, model_max_length=77, pad_token="!"
         ),
         unet=unet,
-        scheduler=_make_scheduler(models.DEFAULT_SDXL_SAMPLER),
+        scheduler=_make_scheduler(architectures.DEFAULT_SDXL_SAMPLER),
     )
-    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
-        common.report_phase("moving_to_gpu")
-        pipe.to(device)
-    lora.load(pipe, loras, device)
+    offload_mod.move_and_load_loras(pipe, device, offload, loras)
     cross_attns = _optimize_unet(unet)
     # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so each resnet and transformer block
     # (at most ~100 MB) is streamed and the rest is left to per-layer offload
@@ -713,52 +711,52 @@ def _build_pipeline(
             streamed.append(resnet)
             if i < len(attentions):
                 streamed.extend(attentions[i].transformer_blocks)
-    common.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
+    offload_mod.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
     return SDXLRunner(pipe, device, v_pred, cross_attns=cross_attns if offload == "off" else ())
 
 
 def load(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
-    ckpt = common.load_safetensors(paths["checkpoint"])
+    ckpt = loading.load_safetensors(paths["checkpoint"])
     model_dtype = _denoiser_dtype(ckpt, dtype)
     v_pred = "v_pred" in ckpt  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
     unet = _load_unet(ckpt, model_dtype)
     clip_l = _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype)
     clip_g = _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype)
-    vae = _load_vae(common.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype)
+    vae = _load_vae(loading.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype)
     del ckpt  # its unused and dtype-cast weights would otherwise stay in RAM through offload
-    return _build_pipeline(unet, clip_l, clip_g, vae, config_dir, device, offload, v_pred, loras)
+    return _build_pipeline(unet, clip_l, clip_g, vae, tokenizer_dir, device, offload, v_pred, loras)
 
 
 def load_split(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
-    unet_sd = common.load_safetensors(paths["diffusion_model"])
+    unet_sd = loading.load_safetensors(paths["diffusion_model"])
     model_dtype = _denoiser_dtype(unet_sd, dtype)
     v_pred = "v_pred" in unet_sd
     unet = _load_unet(unet_sd, model_dtype)
     del unet_sd
     return _build_pipeline(
         unet,
-        _load_clip_l(common.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
-        _load_clip_g(common.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(common.load_safetensors(paths["vae"]), vae_dtype),
-        config_dir,
+        _load_clip_l(loading.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
+        _load_clip_g(loading.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
+        _load_vae(loading.load_safetensors(paths["vae"]), vae_dtype),
+        tokenizer_dir,
         device,
         offload,
         v_pred,

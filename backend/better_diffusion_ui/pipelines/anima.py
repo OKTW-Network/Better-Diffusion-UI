@@ -20,16 +20,17 @@ from diffusers.modular_pipelines.anima.encoders import AnimaTextEncoderStep
 from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
-from .. import models, prompt_syntax
-from . import common, lora
+from .. import architectures, prompt_syntax, schemas
+from . import loading, lora, runtime
+from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
 
 _OFFLOAD_ORDER = ("text_encoder", "text_conditioner", "transformer", "vae")
-_CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "net.")
+CHECKPOINT_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "net.")
 _MAX_SEQUENCE_LENGTH = 512  # the pipeline's default T5 truncation
 
 # Non-default values from circlestone-labs/Anima-Base-v1.0-Diffusers config.json files; its VAE uses all defaults
-_TRANSFORMER_CONFIG = {"num_attention_heads": 16, "rope_scale": (1.0, 4.0, 4.0), "extra_pos_embed_type": None}
+TRANSFORMER_CONFIG = {"num_attention_heads": 16, "rope_scale": (1.0, 4.0, 4.0), "extra_pos_embed_type": None}
 _TEXT_ENCODER_CONFIG = {
     "hidden_size": 1024,
     "intermediate_size": 3072,
@@ -69,7 +70,7 @@ def split_diffusion_state_dict(
     conditioner_sd: dict[str, torch.Tensor] = {}
 
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, _CHECKPOINT_PREFIXES)
+        key = loading.strip_any_prefix(raw_key, CHECKPOINT_PREFIXES)
         if key.startswith("llm_adapter."):
             conditioner_sd[key.removeprefix("llm_adapter.")] = tensor
         elif key.startswith("text_conditioner."):
@@ -95,7 +96,7 @@ def adapt_qwen3_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.T
     """Normalize a Qwen3 text encoder safetensors dict for transformers.Qwen3Model."""
     adapted: dict[str, torch.Tensor] = {}
     for raw_key, tensor in raw_sd.items():
-        key = common.strip_any_prefix(raw_key, ("model.",))
+        key = loading.strip_any_prefix(raw_key, ("model.",))
         if key.startswith("lm_head."):
             continue
         adapted[key] = tensor
@@ -108,7 +109,7 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
         return sd
     resolve = lora.kohya_resolver(module_paths)
     out: dict[str, torch.Tensor] = {}
-    for base, (down, up) in lora.fold_alpha(sd, _CHECKPOINT_PREFIXES).items():
+    for base, (down, up) in lora.fold_alpha(sd, CHECKPOINT_PREFIXES).items():
         name = "diffusion_model." + resolve(base)
         out[f"{name}.lora_A.weight"] = down
         out[f"{name}.lora_B.weight"] = up
@@ -116,18 +117,19 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
 
 
 def _apply_offload(
-    pipe: Any, device: str, offload: models.CpuOffloadMode, extra: dict[str, torch.nn.Module] | None = None
+    pipe: Any, device: str, offload: schemas.CpuOffloadMode, extra: dict[str, torch.nn.Module] | None = None
 ) -> list[Any]:
     """`extra` holds components kept outside the pipeline; they run first, before the pipeline's text encoder."""
     extra = extra or {}
     if offload == "off":
         pipe.to(device)
-        for mod in extra.values():
-            common.report_phase("moving_to_gpu")
-            mod.to(device)
+        if extra:
+            loading.report_phase("moving_to_gpu")
+            for mod in extra.values():
+                mod.to(device)
         return []
 
-    common.report_phase("setting_up_offload")
+    loading.report_phase("setting_up_offload")
     dev = torch.device(device)
     exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
     modules = [*extra.values(), *(getattr(pipe, name, None) for name in _OFFLOAD_ORDER)]
@@ -141,15 +143,15 @@ def _apply_offload(
             hooks.append(prev_hook)
         return hooks
     if offload == "group":
-        common.apply_group_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
-        common.apply_group_offload(SimpleNamespace(components=extra), exec_device)
+        offload_mod.apply_group_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
+        offload_mod.apply_group_offload(SimpleNamespace(components=extra), exec_device)
         return []
 
     blocks = pipe.transformer.transformer_blocks
-    with common._detached(modules, blocks):
+    with offload_mod.detached_modules(modules, blocks):
         for mod in modules:
             cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
-    common.stream_blocks(blocks, exec_device, prefetch=False)
+    offload_mod.stream_blocks(blocks, exec_device, prefetch=False)
     return []
 
 
@@ -175,7 +177,7 @@ def t5_weighted_ids(tokenizer: Any, chunks: list[prompt_syntax.Chunk]) -> tuple[
     return torch.tensor([enc.input_ids]), torch.tensor(weights)
 
 
-class _T5WeightsStep(AnimaTextConditioningStep):
+class T5WeightsStep(AnimaTextConditioningStep):
     """Conditions on the plain prompt's T5 ids and scales each T5 token's output by its weight."""
 
     def __init__(self) -> None:
@@ -235,23 +237,23 @@ class _CachedTextEncoderStep(AnimaTextEncoderStep):
 class AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
-    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any], t5_step: _T5WeightsStep) -> None:
+    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any], t5_step: T5WeightsStep) -> None:
         self.pipe = pipe
         self.device = device
         self._offload_hooks = offload_hooks
         self._t5_step = t5_step
-        self._prompt_cache = pipe._prompt_cache = common.PromptCache()
+        self._prompt_cache = pipe._prompt_cache = runtime.PromptCache()
 
     def generate(
         self,
         p: Any,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
-        on_status: models.OnStatus | None = None,
+        on_status: schemas.OnStatus | None = None,
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, str]:
+    ) -> tuple[Image.Image, dict[str, Any]]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
         prompt, negative_prompt = p.prompt, p.negative_prompt or ""
         self._t5_step.weighted = {}
@@ -270,7 +272,7 @@ class AnimaRunner:
         try:
             with (
                 self._prompt_cache.status(on_status),
-                common.track_scheduler_steps(
+                runtime.track_scheduler_steps(
                     self.pipe.scheduler,
                     on_step,
                     cancelled,
@@ -293,31 +295,31 @@ class AnimaRunner:
         finally:
             for hook in self._offload_hooks:
                 hook.offload()
-        return images[0], p.sampler
+        return images[0], {}
 
 
 def load(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
 ) -> AnimaRunner:
     """Load Anima component safetensors into an AnimaRunner."""
-    raw_sd = common.load_safetensors(paths["diffusion_model"])
-    module_paths = [common.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
+    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    module_paths = [loading.strip_any_prefix(k, CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer_sd, conditioner_sd = split_diffusion_state_dict(raw_sd)
     del raw_sd
     num_layers = num_transformer_blocks(transformer_sd)
-    transformer = common.instantiate_and_load(
-        lambda: CosmosTransformer3DModel(**_TRANSFORMER_CONFIG, num_layers=num_layers),
+    transformer = loading.instantiate_and_load(
+        lambda: CosmosTransformer3DModel(**TRANSFORMER_CONFIG, num_layers=num_layers),
         transformer_sd,
         dtype,
         "Anima Transformer",
     )
-    text_conditioner = common.instantiate_and_load(
+    text_conditioner = loading.instantiate_and_load(
         AnimaTextConditioner,
         conditioner_sd,
         dtype,
@@ -325,9 +327,9 @@ def load(
     )
     del transformer_sd, conditioner_sd
     pipe, hooks = build_pipe(
-        paths, config_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
+        paths, tokenizer_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
     )
-    t5_step = _T5WeightsStep()
+    t5_step = T5WeightsStep()
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = t5_step
     return AnimaRunner(pipe, device, offload_hooks=hooks, t5_step=t5_step)
@@ -335,11 +337,11 @@ def load(
 
 def build_pipe(
     paths: dict[str, Path],
-    config_dir: Path,
+    tokenizer_dir: Path,
     dtype: torch.dtype,
     vae_dtype: torch.dtype,
     device: str,
-    offload: models.CpuOffloadMode,
+    offload: schemas.CpuOffloadMode,
     loras: list[tuple[Path, float | None]],
     module_paths: list[str],
     transformer: torch.nn.Module,
@@ -347,20 +349,20 @@ def build_pipe(
     extra: dict[str, torch.nn.Module] | None = None,
 ) -> tuple[Any, list[Any]]:
     """Load the shared Anima components around a transformer and text conditioner, then apply LoRAs and offload."""
-    text_encoder = common.instantiate_and_load(
+    text_encoder = loading.instantiate_and_load(
         lambda: Qwen3Model(Qwen3Config(**_TEXT_ENCODER_CONFIG)),
-        adapt_qwen3_state_dict(common.load_safetensors(paths["text_encoder"])),
+        adapt_qwen3_state_dict(loading.load_safetensors(paths["text_encoder"])),
         dtype,
         "Anima Qwen3 Text Encoder",
     )
 
-    vae = common.load_qwen_image_vae(paths["vae"], vae_dtype, "Anima VAE")
+    vae = loading.load_qwen_image_vae(paths["vae"], vae_dtype, "Anima VAE")
 
-    tokenizer = common.load_qwen_tokenizer(config_dir / "text_encoder")
+    tokenizer = loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder")
     t5_tokenizer = T5TokenizerFast.from_pretrained(
-        str(config_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
+        str(tokenizer_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
-    scheduler = make_shifted_flow_scheduler("Euler", "Simple", models.ARCHITECTURES["anima"].defaults.shift)
+    scheduler = make_shifted_flow_scheduler("Euler", "Simple", architectures.ARCHITECTURES["anima"].defaults.shift)
 
     pipe = AnimaAutoBlocks().init_pipeline()
     assert isinstance(pipe._blocks.sub_blocks["text_encoder"], AnimaTextEncoderStep)
@@ -375,8 +377,5 @@ def build_pipe(
         scheduler=scheduler,
     )
     disable_progress_bars(pipe)
-    if offload == "off":  # LoRAs then fuse in place on the GPU instead of a round trip per layer
-        common.report_phase("moving_to_gpu")
-        pipe.to(device)
-    lora.load(pipe, loras, device, lambda sd: adapt_lora_state_dict(sd, module_paths))
+    offload_mod.move_and_load_loras(pipe, device, offload, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
     return pipe, _apply_offload(pipe, device, offload, extra)

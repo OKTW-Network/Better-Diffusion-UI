@@ -1,0 +1,281 @@
+import {
+  SAMPLING_OPTION_KEYS,
+  type ArchitectureInfo,
+  type GenerateParams,
+  type ImageMeta,
+  type Job,
+  type ModelsCatalog,
+  type SamplingOptions,
+} from '../api/client.ts'
+
+export type GenerationSettings = Omit<GenerateParams, 'prompt' | 'negative_prompt'>
+
+/** Below 1, Anima and MOSS steer toward the negative prompt; the other architectures skip it. */
+export function ignoresNegativePrompt(
+  architecture: GenerateParams['architecture'],
+  cfg: number,
+): boolean {
+  const guidesBelowOne = ['anima', 'anima_3_8b', 'moss_image'].includes(architecture)
+  return cfg === 1 || (cfg < 1 && !guidesBelowOne)
+}
+
+export function availableSamplers(
+  arch: ArchitectureInfo | undefined,
+  prediction: string | null | undefined,
+): string[] {
+  const samplers = arch?.samplers ?? []
+  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_samplers ?? []) : []
+  return samplers.filter((s) => !unsupported.includes(s))
+}
+
+export function availableSchedules(
+  arch: ArchitectureInfo | undefined,
+  sampler: string | null | undefined,
+  prediction: string | null | undefined,
+): string[] {
+  const schedules = (sampler && arch?.schedulers?.[sampler]) || []
+  const unsupported = prediction === 'v_prediction' ? (arch?.v_pred_unsupported_schedules ?? []) : []
+  return schedules.filter((s) => !unsupported.includes(s))
+}
+
+const MAX_SEED = 2n ** 64n - 1n
+
+export function clampSeed(digits: string): string {
+  let n = BigInt(digits)
+  while (n > MAX_SEED) n /= 10n
+  return String(n)
+}
+
+const MIN_DIM = 256
+const MAX_DIM = 2048
+const MIN_RATIO = MIN_DIM / MAX_DIM
+const MAX_RATIO = MAX_DIM / MIN_DIM
+
+export function clampDimension(n: number, multiple = 8): number {
+  const clamped = Math.min(MAX_DIM, Math.max(MIN_DIM, Number.isFinite(n) ? n : 1024))
+  return Math.round(clamped / multiple) * multiple
+}
+
+function safeAspectRatio(ratio: number): number {
+  if (!Number.isFinite(ratio) || ratio <= 0) return 1
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio))
+}
+
+export function lockedDimensionBounds(ratio: number, multiple = 8) {
+  const r = safeAspectRatio(ratio)
+  return {
+    minWidth: clampDimension(MIN_DIM * r, multiple),
+    maxWidth: clampDimension(MAX_DIM * r, multiple),
+    minHeight: clampDimension(MIN_DIM / r, multiple),
+    maxHeight: clampDimension(MAX_DIM / r, multiple),
+  }
+}
+
+export function scaleLockedDimensions(
+  axis: 'width' | 'height',
+  value: number,
+  ratio: number,
+  multiple = 8,
+): { width: number; height: number } {
+  const r = safeAspectRatio(ratio)
+  const bounds = lockedDimensionBounds(r, multiple)
+  const v = Number.isFinite(value) ? value : 1024
+  if (axis === 'width') {
+    const width = clampDimension(Math.min(bounds.maxWidth, Math.max(bounds.minWidth, v)), multiple)
+    return { width, height: clampDimension(width / r, multiple) }
+  }
+  const height = clampDimension(Math.min(bounds.maxHeight, Math.max(bounds.minHeight, v)), multiple)
+  return { width: clampDimension(height * r, multiple), height }
+}
+
+interface SizePreset {
+  label: string
+  w: number
+  h: number
+  ratio: number
+}
+
+export const SIZE_PRESETS: readonly SizePreset[] = [
+  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
+  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
+  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
+  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
+  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
+  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
+]
+
+export function matchesSizePreset(
+  preset: SizePreset,
+  width: number,
+  height: number,
+  multiple = 8,
+): boolean {
+  if (width <= 0 || height <= 0) return false
+  if (width === preset.w && height === preset.h) return true
+  return (
+    Math.round(width / preset.ratio / multiple) * multiple === height ||
+    Math.round((height * preset.ratio) / multiple) * multiple === width
+  )
+}
+
+export function resolveAspectRatio(width: number, height: number, multiple = 8): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1
+  const preset = SIZE_PRESETS.find((p) => matchesSizePreset(p, width, height, multiple))
+  if (preset) return preset.ratio
+  const swapped = SIZE_PRESETS.find((p) => matchesSizePreset(p, height, width, multiple))
+  if (swapped) return 1 / swapped.ratio
+  return width / height
+}
+
+// Names saved by older versions -> [sampler, schedule type]
+const LEGACY_SAMPLER_NAMES: Record<string, [string, string | null]> = {
+  EulerDiscreteScheduler: ['Euler', null],
+  FlowMatchEulerDiscreteScheduler: ['Euler', null],
+  'DPM++ 2M Karras': ['DPM++ 2M', 'Karras'],
+}
+
+export function matchHistorySampler(
+  image: Pick<ImageMeta, 'sampler' | 'scheduler'>,
+  arch: ArchitectureInfo | undefined,
+): Pick<GenerateParams, 'sampler' | 'scheduler'> | null {
+  const [sampler, scheduler] = LEGACY_SAMPLER_NAMES[image.sampler] ?? [
+    image.sampler,
+    image.scheduler ?? null,
+  ]
+  return arch?.samplers?.includes(sampler) ? { sampler, scheduler } : null
+}
+
+export function resolveSamplerForArch(
+  sampler: string | null | undefined,
+  arch: ArchitectureInfo | undefined,
+  prediction?: string | null,
+): string | null {
+  if (!arch) return sampler ?? null
+  const samplers = availableSamplers(arch, prediction)
+  if (samplers.length === 0) return null
+  if (sampler && samplers.includes(sampler)) return sampler
+  return arch.default_sampler && samplers.includes(arch.default_sampler)
+    ? arch.default_sampler
+    : samplers[0]
+}
+
+export function resolveScheduleForArch(
+  sampler: string | null,
+  schedule: string | null | undefined,
+  arch: ArchitectureInfo | undefined,
+  prediction?: string | null,
+): string | null {
+  if (!arch) return schedule ?? null
+  const schedules = availableSchedules(arch, sampler, prediction)
+  return schedule && schedules.includes(schedule) ? schedule : (schedules[0] ?? null)
+}
+
+const RESET_SAMPLING_OPTIONS = Object.fromEntries(
+  SAMPLING_OPTION_KEYS.map((k) => [k, null]),
+) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
+
+export const pickSamplingOptions = (m: Partial<GenerateParams>) =>
+  Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
+    GenerateParams,
+    (typeof SAMPLING_OPTION_KEYS)[number]
+  >
+
+export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
+  return {
+    architecture: arch.id,
+    steps: arch.default_steps,
+    cfg: arch.default_cfg,
+    sampler: arch.default_sampler ?? null,
+    scheduler: null,
+    ...RESET_SAMPLING_OPTIONS,
+    a1111_prompt: p.a1111_prompt,
+    width: clampDimension(p.width, arch.dimension_multiple),
+    height: clampDimension(p.height, arch.dimension_multiple),
+  }
+}
+
+function isPrimaryModelSlot(slotKey: string): boolean {
+  return slotKey === 'checkpoint' || slotKey === 'diffusion_model'
+}
+
+export function setModelComponent(
+  params: GenerationSettings,
+  slotKey: string,
+  value: string,
+): GenerationSettings {
+  return {
+    ...params,
+    components: { ...params.components, [slotKey]: value },
+    ...(isPrimaryModelSlot(slotKey) ? { prediction: null } : {}),
+  }
+}
+
+export function defaultComponentForSlot(
+  slot: ArchitectureInfo['slots'][number],
+  files: ModelsCatalog['files'] | undefined,
+): string | undefined {
+  const localFiles = files?.[slot.folder] ?? []
+  const defaults = slot.default_files ?? []
+  const localDefault = defaults.find((f) => localFiles.includes(f))
+  if (isPrimaryModelSlot(slot.key)) {
+    return localDefault ?? localFiles[0] ?? defaults[0]
+  }
+  return localDefault ?? defaults[0] ?? localFiles[0]
+}
+
+export function removeDeletedModel(
+  params: GenerationSettings,
+  arch: Pick<ArchitectureInfo, 'slots' | 'lora_folder'>,
+  folder: string,
+  name: string,
+  files: ModelsCatalog['files'] | undefined,
+): GenerationSettings {
+  let componentsChanged = false
+  let primaryChanged = false
+  const nextComponents = { ...params.components }
+  for (const slot of arch.slots) {
+    if (slot.folder !== folder) continue
+    if (nextComponents[slot.key] === name) {
+      delete nextComponents[slot.key]
+      componentsChanged = true
+      if (isPrimaryModelSlot(slot.key)) primaryChanged = true
+    } else if (
+      !(slot.key in nextComponents) &&
+      isPrimaryModelSlot(slot.key) &&
+      slot.required &&
+      defaultComponentForSlot(slot, files) === name
+    ) {
+      primaryChanged = true
+    }
+  }
+  const nextLoras =
+    arch.lora_folder === folder ? (params.loras ?? []).filter((l) => l.file !== name) : params.loras
+  const lorasChanged = (nextLoras?.length ?? 0) !== (params.loras?.length ?? 0)
+  const resetPrediction = primaryChanged && params.prediction != null
+  if (!componentsChanged && !lorasChanged && !resetPrediction) return params
+  return {
+    ...params,
+    ...(componentsChanged ? { components: nextComponents } : {}),
+    ...(lorasChanged ? { loras: nextLoras } : {}),
+    ...(resetPrediction ? { prediction: null } : {}),
+  }
+}
+
+export function jobProgress(j: Job) {
+  const total = j.total_steps ?? j.params.steps
+  const ratio = j.progress ?? (total > 0 ? j.step / total : 0)
+  return Math.min(100, Math.max(0, ratio * 100))
+}
+
+export function countChangedOptions(
+  keys: readonly (keyof SamplingOptions)[],
+  params: GenerationSettings,
+  defaults: SamplingOptions,
+): number {
+  return keys.filter(
+    (k) =>
+      params[k] != null &&
+      defaults[k] != null &&
+      JSON.stringify(params[k]) !== JSON.stringify(defaults[k]),
+  ).length
+}

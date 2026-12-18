@@ -27,8 +27,6 @@ const zhTW: Locale = {
   history: '歷史紀錄',
   menu: '選單',
   modelManager: '模型管理',
-  profiles: '設定檔',
-  comingSoon: '即將推出',
   settings: '設定',
   backendOffline: '後端離線',
   auto: '自動',
