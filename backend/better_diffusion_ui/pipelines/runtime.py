@@ -15,6 +15,7 @@ from diffusers.utils.torch_utils import randn_tensor as _orig_randn_tensor
 from PIL import Image
 
 from .. import schemas
+from ..models import GenerateParams
 from . import lora
 
 
@@ -26,7 +27,7 @@ class PipelineRunner(Protocol):
 
     def generate(
         self,
-        p: Any,
+        p: GenerateParams,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
         on_status: schemas.OnStatus | None = None,

@@ -4,7 +4,7 @@ import type { SettingsTab } from '@/components/SettingsSidebar'
 
 const STORAGE_KEY = 'better-diffusion-ui:session-state:v1'
 
-interface SessionState {
+export interface SessionState {
   params: GenerateParams
   lockedRatio: number | null
   promptMode: PromptMode

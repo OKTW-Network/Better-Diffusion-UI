@@ -10,6 +10,7 @@ import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -76,11 +77,11 @@ def gpus() -> list[GpuInfo]:
     return list(_gpus())
 
 
-def _device_index(s: settings.SystemSettings | None = None) -> int | None:
-    return schemas.pick_gpu((settings.load() if s is None else s).device_index, gpus())
+def _device_index(s: settings.SystemSettings) -> int | None:
+    return schemas.pick_gpu(s.device_index, gpus())
 
 
-def _device(s: settings.SystemSettings | None = None) -> str:
+def _device(s: settings.SystemSettings) -> str:
     # NVIDIA CUDA and AMD ROCm builds share "cuda"; Intel builds use "xpu"
     if torch.cuda.is_available():
         kind = "cuda"
@@ -103,14 +104,27 @@ def _dtype(precision: schemas.Precision) -> torch.dtype:
     return torch.float16 if torch.cuda.is_available() and not torch.cuda.is_bf16_supported() else torch.bfloat16
 
 
+@dataclass(frozen=True)
+class LoadKey:
+    """Everything that makes a loaded model reusable; any change reloads it."""
+
+    architecture: str
+    paths: tuple[tuple[str, str], ...]
+    loras: tuple[tuple[str, float | None], ...]  # unfused strengths are None: they change in place
+    device: str
+    compute_dtype: schemas.Precision
+    vae_dtype: schemas.Precision
+    offload: schemas.CpuOffloadMode
+    compile: bool
+    quant_matmul: bool
+    fast_safetensors: bool
+
+
 _pipe = None
-_loaded_key: tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str, str, str, str, bool, bool, bool] | None = (
-    None
-)
+_loaded_key: LoadKey | None = None
 
 
-def device_info(s: settings.SystemSettings | None = None) -> DeviceInfo:
-    s = settings.load() if s is None else s
+def device_info(s: settings.SystemSettings) -> DeviceInfo:
     found = gpus()
     index = _device_index(s)
     return DeviceInfo(
@@ -125,7 +139,7 @@ def device_info(s: settings.SystemSettings | None = None) -> DeviceInfo:
     )
 
 
-def _triton_available(s: settings.SystemSettings | None = None) -> bool:
+def _triton_available(s: settings.SystemSettings) -> bool:
     # not installed (--no-triton) stays silent; every other failure is logged by the test kernel
     if importlib.util.find_spec("triton") is None or not torch.accelerator.is_available():
         return False
@@ -161,18 +175,10 @@ def free_memory() -> None:
         torch.accelerator.empty_host_cache()  # group offload's pinned RAM, shown as shared GPU memory
 
 
-def _load(
-    p: GenerateParams,
-    on_status: schemas.OnStatus | None = None,
-    cancelled: Callable[[], bool] | None = None,
-    on_progress: Callable[[float | None], None] | None = None,
-    *,
-    s: settings.SystemSettings | None = None,
-):
+def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings):
     global _pipe, _loaded_key
     arch = architectures.ARCHITECTURES[p.architecture]
     paths = models.resolve_components(p.architecture, p.components, allow_missing_defaults=True)
-    s = settings.load() if s is None else s
     device = _device(s)
     dtype = _dtype(s.compute_dtype)
     vae_dtype = _dtype(s.vae_dtype)
@@ -180,22 +186,22 @@ def _load(
     offload = s.cpu_offload
     compile_ = s.torch_compile and _triton_available(s)
     quant_matmul = compile_ and s.quant_matmul
-    cache_key = (
-        p.architecture,
-        tuple(sorted((k, str(v)) for k, v in paths.items())),
-        tuple((str(path), strength) for path, strength in loras),  # unfused strengths change in place
-        device,
-        s.compute_dtype,
-        s.vae_dtype,
-        offload,
-        compile_,
-        quant_matmul,
-        s.fast_safetensors,
+    cache_key = LoadKey(
+        architecture=p.architecture,
+        paths=tuple(sorted((k, str(v)) for k, v in paths.items())),
+        loras=tuple((str(path), strength) for path, strength in loras),
+        device=device,
+        compute_dtype=s.compute_dtype,
+        vae_dtype=s.vae_dtype,
+        offload=offload,
+        compile=compile_,
+        quant_matmul=quant_matmul,
+        fast_safetensors=s.fast_safetensors,
     )
     if _loaded_key == cache_key and _pipe is not None:
         return _pipe
 
-    if cancelled and cancelled():
+    if r.cancelled():
         raise InterruptedError("cancelled")
 
     # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
@@ -206,22 +212,22 @@ def _load(
     free_memory()
 
     paths = hf_downloads.ensure_components(
-        p.architecture, p.components, on_status=on_status, cancelled=cancelled, on_progress=on_progress
+        p.architecture, p.components, on_status=r.status, cancelled=r.cancelled, on_progress=r.progress
     )
-    if cancelled and cancelled():
+    if r.cancelled():
         raise InterruptedError("cancelled")
     tokenizer_dir = hf_downloads.ensure_tokenizers(
-        arch, on_status=on_status, cancelled=cancelled, on_progress=on_progress
+        arch, on_status=r.status, cancelled=r.cancelled, on_progress=r.progress
     )
-    if cancelled and cancelled():
+    if r.cancelled():
         raise InterruptedError("cancelled")
 
     compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
     with pipelines.loading.report_load(
-        paths.values(), on_status, on_progress, name=arch.label, offload=offload, compile=compile_mode
+        paths.values(), r.status, r.progress, name=arch.label, offload=offload, compile=compile_mode
     ):
         pipe = pipelines.load_pipeline(
-            p.architecture, paths, tokenizer_dir, dtype, vae_dtype, device, cpu_offload=offload, loras=loras
+            p.architecture, pipelines.LoadSpec(paths, tokenizer_dir, dtype, vae_dtype, device, offload, loras)
         )
     if compile_:
         pipelines.compile_denoiser(pipe, device, quant_matmul)
@@ -230,36 +236,21 @@ def _load(
 
 
 def generate(
-    p: GenerateParams,
-    on_step: Callable[[int], None],
-    cancelled: Callable[[], bool],
-    on_status: schemas.OnStatus | None = None,
-    on_total_steps: Callable[[int], None] | None = None,
-    on_preview: Callable[[str], None] | None = None,
-    on_progress: Callable[[float | None], None] | None = None,
+    p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings
 ) -> tuple[Image.Image, dict[str, Any]]:
     """Return (image, resolved_meta). Blocking; call it from a thread."""
-    s = settings.load()
     # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device.
     # Load in inference mode too: matmul folds strided inputs differently for weights that require grad, so weights
     # made outside it (offload off) gave other images than offload's onloaded copies
     with torch.accelerator.device_index(_device_index(s)), torch.inference_mode():
-        return _generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress, s=s)
+        return _generate(p, r, s)
 
 
 def _generate(
-    p: GenerateParams,
-    on_step: Callable[[int], None],
-    cancelled: Callable[[], bool],
-    on_status: schemas.OnStatus | None,
-    on_total_steps: Callable[[int], None] | None,
-    on_preview: Callable[[str], None] | None,
-    on_progress: Callable[[float | None], None] | None,
-    *,
-    s: settings.SystemSettings | None = None,
+    p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings
 ) -> tuple[Image.Image, dict[str, Any]]:
-    s = settings.load() if s is None else s
-    pipe = _load(p, on_status=on_status, cancelled=cancelled, on_progress=on_progress, s=s)
+    pipe = _load(p, r, s)
+    cancelled = r.cancelled
     if cancelled():
         raise InterruptedError("cancelled")
     device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
@@ -267,9 +258,9 @@ def _generate(
         pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:
         pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
-    decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), on_status) if on_preview else None
+    decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), r.status)
 
-    previews = ThreadPoolExecutor(1, "preview") if decode is not None and on_preview is not None else None
+    previews = ThreadPoolExecutor(1, "preview") if decode is not None else None
     pending: list[Future] = []
 
     def publish(image: torch.Tensor, decoded: torch.Event) -> None:
@@ -281,7 +272,7 @@ def _generate(
                 # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
                 with pipelines.runtime.side_stream(image.device):
                     image = image.cpu()
-            on_preview(preview.to_data_url(image))  # type: ignore[misc]
+            r.preview(preview.to_data_url(image))
         except Exception:  # a broken preview must never fail the generation itself
             log.exception("preview failed")
 
@@ -302,14 +293,14 @@ def _generate(
     try:
         with (
             _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
-            _compile_and_tuning_status(on_status, cancelled) if on_status else contextlib.nullcontext(),
+            _compile_and_tuning_status(r.status, cancelled),
         ):
             return pipe.generate(
                 p,
-                on_step,
+                r.step,
                 cancelled,
-                on_status=on_status,
-                on_total_steps=on_total_steps,
+                on_status=r.status,
+                on_total_steps=r.total_steps,
                 on_latents=on_latents,
                 rng_device="cpu" if s.cpu_rng else device,
             )

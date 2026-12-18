@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -16,6 +15,7 @@ from PIL import Image
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
 
 from .. import schemas
+from ..models import GenerateParams
 from . import loading, lora, quant, runtime
 from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
@@ -114,7 +114,7 @@ class Krea2Runner:
 
     def generate(
         self,
-        p: Any,
+        p: GenerateParams,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
         on_status: schemas.OnStatus | None = None,
@@ -159,20 +159,12 @@ class Krea2Runner:
         return image, {}
 
 
-def load(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
-) -> Krea2Runner:
+def load(spec: loading.LoadSpec) -> Krea2Runner:
     """Load Krea 2 (Raw or Turbo, same architecture) component safetensors into a Krea2Runner."""
-    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    raw_sd = loading.load_safetensors(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer = loading.instantiate_and_load(
-        Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), dtype, "Krea 2 Transformer"
+        Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), spec.dtype, "Krea 2 Transformer"
     )
     del raw_sd
 
@@ -180,22 +172,24 @@ def load(
     text_encoder = loading.instantiate_and_load(
         lambda: Qwen3VLTextModel(Qwen3VLTextConfig(**_TEXT_ENCODER_CONFIG)),
         lambda m: loading.adapt_llm_text_encoder_state_dict(
-            loading.load_safetensors(paths["text_encoder"]), set(m.state_dict())
+            loading.load_safetensors(spec.paths["text_encoder"]), set(m.state_dict())
         ),
-        dtype,
+        spec.dtype,
         "Krea 2 Qwen3-VL Text Encoder",
     )
 
-    vae = loading.load_qwen_image_vae(paths["vae"], vae_dtype, "Krea 2 VAE")
+    vae = loading.load_qwen_image_vae(spec.paths["vae"], spec.vae_dtype, "Krea 2 VAE")
 
     pipe = Krea2Pipeline(
         scheduler=FlowMatchEulerDiscreteScheduler(),
         vae=vae,
         text_encoder=text_encoder,
-        tokenizer=loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder"),
+        tokenizer=loading.load_qwen_tokenizer(spec.tokenizer_dir / "text_encoder"),
         transformer=transformer,
     )
-    offload_mod.move_and_load_loras(pipe, device, offload, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
-    streamed = transformer.transformer_blocks if offload in ("group", "sequential") else ()
-    offload_mod.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
-    return Krea2Runner(pipe, device)
+    offload_mod.move_and_load_loras(
+        pipe, spec.device, spec.offload, spec.loras, lambda sd: adapt_lora_state_dict(sd, module_paths)
+    )
+    streamed = transformer.transformer_blocks if spec.offload in ("group", "sequential") else ()
+    offload_mod.apply_diffusion_pipeline_offload(pipe, spec.device, spec.offload, streamed)
+    return Krea2Runner(pipe, spec.device)

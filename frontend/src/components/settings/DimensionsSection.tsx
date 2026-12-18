@@ -13,6 +13,8 @@ import {
   clampDimension,
   lockedDimensionBounds,
   matchesSizePreset,
+  MAX_DIM,
+  MIN_DIM,
   resolveAspectRatio,
   scaleLockedDimensions,
   type GenerationSettings,
@@ -192,8 +194,8 @@ export function DimensionsSection({
             </Label>
             <NumberField
               id={`${id}-width`}
-              min={dimBounds?.minWidth ?? 256}
-              max={dimBounds?.maxWidth ?? 2048}
+              min={dimBounds?.minWidth ?? MIN_DIM}
+              max={dimBounds?.maxWidth ?? MAX_DIM}
               step={dimMultiple}
               largeStep={64}
               snapOnStep
@@ -225,8 +227,8 @@ export function DimensionsSection({
             </Label>
             <NumberField
               id={`${id}-height`}
-              min={dimBounds?.minHeight ?? 256}
-              max={dimBounds?.maxHeight ?? 2048}
+              min={dimBounds?.minHeight ?? MIN_DIM}
+              max={dimBounds?.maxHeight ?? MAX_DIM}
               step={dimMultiple}
               largeStep={64}
               snapOnStep

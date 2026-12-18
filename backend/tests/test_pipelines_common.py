@@ -317,7 +317,7 @@ def test_stream_blocks_keeps_the_cpu_at_most_two_blocks_ahead(prefetch: bool) ->
 def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph() -> None:
     from better_diffusion_ui import engine
 
-    if not engine._triton_available():
+    if not engine._triton_available(settings.load()):
         pytest.skip("needs a working Triton installation")
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)

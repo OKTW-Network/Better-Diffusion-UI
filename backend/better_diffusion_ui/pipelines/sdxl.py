@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -49,6 +48,7 @@ from transformers import (
 )
 
 from .. import architectures, prompt_syntax, schemas, settings
+from ..models import GenerateParams
 from . import loading, lora, runtime
 from . import offload as offload_mod
 from .schedulers import (
@@ -584,7 +584,7 @@ class SDXLRunner:
 
     def generate(
         self,
-        p: Any,
+        p: GenerateParams,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
         on_status: schemas.OnStatus | None = None,
@@ -668,8 +668,7 @@ class SDXLRunner:
             pacer.flush()
         except BaseException:
             pacer.close()
-            if hasattr(self.pipe, "maybe_free_model_hooks"):
-                self.pipe.maybe_free_model_hooks()
+            self.pipe.maybe_free_model_hooks()
             raise
         return image, {"prediction": actual_prediction}
 
@@ -679,13 +678,11 @@ def _build_pipeline(
     text_encoder: CLIPTextModel,
     text_encoder_2: CLIPTextModelWithProjection,
     vae: AutoencoderKL,
-    tokenizer_dir: Path,
-    device: str,
-    offload: schemas.CpuOffloadMode,
+    spec: loading.LoadSpec,
     v_pred: bool,
-    loras: list[tuple[Path, float | None]],
 ) -> SDXLRunner:
-    te_tokenizer_dir = str(tokenizer_dir / "text_encoder")
+    device, offload = spec.device, spec.offload
+    te_tokenizer_dir = str(spec.tokenizer_dir / "text_encoder")
     _wrap_vae_decode_cast(vae)
     pipe = StableDiffusionXLPipeline(
         vae=vae,
@@ -699,7 +696,7 @@ def _build_pipeline(
         unet=unet,
         scheduler=_make_scheduler(architectures.DEFAULT_SDXL_SAMPLER),
     )
-    offload_mod.move_and_load_loras(pipe, device, offload, loras)
+    offload_mod.move_and_load_loras(pipe, device, offload, spec.loras)
     cross_attns = _optimize_unet(unet)
     # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so each resnet and transformer block
     # (at most ~100 MB) is streamed and the rest is left to per-layer offload
@@ -715,39 +712,25 @@ def _build_pipeline(
     return SDXLRunner(pipe, device, v_pred, cross_attns=cross_attns if offload == "off" else ())
 
 
-def load(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
-) -> SDXLRunner:
+def load(spec: loading.LoadSpec) -> SDXLRunner:
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
+    paths = spec.paths
     ckpt = loading.load_safetensors(paths["checkpoint"])
-    model_dtype = _denoiser_dtype(ckpt, dtype)
+    model_dtype = _denoiser_dtype(ckpt, spec.dtype)
     v_pred = "v_pred" in ckpt  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
     unet = _load_unet(ckpt, model_dtype)
     clip_l = _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype)
     clip_g = _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype)
-    vae = _load_vae(loading.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, vae_dtype)
+    vae = _load_vae(loading.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, spec.vae_dtype)
     del ckpt  # its unused and dtype-cast weights would otherwise stay in RAM through offload
-    return _build_pipeline(unet, clip_l, clip_g, vae, tokenizer_dir, device, offload, v_pred, loras)
+    return _build_pipeline(unet, clip_l, clip_g, vae, spec, v_pred)
 
 
-def load_split(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
-) -> SDXLRunner:
+def load_split(spec: loading.LoadSpec) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
+    paths = spec.paths
     unet_sd = loading.load_safetensors(paths["diffusion_model"])
-    model_dtype = _denoiser_dtype(unet_sd, dtype)
+    model_dtype = _denoiser_dtype(unet_sd, spec.dtype)
     v_pred = "v_pred" in unet_sd
     unet = _load_unet(unet_sd, model_dtype)
     del unet_sd
@@ -755,10 +738,7 @@ def load_split(
         unet,
         _load_clip_l(loading.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
         _load_clip_g(loading.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(loading.load_safetensors(paths["vae"]), vae_dtype),
-        tokenizer_dir,
-        device,
-        offload,
+        _load_vae(loading.load_safetensors(paths["vae"]), spec.vae_dtype),
+        spec,
         v_pred,
-        loras,
     )

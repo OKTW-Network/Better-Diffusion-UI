@@ -48,7 +48,8 @@ _closed = False
 # last message per job id: state without preview, and the preview it carried (`_UNSENT` until the first message)
 _UNSENT = object()
 _job_state: dict[str, tuple[dict, str | None]] = {}
-_finished: set[str] = set()  # ids whose final state went out
+# ids whose final state went out. shortcut: never pruned, like jobs.jobs; prune both together if that grows too large
+_finished: set[str] = set()
 _downloads: list[dict] = []
 _downloads_at = 0.0
 
@@ -79,7 +80,7 @@ def post(kind: str, **fields: object) -> None:
 
 
 def invalidate(*keys: str) -> None:
-    """Tell clients to refetch these query keys."""
+    """Tell clients to refetch these query keys of frontend/src/api/queryKeys.ts."""
     post("invalidate", keys=list(keys))
 
 
@@ -128,26 +129,25 @@ def _send_jobs() -> None:
             _job_state.pop(job.id, None)
 
 
-def _download_messages(now: float) -> list[dict]:
+def _download_message(now: float) -> dict | None:
     global _downloads, _downloads_at
     if now - _downloads_at < DOWNLOAD_INTERVAL:
-        return []
+        return None
     _downloads_at = now
     current = [d.model_dump(mode="json") for d in civitai_downloads.downloads.values()]
     if current == _downloads:
-        return []
+        return None
     was_done = {d["id"] for d in _downloads if d["status"] == "done"}
     _downloads = current
-    out: list[dict] = [{"type": "downloads", "downloads": current}]
     if any(d["status"] == "done" and d["id"] not in was_done for d in current):
-        out.append({"type": "invalidate", "keys": ["models", "model-library"]})
-    return out
+        invalidate("models", "model-library")  # tick sends posted messages after this downloads message
+    return {"type": "downloads", "downloads": current}
 
 
 def tick(now: float | None = None) -> None:
     """Send what changed since the last tick; runs on the event loop."""
     _send_jobs()
-    for msg in _download_messages(time.monotonic() if now is None else now):
+    if (msg := _download_message(time.monotonic() if now is None else now)) is not None:
         _send(_encode(msg))
     while _posted:
         _send(_posted.popleft())

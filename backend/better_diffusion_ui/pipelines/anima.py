@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +20,7 @@ from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
 from .. import architectures, prompt_syntax, schemas
+from ..models import GenerateParams
 from . import loading, lora, runtime
 from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
@@ -246,7 +246,7 @@ class AnimaRunner:
 
     def generate(
         self,
-        p: Any,
+        p: GenerateParams,
         on_step: Callable[[int], None],
         cancelled: Callable[[], bool],
         on_status: schemas.OnStatus | None = None,
@@ -298,17 +298,9 @@ class AnimaRunner:
         return images[0], {}
 
 
-def load(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
-) -> AnimaRunner:
+def load(spec: loading.LoadSpec) -> AnimaRunner:
     """Load Anima component safetensors into an AnimaRunner."""
-    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    raw_sd = loading.load_safetensors(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer_sd, conditioner_sd = split_diffusion_state_dict(raw_sd)
     del raw_sd
@@ -316,33 +308,25 @@ def load(
     transformer = loading.instantiate_and_load(
         lambda: CosmosTransformer3DModel(**TRANSFORMER_CONFIG, num_layers=num_layers),
         transformer_sd,
-        dtype,
+        spec.dtype,
         "Anima Transformer",
     )
     text_conditioner = loading.instantiate_and_load(
         AnimaTextConditioner,
         conditioner_sd,
-        dtype,
+        spec.dtype,
         "Anima Text Conditioner",
     )
     del transformer_sd, conditioner_sd
-    pipe, hooks = build_pipe(
-        paths, tokenizer_dir, dtype, vae_dtype, device, offload, loras, module_paths, transformer, text_conditioner
-    )
+    pipe, hooks = build_pipe(spec, module_paths, transformer, text_conditioner)
     t5_step = T5WeightsStep()
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = t5_step
-    return AnimaRunner(pipe, device, offload_hooks=hooks, t5_step=t5_step)
+    return AnimaRunner(pipe, spec.device, offload_hooks=hooks, t5_step=t5_step)
 
 
 def build_pipe(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
+    spec: loading.LoadSpec,
     module_paths: list[str],
     transformer: torch.nn.Module,
     text_conditioner: torch.nn.Module,
@@ -351,16 +335,16 @@ def build_pipe(
     """Load the shared Anima components around a transformer and text conditioner, then apply LoRAs and offload."""
     text_encoder = loading.instantiate_and_load(
         lambda: Qwen3Model(Qwen3Config(**_TEXT_ENCODER_CONFIG)),
-        adapt_qwen3_state_dict(loading.load_safetensors(paths["text_encoder"])),
-        dtype,
+        adapt_qwen3_state_dict(loading.load_safetensors(spec.paths["text_encoder"])),
+        spec.dtype,
         "Anima Qwen3 Text Encoder",
     )
 
-    vae = loading.load_qwen_image_vae(paths["vae"], vae_dtype, "Anima VAE")
+    vae = loading.load_qwen_image_vae(spec.paths["vae"], spec.vae_dtype, "Anima VAE")
 
-    tokenizer = loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder")
+    tokenizer = loading.load_qwen_tokenizer(spec.tokenizer_dir / "text_encoder")
     t5_tokenizer = T5TokenizerFast.from_pretrained(
-        str(tokenizer_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
+        str(spec.tokenizer_dir / "text_encoder" / "t5_tokenizer"), local_files_only=True
     )
     scheduler = make_shifted_flow_scheduler("Euler", "Simple", architectures.ARCHITECTURES["anima"].defaults.shift)
 
@@ -377,5 +361,7 @@ def build_pipe(
         scheduler=scheduler,
     )
     disable_progress_bars(pipe)
-    offload_mod.move_and_load_loras(pipe, device, offload, loras, lambda sd: adapt_lora_state_dict(sd, module_paths))
-    return pipe, _apply_offload(pipe, device, offload, extra)
+    offload_mod.move_and_load_loras(
+        pipe, spec.device, spec.offload, spec.loras, lambda sd: adapt_lora_state_dict(sd, module_paths)
+    )
+    return pipe, _apply_offload(pipe, spec.device, spec.offload, extra)

@@ -35,6 +35,14 @@ from better_diffusion_ui.pipelines import anima, moss_image, offload, runtime, s
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
 
 
+def _reporter(**overrides) -> SimpleNamespace:
+    def noop(*_a, **_k) -> None:
+        pass
+
+    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "preview"), noop)
+    return SimpleNamespace(**(methods | {"cancelled": lambda: False} | overrides))
+
+
 @pytest.mark.parametrize(
     ("xpu", "hip", "cuda", "expected"),
     [(None, None, "13.2", "nvidia"), ("20250101", None, None, "intel"), (None, "10.2", None, "amd")],
@@ -68,9 +76,7 @@ def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected
     # an APU with lots of shared memory enumerates first; a stale index (GPU removed) falls back to auto
     found = [gpu(0, 64 << 30, True), gpu(1, 16 << 30, False), gpu(2, 8 << 30, False)]
     monkeypatch.setattr(engine, "gpus", lambda: found)
-    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(device_index=wanted))
-
-    assert engine._device_index() == expected
+    assert engine._device_index(settings.SystemSettings(device_index=wanted)) == expected
 
 
 @pytest.mark.parametrize(
@@ -365,9 +371,9 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
 
     dtypes: list[tuple[torch.dtype, torch.dtype]] = []
 
-    def fake_load_pipeline(arch, _paths, _cfg, dtype, vae_dtype, _device, cpu_offload="off", loras=None):
-        loads.append((arch, cpu_offload))
-        dtypes.append((dtype, vae_dtype))
+    def fake_load_pipeline(arch, spec):
+        loads.append((arch, spec.offload))
+        dtypes.append((spec.dtype, spec.vae_dtype))
         return object()
 
     monkeypatch.setattr(pipelines, "load_pipeline", fake_load_pipeline)
@@ -378,9 +384,12 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
         prompt="cat",
     )
 
+    def load(p):
+        return engine._load(p, _reporter(), settings.load())
+
     settings.save(settings.SystemSettings(cpu_offload="off"))
-    first = engine._load(params)
-    second = engine._load(params)
+    first = load(params)
+    second = load(params)
     assert second is first
     assert loads == [("sdxl", "off")]
 
@@ -388,42 +397,42 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     lora_dir.mkdir(parents=True)
     (lora_dir / "style.safetensors").write_bytes(b"ok")
     with_lora = params.model_copy(update={"loras": [schemas.LoraRef(file="style.safetensors", weight=0.5)]})
-    lora_pipe = engine._load(with_lora)
+    lora_pipe = load(with_lora)
     assert lora_pipe is not first and len(loads) == 2  # a new LoRA file reloads
     stronger = params.model_copy(update={"loras": [schemas.LoraRef(file="style.safetensors", weight=1.5)]})
-    assert engine._load(stronger) is lora_pipe and len(loads) == 2  # a strength change does not
+    assert load(stronger) is lora_pipe and len(loads) == 2  # a strength change does not
     loads.pop()
 
     settings.save(settings.SystemSettings(compute_dtype="fp16", vae_dtype="fp32"))
-    assert engine._load(params) is not lora_pipe
+    assert load(params) is not lora_pipe
     assert dtypes[0] == (torch.bfloat16, torch.bfloat16) and dtypes[-1] == (torch.float16, torch.float32)
     loads.pop()
 
     settings.save(settings.SystemSettings(cpu_offload="model"))
-    third = engine._load(params)
+    third = load(params)
     assert third is not first
     assert loads == [("sdxl", "off"), ("sdxl", "model")]
 
     compiled: list[tuple[object, bool]] = []
     monkeypatch.setattr(pipelines, "compile_denoiser", lambda pipe, _device, qmm: compiled.append((pipe, qmm)))
     settings.save(settings.SystemSettings(cpu_offload="model", quant_matmul=True))
-    assert engine._load(params) is third  # quant matmul alone is ignored without torch.compile
+    assert load(params) is third  # quant matmul alone is ignored without torch.compile
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
-    assert engine._load(params) is third and compiled == []  # no Triton: compile settings are ignored
+    assert load(params) is third and compiled == []  # no Triton: compile settings are ignored
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: True)
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
-    fourth = engine._load(params)
+    fourth = load(params)
     assert fourth is not third
     assert compiled == [(fourth, False)]
-    assert engine._load(params) is fourth
+    assert load(params) is fourth
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
-    fifth = engine._load(params)
+    fifth = load(params)
     assert compiled == [(fourth, False), (fifth, True)]
     settings.save(
         settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True, fast_safetensors=False)
     )
-    assert engine._load(params) is not fifth  # weights already in RAM do not become file-backed
+    assert load(params) is not fifth  # weights already in RAM do not become file-backed
 
     class Denoiser(torch.nn.Module):
         def forward(self, x):
@@ -440,7 +449,7 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
     with torch._dynamo.config.patch(recompile_limit=2, fail_on_recompile_limit_hit=True):
         for qmm in (False, True, False):
             settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=qmm))
-            engine._load(params)(torch.zeros(1))
+            load(params)(torch.zeros(1))
 
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
@@ -1246,37 +1255,37 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
         job_cancel = jobs.submit(base_params.model_copy(update={"seed": 2}))
         job_err = jobs.submit(base_params.model_copy(update={"seed": 3}))
 
-        def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress):
+        def _fake_generate(p, r):
             if p.seed == 1:
-                on_status("preparing")
+                r.status("preparing")
                 assert job_ok.phase == "preparing"
-                on_progress(0.5)
+                r.progress(0.5)
                 assert job_ok.progress == 0.5
-                on_progress(1.5)
+                r.progress(1.5)
                 assert job_ok.progress == 1.0
-                on_total_steps(3)
+                r.total_steps(3)
                 assert job_ok.total_steps == 3
-                on_step(1)
+                r.step(1)
                 assert job_ok.step_rate is None
-                on_step(2)
-                on_step(3)
+                r.step(2)
+                r.step(3)
                 assert job_ok.step == 3
                 assert job_ok.step_rate > 0
-                on_step(1)
+                r.step(1)
                 assert job_ok.step_rate is None
-                on_step(3)
+                r.step(3)
                 assert job_ok.phase is None
                 assert job_ok.progress is None
-                on_preview("data:image/jpeg;base64,AA==")
+                r.preview("data:image/jpeg;base64,AA==")
                 assert job_ok.preview == "data:image/jpeg;base64,AA=="
                 return Image.new("RGB", (8, 8)), {"prediction": "v_prediction"}
             if p.seed == 2:
-                on_progress(0.4)
-                on_status("decoding")
+                r.progress(0.4)
+                r.status("decoding")
                 job_cancel.cancel = True
                 return Image.new("RGB", (8, 8)), {}
-            on_progress(0.4)
-            on_status("compiling", graphs=3)
+            r.progress(0.4)
+            r.status("compiling", graphs=3)
             assert (job_err.phase, job_err.phase_args) == ("compiling", {"graphs": 3})
             raise RuntimeError("oom")
 
@@ -1398,11 +1407,11 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
             seen["rng_device"] = rng_device
             return Image.new("RGB", (8, 8)), {}
 
-    def fake_load_pipeline(_arch, _paths, _cfg, dtype, _vae_dtype, device, **_kw):
-        seen["load_dtype"] = dtype
-        seen["load_device"] = device
+    def fake_load_pipeline(_arch, spec):
+        seen["load_dtype"] = spec.dtype
+        seen["load_device"] = spec.device
         seen["load_inference_mode"] = torch.is_inference_mode_enabled()
-        return FakeRunner(device)
+        return FakeRunner(spec.device)
 
     monkeypatch.setattr(hf_downloads, "ensure_components", fake_ensure_components)
     monkeypatch.setattr(pipelines, "load_pipeline", fake_load_pipeline)
@@ -1413,7 +1422,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     )
 
     p = engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1)
-    engine.generate(p, lambda _: None, lambda: False, on_preview=lambda _: None)
+    engine.generate(p, _reporter(), settings.load())
 
     assert seen == {
         "load_dtype": torch.float16,
@@ -1483,12 +1492,8 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
 
     img, meta = engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
-        lambda _: None,
-        lambda: False,
-        None,
-        None,
-        lambda _url: None,
-        None,
+        _reporter(),
+        settings.SystemSettings(),
     )
     assert img.size == (8, 8) and meta == {}
     assert "preview failed" in caplog.text
@@ -1525,12 +1530,8 @@ def test_generate_drops_queued_preview_once_cancelled(monkeypatch):
 
     engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
-        lambda _: None,
-        lambda: cancel[0],
-        None,
-        None,
-        published.append,
-        None,
+        _reporter(cancelled=lambda: cancel[0], preview=published.append),
+        settings.SystemSettings(),
     )
     assert published == []
 
@@ -1567,12 +1568,8 @@ def test_preview_publishes_while_the_next_step_runs(monkeypatch):
 
     engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
-        lambda _: None,
-        lambda: False,
-        None,
-        None,
-        lambda _url: published.set(),
-        None,
+        _reporter(preview=lambda _url: published.set()),
+        settings.SystemSettings(),
     )
     assert in_time == [True]
 
@@ -1677,7 +1674,7 @@ def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch, tmp_path):
     unet = torch.nn.Module()
     unet.config = SimpleNamespace(sample_size=16)
     unet.dtype = torch.bfloat16
-    runner = sdxl._build_pipeline(unet, None, None, vae, tmp_path, "cpu", "off", False, [])
+    runner = sdxl._build_pipeline(unet, None, None, vae, pipelines.LoadSpec({}, tmp_path, None, None, "cpu"), False)
     for dtype in (torch.bfloat16, torch.float32):  # diffusers upcasts an fp16 VAE after it is wrapped
         with torch.no_grad():
             out = runner.pipe.vae.to(dtype).decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]

@@ -17,6 +17,8 @@ import {
   availableSchedules,
   clampSeed,
   countChangedOptions,
+  MAX_CFG,
+  MAX_STEPS,
   type GenerationSettings,
 } from '@/lib/generation'
 import { cn, highlightClass } from '@/lib/utils'
@@ -147,7 +149,7 @@ export function SamplingSection({
         label={t('steps')}
         value={params.steps}
         min={1}
-        max={150}
+        max={MAX_STEPS}
         step={1}
         sliderMax={80}
         className={highlightClass(highlightedField, 'steps')}
@@ -159,7 +161,7 @@ export function SamplingSection({
         label={t('cfgScale')}
         value={params.cfg}
         min={0}
-        max={30}
+        max={MAX_CFG}
         step={0.5}
         sliderMax={20}
         className={highlightClass(highlightedField, 'cfg')}

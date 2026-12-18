@@ -367,6 +367,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler="ER SDE",
         schedulers=SHIFTED_FLOW_SAMPLERS,
         defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
+        negative_guides_below_one=True,
     ),
     "anima_3_8b": ArchitectureInfo(
         id="anima_3_8b",
@@ -386,6 +387,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler="RES Multistep",
         schedulers=ANIMA_3_8B_SAMPLERS,
         defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
+        negative_guides_below_one=True,
     ),
     "moss_image": ArchitectureInfo(
         id="moss_image",
@@ -412,6 +414,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             skip_layer_stop=1.0,
         ),
         dit_layers=42,
+        negative_guides_below_one=True,
     ),
     **{
         arch_id: ArchitectureInfo(

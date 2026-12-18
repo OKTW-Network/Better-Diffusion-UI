@@ -52,15 +52,15 @@ def fake_child(monkeypatch):
 
 
 def _generate(prompt, events, cancelled=lambda: False):
-    return worker_process.generate(
-        GenerateParams(prompt=prompt),
-        lambda s: events.append(("step", s)),
-        cancelled,
-        lambda phase, /, **args: events.append((phase, args)),
-        lambda n: None,
-        lambda url: None,
-        lambda p: None,
+    reporter = SimpleNamespace(
+        step=lambda s: events.append(("step", s)),
+        cancelled=cancelled,
+        status=lambda phase, /, **args: events.append((phase, args)),
+        total_steps=lambda n: None,
+        preview=lambda url: None,
+        progress=lambda p: None,
     )
+    return worker_process.generate(GenerateParams(prompt=prompt), reporter)
 
 
 def test_job_runs_in_child_and_survives_a_crash(fake_child, caplog):
@@ -92,7 +92,7 @@ def test_cancel_aborts_xet_download_only_when_cancelled(monkeypatch):
     aborted = threading.Event()
     monkeypatch.setattr(_xet, "abort_xet_session", aborted.set)
 
-    def generate(p, on_step, cancelled, *callbacks):
+    def generate(p, _reporter, _settings):
         if p.prompt == "cancel":
             cancel.set()
             aborted.wait(5)
@@ -103,10 +103,10 @@ def test_cancel_aborts_xet_download_only_when_cancelled(monkeypatch):
     sent: list[tuple] = []
     cancel = threading.Event()
 
-    worker_process._run(fake_engine, GenerateParams(prompt="ok"), sent.append, cancel)
+    worker_process._run(fake_engine, GenerateParams(prompt="ok"), settings.SystemSettings(), sent.append, cancel)
     assert sent == [("done", "image", {})] and not aborted.is_set()
 
-    worker_process._run(fake_engine, GenerateParams(prompt="cancel"), sent.append, cancel)
+    worker_process._run(fake_engine, GenerateParams(prompt="cancel"), settings.SystemSettings(), sent.append, cancel)
     assert aborted.is_set() and isinstance(sent[-1][1], InterruptedError)
 
 

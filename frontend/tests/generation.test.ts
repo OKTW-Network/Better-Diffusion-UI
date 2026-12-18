@@ -13,15 +13,16 @@ import {
 } from '../src/lib/generation.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
-  for (const arch of ['sdxl', 'krea2_turbo', 'anima', 'anima_3_8b', 'moss_image'] as const) {
+  const skips = { negative_guides_below_one: false }
+  const guides = { negative_guides_below_one: true }
+  for (const arch of [skips, guides, undefined]) {
     assert.equal(ignoresNegativePrompt(arch, 1), true)
     assert.equal(ignoresNegativePrompt(arch, 1.5), false)
   }
-  assert.equal(ignoresNegativePrompt('sdxl', 0), true)
-  assert.equal(ignoresNegativePrompt('krea2_turbo', 0), true)
-  assert.equal(ignoresNegativePrompt('anima', 0), false)
-  assert.equal(ignoresNegativePrompt('anima_3_8b', 0), false)
-  assert.equal(ignoresNegativePrompt('moss_image', 0.5), false)
+  assert.equal(ignoresNegativePrompt(skips, 0), true)
+  assert.equal(ignoresNegativePrompt(undefined, 0), false)
+  assert.equal(ignoresNegativePrompt(guides, 0), false)
+  assert.equal(ignoresNegativePrompt(guides, 0.5), false)
 })
 
 describe('dimension aspect ratio locking', () => {

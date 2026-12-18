@@ -40,10 +40,11 @@ export const SAMPLING_OPTION_KEYS = [
  * crypto.randomUUID: that needs a secure context, which plain-HTTP LAN access is not. */
 export const CLIENT_ID = Math.random().toString(36).slice(2)
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function api<T>(path: string, init?: RequestInit, nullIfMissing = false): Promise<T> {
   const headers = new Headers(init?.headers)
   headers.set('X-Client-Id', CLIENT_ID)
   const res = await fetch(`/api${path}`, { ...init, headers })
+  if (nullIfMissing && res.status === 404) return null as T
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   if (res.status === 204) return undefined as T
   return res.json()
@@ -67,12 +68,7 @@ export const getDanbooruTags = () => api<TagList>('/tags/danbooru')
 export const refreshDanbooruTags = () => api<TagList>('/tags/danbooru', { method: 'POST' })
 export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })
-export const getJob = async (id: string): Promise<Job | null> => {
-  const res = await fetch(`/api/jobs/${id}`)
-  if (res.status === 404) return null
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
-  return res.json()
-}
+export const getJob = (id: string) => api<Job | null>(`/jobs/${id}`, undefined, true)
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
 export const createJob = (p: GenerateParams) => api<Job>('/jobs', jsonInit('POST', p))
 

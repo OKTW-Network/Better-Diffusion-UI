@@ -40,6 +40,17 @@ class OnStatus(Protocol):
     def __call__(self, phase: Phase, /, **args: str | int) -> None: ...
 
 
+class JobReporter(Protocol):
+    """Where a running generation reports: the Job on the server, or the pipe to it in the generation process."""
+
+    def step(self, step: int, /) -> None: ...
+    def total_steps(self, total: int, /) -> None: ...
+    def status(self, phase: Phase, /, **args: str | int) -> None: ...
+    def progress(self, fraction: float | None, /) -> None: ...
+    def preview(self, data_url: str, /) -> None: ...
+    def cancelled(self) -> bool: ...
+
+
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
 CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
@@ -137,6 +148,9 @@ class ArchitectureInfo(BaseModel):
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
     v_pred_unsupported_schedules: list[str] = Field(default_factory=list)
     dit_layers: int | None = Field(None, description="DiT block count; skip layer indices must be below it")
+    negative_guides_below_one: bool = Field(
+        False, description="CFG below 1 steers toward the negative prompt instead of ignoring it"
+    )
 
 
 class ModelsCatalog(BaseModel):

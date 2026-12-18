@@ -464,6 +464,12 @@ export interface components {
              * @description DiT block count; skip layer indices must be below it
              */
             dit_layers?: number | null;
+            /**
+             * Negative Guides Below One
+             * @description CFG below 1 steers toward the negative prompt instead of ignoring it
+             * @default false
+             */
+            negative_guides_below_one: boolean;
         };
         /** Body_set_civitai_key_api_civitai_key_put */
         Body_set_civitai_key_api_civitai_key_put: {

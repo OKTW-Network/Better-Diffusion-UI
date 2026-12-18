@@ -10,13 +10,11 @@ import {
 
 export type GenerationSettings = Omit<GenerateParams, 'prompt' | 'negative_prompt'>
 
-/** Below 1, Anima and MOSS steer toward the negative prompt; the other architectures skip it. */
 export function ignoresNegativePrompt(
-  architecture: GenerateParams['architecture'],
+  arch: Pick<ArchitectureInfo, 'negative_guides_below_one'> | undefined,
   cfg: number,
 ): boolean {
-  const guidesBelowOne = ['anima', 'anima_3_8b', 'moss_image'].includes(architecture)
-  return cfg === 1 || (cfg < 1 && !guidesBelowOne)
+  return cfg === 1 || (cfg < 1 && arch?.negative_guides_below_one === false)
 }
 
 export function availableSamplers(
@@ -46,8 +44,11 @@ export function clampSeed(digits: string): string {
   return String(n)
 }
 
-const MIN_DIM = 256
-const MAX_DIM = 2048
+// GenerateParams' bounds in backend/better_diffusion_ui/models.py; test_frontend_contract.py checks they match
+export const MIN_DIM = 256
+export const MAX_DIM = 2048
+export const MAX_STEPS = 150
+export const MAX_CFG = 30
 const MIN_RATIO = MIN_DIM / MAX_DIM
 const MAX_RATIO = MAX_DIM / MIN_DIM
 

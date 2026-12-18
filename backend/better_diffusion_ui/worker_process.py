@@ -58,11 +58,34 @@ def _child(conn, cancel, s: settings.SystemSettings) -> None:
         elif kind == "info":
             send(("info", engine.device_info(settings.load().model_copy(update={"device_index": args[0]}))))
         else:
-            settings.pin(args[1])
-            _run(engine, args[0], send, cancel)
+            settings.pin(args[1])  # for the pipeline code that reads settings deep inside loading
+            _run(engine, args[0], args[1], send, cancel)
 
 
-def _run(engine, p: models.GenerateParams, send: Callable[[tuple], None], cancel) -> None:
+class _PipeReporter:
+    """JobReporter that forwards each report to the server, which applies it to the Job."""
+
+    def __init__(self, send: Callable[[tuple], None], cancel) -> None:
+        self._send = send
+        self.cancelled = cancel.is_set
+
+    def step(self, step: int, /) -> None:
+        self._send(("step", step))
+
+    def total_steps(self, total: int, /) -> None:
+        self._send(("total_steps", total))
+
+    def status(self, phase: schemas.Phase, /, **args: str | int) -> None:
+        self._send(("status", phase, args))
+
+    def progress(self, fraction: float | None, /) -> None:
+        self._send(("progress", fraction))
+
+    def preview(self, data_url: str, /) -> None:
+        self._send(("preview", data_url))
+
+
+def _run(engine, p: models.GenerateParams, s: settings.SystemSettings, send: Callable[[tuple], None], cancel) -> None:
     from huggingface_hub.utils._xet import abort_xet_session
 
     done = threading.Event()
@@ -76,15 +99,7 @@ def _run(engine, p: models.GenerateParams, send: Callable[[tuple], None], cancel
 
     threading.Thread(target=abort_download, daemon=True).start()
     try:
-        image, meta = engine.generate(
-            p,
-            lambda s: send(("step", s)),
-            cancel.is_set,
-            lambda phase, /, **args: send(("status", phase, args)),
-            lambda n: send(("total", n)),
-            lambda url: send(("preview", url)),
-            lambda pr: send(("progress", pr)),
-        )
+        image, meta = engine.generate(p, _PipeReporter(send, cancel), s)
         send(("done", image, meta))
     except Exception as e:  # noqa: BLE001 - the server re-raises and logs it
         tb = traceback.format_exc()
@@ -164,23 +179,15 @@ def free_memory() -> None:
         _lock.release()
 
 
-def generate(
-    p: models.GenerateParams,
-    on_step: Callable[[int], None],
-    cancelled: Callable[[], bool],
-    on_status: schemas.OnStatus,
-    on_total_steps: Callable[[int], None],
-    on_preview: Callable[[str], None],
-    on_progress: Callable[[float | None], None],
-) -> tuple[Image.Image, dict[str, Any]]:
-    """Same contract as engine.generate, run in the child. Blocking; call it from a thread."""
+def generate(p: models.GenerateParams, r: schemas.JobReporter) -> tuple[Image.Image, dict[str, Any]]:
+    """engine.generate with the current settings, run in the child. Blocking; call it from a thread."""
     with _lock:
         _ready()
         _cancel.clear()
         _conn.send(("job", p, settings.load()))
-        handlers = {"step": on_step, "total": on_total_steps, "preview": on_preview, "progress": on_progress}
+        handlers = {"step": r.step, "total_steps": r.total_steps, "preview": r.preview, "progress": r.progress}
         while True:
-            if cancelled():
+            if r.cancelled():
                 _cancel.set()
             try:
                 if not _conn.poll(0.1):
@@ -195,6 +202,6 @@ def generate(
                 e.add_note(f"In the generation process:\n{tb}")
                 raise e
             if kind == "status":
-                on_status(args[0], **args[1])
+                r.status(args[0], **args[1])
             else:
                 handlers[kind](*args)

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   deleteImage,
@@ -31,21 +31,10 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { useGenerationJob } from '@/hooks/useGenerationJob'
+import { useGenerationParams } from '@/hooks/useGenerationParams'
 import { entryKey, useIdentifyAll } from '@/hooks/useModelActions'
-import {
-  archDefaults,
-  clampDimension,
-  defaultComponentForSlot,
-  ignoresNegativePrompt,
-  matchHistorySampler,
-  pickSamplingOptions,
-  removeDeletedModel,
-  resolveAspectRatio,
-  resolveSamplerForArch,
-  resolveScheduleForArch,
-  setModelComponent,
-  type GenerationSettings,
-} from '@/lib/generation'
+import { useTimedFlag } from '@/hooks/useTimedFlag'
+import { ignoresNegativePrompt, matchHistorySampler } from '@/lib/generation'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import { stripSafetensorsExt } from '@/lib/utils'
@@ -103,12 +92,24 @@ export default function App() {
 
   const isDesktop = useIsDesktop()
   const [initialSession] = useState(loadSessionState)
-  const [prompt, setPrompt] = useState(initialSession.params.prompt)
-  const [negativePrompt, setNegativePrompt] = useState(initialSession.params.negative_prompt)
-  const [genParams, setGenParams] = useState<GenerationSettings>(() => {
-    const { prompt: _p, negative_prompt: _n, ...rest } = initialSession.params
-    return rest
-  })
+  const params = useGenerationParams(initialSession, catalog.data)
+  const {
+    prompt,
+    negativePrompt,
+    genParams,
+    effectiveGenParams,
+    activeArch,
+    lockedRatio,
+    showNegative,
+    applyFields: editFields,
+    applyModel: editModel,
+    applySize: editSize,
+    applyAll: editAll,
+    applyLibraryModel: editLibraryModel,
+    forgetModel,
+    insertIntoPrompt: insertPrompt,
+    commitForSubmit,
+  } = params
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
@@ -116,11 +117,10 @@ export default function App() {
     entry: ModelEntry
     targetArch: ArchitectureInfo
   } | null>(null)
-  const [lockedRatio, setLockedRatio] = useState<number | null>(initialSession.lockedRatio)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
-  const [showNegative, setShowNegative] = useState(initialSession.showNegative)
-  const [recentlyApplied, setRecentlyApplied] = useState<string | null>(null)
-  const [recentlyAppliedModel, setRecentlyAppliedModel] = useState<string | null>(null)
+  const [applied, showApplied] = useTimedFlag<{ key: string; modelKey: string | null }>(1200)
+  const recentlyApplied = applied?.key ?? null
+  const recentlyAppliedModel = applied?.modelKey ?? null
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
   )
@@ -129,10 +129,7 @@ export default function App() {
   const [navSection, setNavSection] = useState<NavSection | null>('history')
   const [historyInspectorOpen, setHistoryInspectorOpen] = useState(true)
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false)
-  const [mobileToast, setMobileToast] = useState<string | null>(null)
-
-  const feedbackTimerRef = useRef<number | null>(null)
-  const toastTimerRef = useRef<number | null>(null)
+  const [mobileToast, showMobileToast] = useTimedFlag<string>(2000)
 
   const generation = useGenerationJob({
     initialJobId: initialSession.jobId,
@@ -176,40 +173,6 @@ export default function App() {
     })
   }, [genParams, prompt, negativePrompt, lockedRatio, promptMode, showNegative, settingsTab, darkMode, generation.activeJobId])
 
-  useEffect(() => {
-    return () => {
-      if (feedbackTimerRef.current !== null) {
-        window.clearTimeout(feedbackTimerRef.current)
-      }
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current)
-      }
-    }
-  }, [])
-
-  const activeArch = catalog.data?.architectures.find((a) => a.id === genParams.architecture)
-  const effectiveGenParams: GenerationSettings = useMemo(() => {
-    const effectiveComponents: Record<string, string> = { ...genParams.components }
-    if (catalog.data && activeArch) {
-      for (const slot of activeArch.slots) {
-        if (slot.required && !(slot.key in effectiveComponents)) {
-          const picked = defaultComponentForSlot(slot, catalog.data.files)
-          if (picked) effectiveComponents[slot.key] = picked
-        }
-      }
-    }
-    const effectiveSampler = resolveSamplerForArch(genParams.sampler, activeArch, genParams.prediction)
-    return {
-      ...genParams,
-      components: effectiveComponents,
-      sampler: effectiveSampler,
-      scheduler: resolveScheduleForArch(effectiveSampler, genParams.scheduler, activeArch, genParams.prediction),
-    }
-  }, [genParams, catalog.data, activeArch])
-
-  const set = <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) =>
-    setGenParams((p) => ({ ...p, [k]: v }))
-
   const imageList = images.data ?? EMPTY_IMAGES
   const selectedHistory = selectedHistoryId
     ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
@@ -252,31 +215,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectedHistory, pendingDeleteId, pendingArchSwitch, mobilePanel, navigateHistory])
 
-  function showMobileToast(message: string) {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current)
-    }
-    setMobileToast(message)
-    toastTimerRef.current = window.setTimeout(() => {
-      setMobileToast(null)
-      toastTimerRef.current = null
-    }, 2000)
-  }
-
   function triggerFeedback(key: string, options?: { modelKey?: string; toastField?: string }) {
     if (key !== 'prompt' && key !== 'negative_prompt') {
       setSettingsTab('generation')
     }
-    if (feedbackTimerRef.current !== null) {
-      window.clearTimeout(feedbackTimerRef.current)
-    }
-    setRecentlyApplied(key)
-    setRecentlyAppliedModel(options?.modelKey ?? null)
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setRecentlyApplied(null)
-      setRecentlyAppliedModel(null)
-      feedbackTimerRef.current = null
-    }, 1200)
+    showApplied({ key, modelKey: options?.modelKey ?? null })
     if ((mobilePanel === 'inspector' || mobilePanel === 'menu') && key !== 'all') {
       const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS]
       const field = options?.toastField ?? (label ? t(label) : key)
@@ -284,96 +227,22 @@ export default function App() {
     }
   }
 
-  function handleArchitectureChange(arch: ArchitectureInfo) {
-    const files = catalog.data?.files
-    setGenParams((p) => {
-      const nextComponents: Record<string, string> = {}
-      for (const slot of arch.slots) {
-        if (slot.required) {
-          const picked = defaultComponentForSlot(slot, files)
-          if (picked) nextComponents[slot.key] = picked
-        }
-      }
-      const loras = arch.lora_folder === activeArch?.lora_folder ? p.loras : []
-      return { ...p, ...archDefaults(arch, p), components: nextComponents, loras }
-    })
-  }
-
-  function handleComponentChange(slotKey: string, value: string) {
-    setGenParams((p) => setModelComponent(p, slotKey, value))
-  }
-
   function applyFields(patch: Partial<GenerateParams>, feedbackKey: string) {
-    const { prompt: nextPrompt, negative_prompt: nextNegative, ...rest } = patch
-    if (nextPrompt !== undefined) setPrompt(nextPrompt)
-    if (nextNegative !== undefined) {
-      setNegativePrompt(nextNegative)
-      if (nextNegative.trim()) setShowNegative(true)
-    }
-    if (Object.keys(rest).length > 0) {
-      setGenParams((p) => ({ ...p, ...rest }))
-    }
+    editFields(patch)
     triggerFeedback(feedbackKey)
   }
 
   function applyModel(m: InspectedParams) {
-    const targetArch = catalog.data?.architectures.find((a) => a.id === m.architecture)
-    if (!targetArch) return
-    setGenParams((p) => {
-      if (p.architecture !== m.architecture) {
-        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
-      }
-      const sampler = resolveSamplerForArch(p.sampler, targetArch, null)
-      return {
-        ...p,
-        architecture: m.architecture,
-        components: { ...m.components },
-        loras: m.loras ?? [],
-        prediction: null,
-        sampler,
-        scheduler: resolveScheduleForArch(sampler, p.scheduler, targetArch, null),
-      }
-    })
-    triggerFeedback('model')
+    if (editModel(m)) triggerFeedback('model')
   }
 
   function applySize(width: number, height: number) {
-    setGenParams((p) => ({ ...p, width, height }))
-    setLockedRatio((r) =>
-      r !== null && width > 0 && height > 0
-        ? resolveAspectRatio(width, height, activeArch?.dimension_multiple ?? 8)
-        : r,
-    )
+    editSize(width, height)
     triggerFeedback('size')
   }
 
   function applyAll(m: InspectedParams) {
-    const targetArch = catalog.data?.architectures.find((a) => a.id === m.architecture)
-    const sampling = matchHistorySampler(m, targetArch)
-    setGenParams((p) => ({
-      ...p,
-      architecture: m.architecture,
-      components: { ...m.components },
-      loras: m.loras ?? [],
-      width: m.width,
-      height: m.height,
-      steps: m.steps,
-      cfg: m.cfg,
-      sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch),
-      scheduler: sampling?.scheduler ?? null,
-      ...pickSamplingOptions(m),
-      seed: m.seed,
-    }))
-    setPrompt(m.prompt)
-    setNegativePrompt(m.negative_prompt)
-    setLockedRatio((r) =>
-      r !== null && m.width > 0 && m.height > 0
-        ? resolveAspectRatio(m.width, m.height, targetArch?.dimension_multiple ?? 8)
-        : r,
-    )
-    if (m.negative_prompt.trim()) {
-      setShowNegative(true)
-    }
+    editAll(m)
     triggerFeedback('all')
     if (mobilePanel === 'inspector') {
       setMobilePanel('none')
@@ -399,31 +268,8 @@ export default function App() {
       return
     }
 
-    const cleanedComponents: Record<string, string> = {}
-    for (const [k, v] of Object.entries(effectiveGenParams.components ?? {})) {
-      if (v.trim()) cleanedComponents[k] = v.trim()
-    }
-
     setSelectedHistoryId(null)
-    const mult = activeArch?.dimension_multiple ?? 8
-    const sanitizedGen: GenerationSettings = {
-      ...effectiveGenParams,
-      components: cleanedComponents,
-      width: clampDimension(genParams.width, mult),
-      height: clampDimension(genParams.height, mult),
-      steps: Math.round(Math.min(150, Math.max(1, Number.isFinite(genParams.steps) ? genParams.steps : 1))),
-      cfg: Math.min(30, Math.max(0, Number.isFinite(genParams.cfg) ? genParams.cfg : 0)),
-      seed: genParams.seed == null ? null : String(genParams.seed),
-    }
-    setGenParams(sanitizedGen)
-    setPrompt(tidiedPrompt)
-    setNegativePrompt(tidiedNegative)
-    const sanitized: GenerateParams = {
-      ...sanitizedGen,
-      prompt: tidiedPrompt,
-      negative_prompt: tidiedNegative,
-    }
-    void generation.submit(sanitized)
+    void generation.submit(commitForSubmit(tidiedPrompt, tidiedNegative))
   }
 
   function toggleDarkMode() {
@@ -444,20 +290,7 @@ export default function App() {
   }
 
   function commitLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
-    if (arch.id !== genParams.architecture) handleArchitectureChange(arch)
-    if (arch.lora_folder === e.folder) {
-      const lora = { file: e.name, weight: e.meta.preferred_weight ?? 1 }
-      setGenParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
-    } else {
-      const slot = arch.slots.find((s) => s.folder === e.folder)
-      const defaultPrompt = (e.meta.default_prompt || e.meta.trigger_words?.join(', ') || '').trim()
-      if (slot) {
-        setGenParams((p) => setModelComponent(p, slot.key, e.name))
-      }
-      if (defaultPrompt) {
-        setPrompt((cur) => (cur.trim() ? cur : defaultPrompt))
-      }
-    }
+    editLibraryModel(e, arch)
     triggerFeedback('model', {
       modelKey: entryKey(e),
       toastField: stripSafetensorsExt(e.name),
@@ -490,17 +323,11 @@ export default function App() {
         : prev,
     )
     setPendingArchSwitch((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
-    setGenParams((p) => {
-      const arch = catalog.data?.architectures.find((a) => a.id === p.architecture)
-      return arch ? removeDeletedModel(p, arch, e.folder, e.name, catalog.data?.files) : p
-    })
+    forgetModel(e)
   }
 
   function insertIntoPrompt(text: string) {
-    setPrompt((cur) => {
-      const base = cur.replace(/[\s,]+$/, '')
-      return base ? `${base}, ${text}` : text
-    })
+    insertPrompt(text)
     triggerFeedback('prompt')
   }
 
@@ -519,8 +346,6 @@ export default function App() {
       </Suspense>
     ) : null
 
-  const handleSizeChange = (width: number, height: number) =>
-    setGenParams((p) => ({ ...p, width, height }))
   const handleRefreshModels = () => void refetchModels()
 
   const navSidebar = (
@@ -544,15 +369,15 @@ export default function App() {
   const settingsSidebar = (
     <SettingsSidebar
       params={effectiveGenParams}
-      onChange={set}
-      onSizeChange={handleSizeChange}
+      onChange={params.set}
+      onSizeChange={params.setSize}
       lockedRatio={lockedRatio}
-      onLockedRatioChange={setLockedRatio}
+      onLockedRatioChange={params.setLockedRatio}
       catalog={catalog.data}
       onRefreshModels={handleRefreshModels}
       isRefreshingModels={catalog.isFetching}
-      onArchitectureChange={handleArchitectureChange}
-      onComponentChange={handleComponentChange}
+      onArchitectureChange={params.changeArchitecture}
+      onComponentChange={params.setComponent}
       deviceInfo={health.data}
       serverOffline={generation.connectionStatus === 'offline'}
       highlightedField={recentlyApplied}
@@ -617,20 +442,20 @@ export default function App() {
         promptBarProps={{
           prompt,
           negativePrompt,
-          onPromptChange: setPrompt,
-          onNegativePromptChange: setNegativePrompt,
-          negativeOffReason: ignoresNegativePrompt(genParams.architecture, genParams.cfg)
+          onPromptChange: params.setPrompt,
+          onNegativePromptChange: params.setNegativePrompt,
+          negativeOffReason: ignoresNegativePrompt(activeArch, genParams.cfg)
             ? t('negativeNoEffect', { cfg: genParams.cfg })
             : null,
           a1111Prompt:
             activeArch?.defaults?.a1111_prompt == null
               ? null
               : (genParams.a1111_prompt ?? activeArch.defaults.a1111_prompt),
-          onA1111PromptChange: (on) => setGenParams((p) => ({ ...p, a1111_prompt: on })),
+          onA1111PromptChange: (on) => params.set('a1111_prompt', on),
           mode: promptMode,
           onModeChange: setPromptMode,
           showNegative,
-          onShowNegativeChange: setShowNegative,
+          onShowNegativeChange: params.setShowNegative,
           busy: generation.busy,
           progress: generation.progress,
           statusText: generation.statusText,

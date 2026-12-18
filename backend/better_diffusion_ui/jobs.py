@@ -76,6 +76,56 @@ def _progress_logger(job_id: str):
     return log_progress
 
 
+class _JobReporter:
+    """JobReporter that updates a Job from the worker thread and logs its progress."""
+
+    def __init__(self, job: Job) -> None:
+        self._job = job
+        self._log = _progress_logger(job.id)
+        self._step_t0 = 0.0
+        self._step_s0: int | None = None
+
+    def cancelled(self) -> bool:
+        return self._job.cancel
+
+    def step(self, s: int, /) -> None:
+        job = self._job
+        job.step = s
+        job.phase, job.phase_args = None, {}
+        job.progress = None
+        now = time.perf_counter()
+        # measured from the first reported step: earlier work (encoding, warm-up) would skew the rate
+        if self._step_s0 is None or s <= self._step_s0:
+            self._step_t0, self._step_s0 = now, s
+            job.step_rate = None
+        msg = f"Step {s} / {job.total_steps}"
+        if s > self._step_s0:
+            elapsed = now - self._step_t0
+            rate = job.step_rate = (s - self._step_s0) / elapsed
+            speed = f"{rate:.2f} it/s" if rate >= 1 else f"{1 / rate:.2f} s/it"
+            msg += f" ({speed}, {elapsed:.1f}s elapsed"
+            if left := (job.total_steps or s) - s:
+                msg += f", ~{left / rate:.1f}s left"
+            msg += ")"
+        if s == job.total_steps:  # bypass throttling so the total denoising time is always logged
+            log.info("Job %s: %s", job.id, msg)
+        else:
+            self._log("step", msg)
+
+    def total_steps(self, total: int, /) -> None:
+        self._job.total_steps = total
+
+    def status(self, phase: schemas.Phase, /, **args: str | int) -> None:
+        self._job.phase, self._job.phase_args = phase, args
+        self._log(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
+
+    def progress(self, fraction: float | None, /) -> None:
+        self._job.progress = None if fraction is None else min(1.0, max(0.0, fraction))
+
+    def preview(self, data_url: str, /) -> None:
+        self._job.preview = data_url
+
+
 async def worker() -> None:
     while True:
         await _run_job(await _queue.get())
@@ -98,64 +148,16 @@ async def _run_job(job: Job) -> None:
         p.steps,
         p.seed,
     )
-    log_progress = _progress_logger(job.id)
     start = time.perf_counter()
-    step_t0, step_s0 = 0.0, None
-
-    def on_step(s: int) -> None:
-        nonlocal step_t0, step_s0
-        job.step = s
-        job.phase, job.phase_args = None, {}
-        job.progress = None
-        now = time.perf_counter()
-        # measured from the first reported step: earlier work (encoding, warm-up) would skew the rate
-        if step_s0 is None or s <= step_s0:
-            step_t0, step_s0 = now, s
-            job.step_rate = None
-        msg = f"Step {s} / {job.total_steps}"
-        if s > step_s0:
-            elapsed = now - step_t0
-            rate = job.step_rate = (s - step_s0) / elapsed
-            speed = f"{rate:.2f} it/s" if rate >= 1 else f"{1 / rate:.2f} s/it"
-            msg += f" ({speed}, {elapsed:.1f}s elapsed"
-            if left := (job.total_steps or s) - s:
-                msg += f", ~{left / rate:.1f}s left"
-            msg += ")"
-        if s == job.total_steps:  # bypass throttling so the total denoising time is always logged
-            log.info("Job %s: %s", job.id, msg)
-        else:
-            log_progress("step", msg)
-
-    def on_total_steps(total: int) -> None:
-        job.total_steps = total
-
-    def on_status(phase: schemas.Phase, /, **args: str | int) -> None:
-        job.phase, job.phase_args = phase, args
-        log_progress(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
-
-    def on_preview(url: str) -> None:
-        job.preview = url
-
-    def on_progress(p: float | None) -> None:
-        job.progress = None if p is None else min(1.0, max(0.0, p))
-
+    reporter = _JobReporter(job)
     try:
-        image, meta = await asyncio.to_thread(
-            worker_process.generate,
-            job.params,
-            on_step,
-            lambda: job.cancel,
-            on_status,
-            on_total_steps,
-            on_preview,
-            on_progress,
-        )
+        image, meta = await asyncio.to_thread(worker_process.generate, job.params, reporter)
         if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
             job.phase, job.phase_args = None, {}
             job.progress = None
             job.status = "cancelled"
             return
-        on_status("saving")
+        reporter.status("saving")
         fields = (
             job.params.model_dump()
             | meta

@@ -8,6 +8,7 @@ from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,19 @@ from .. import models, schemas, settings
 from . import quant
 
 log = logging.getLogger(__name__)
+
+
+@dataclass
+class LoadSpec:
+    """What every architecture loader gets: resolved files, precision, device and offload, and LoRAs."""
+
+    paths: dict[str, Path]
+    tokenizer_dir: Path
+    dtype: torch.dtype
+    vae_dtype: torch.dtype
+    device: str
+    offload: schemas.CpuOffloadMode = "off"
+    loras: list[tuple[Path, float | None]] = field(default_factory=list)  # (file, fused strength or None)
 
 
 def _merge_metadata(dst: dict[str, str], src: dict[str, str] | None) -> None:

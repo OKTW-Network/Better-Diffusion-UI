@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -22,7 +21,8 @@ from PIL import Image
 from torch import nn
 from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
-from .. import prompt_syntax, schemas
+from .. import prompt_syntax
+from ..models import GenerateParams
 from . import anima, loading, lora, quant, runtime
 
 QWEN35_LAYERS = (7, 15, 23, 31)
@@ -347,7 +347,7 @@ class Anima38BRunner(anima.AnimaRunner):
         self._semantic_cache = runtime.PromptCache()
 
     def generate(
-        self, p: Any, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
+        self, p: GenerateParams, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
     ) -> tuple[Image.Image, dict[str, Any]]:
         transformer = self.pipe.transformer
         transformer.prompts, transformer._prompt_slots = [], []
@@ -378,17 +378,9 @@ class Anima38BRunner(anima.AnimaRunner):
             transformer.prompts, transformer.semantic, transformer._prompt_slots = [], [], []
 
 
-def load(
-    paths: dict[str, Path],
-    tokenizer_dir: Path,
-    dtype: torch.dtype,
-    vae_dtype: torch.dtype,
-    device: str,
-    offload: schemas.CpuOffloadMode,
-    loras: list[tuple[Path, float | None]],
-) -> Anima38BRunner:
+def load(spec: loading.LoadSpec) -> Anima38BRunner:
     """Load Anima 3.8B component safetensors into an Anima38BRunner."""
-    raw_sd = loading.load_safetensors(paths["diffusion_model"])
+    raw_sd = loading.load_safetensors(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, anima.CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer_sd = adapt_bundle_state_dict(raw_sd)
     del raw_sd
@@ -396,32 +388,22 @@ def load(
     transformer = loading.instantiate_and_load(
         lambda: Anima38BTransformer(**anima.TRANSFORMER_CONFIG, num_layers=num_layers),
         transformer_sd,
-        dtype,
+        spec.dtype,
         "Anima 3.8B Transformer",
     )
     del transformer_sd
     text_encoder_2 = loading.instantiate_and_load(
         build_qwen35_encoder,
-        adapt_qwen35_state_dict(loading.load_safetensors(paths["text_encoder_2"])),
-        dtype,
+        adapt_qwen35_state_dict(loading.load_safetensors(spec.paths["text_encoder_2"])),
+        spec.dtype,
         "Anima 3.8B Qwen3.5 Text Encoder",
     )
     pipe, hooks = anima.build_pipe(
-        paths,
-        tokenizer_dir,
-        dtype,
-        vae_dtype,
-        device,
-        offload,
-        loras,
-        module_paths,
-        transformer,
-        PromptSlot(transformer),
-        {"text_encoder_2": text_encoder_2},
+        spec, module_paths, transformer, PromptSlot(transformer), {"text_encoder_2": text_encoder_2}
     )
     t5_step = _BindSemanticStep()
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = t5_step
         core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
-    tokenizer = loading.load_qwen_tokenizer(tokenizer_dir / "text_encoder_2")
-    return Anima38BRunner(pipe, device, hooks, text_encoder_2, tokenizer, t5_step)
+    tokenizer = loading.load_qwen_tokenizer(spec.tokenizer_dir / "text_encoder_2")
+    return Anima38BRunner(pipe, spec.device, hooks, text_encoder_2, tokenizer, t5_step)
