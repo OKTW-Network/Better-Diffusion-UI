@@ -27,7 +27,7 @@ os.environ.setdefault("CUDA_SCALE_LAUNCH_QUEUES", "4x")
 # iterations, 30 ms) make the first image too slow
 os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_WARMUP_ITERATIONS", "1")
 os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_ITERATIONS", "10")
-os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_DURATION_MS", "10")
+os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_DURATION_MS", "30")
 # Under WSL2, Intel's driver caps each allocation at 1 GiB, below MOSS-Image's 1.9 GiB text embedding, so it runs out of
 # memory in every offload mode; use the 4 GiB limit Windows has. The driver ignores the override without the first key.
 if os.path.exists("/dev/dxg"):
