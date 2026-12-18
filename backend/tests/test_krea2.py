@@ -106,21 +106,27 @@ def test_lora_bias_on_a_layer_without_lora_weights_is_rejected(tmp_path) -> None
 def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
     branches: list[torch.Tensor] = []
+    encode_calls = 0
     forward = pipe.transformer.forward
     pipe.transformer.forward = lambda **kw: branches.append(kw["encoder_hidden_states"]) or forward(**kw)
+
+    def fake_encode(prompt, max_len, device):
+        nonlocal encode_calls
+        encode_calls += 1
+        return (
+            torch.full((1, 5, 3, 16), float(prompt not in ("cat", ["cat"]))),
+            torch.ones(1, 5, dtype=torch.bool),
+        )
+
     # the negative prompt's states are ones, so a nonzero branch is the CFG one
-    pipe.get_text_hidden_states = lambda prompt, max_len, device: (
-        torch.full((1, 5, 3, 16), float(prompt not in ("cat", ["cat"]))),
-        torch.ones(1, 5, dtype=torch.bool),
-    )
+    pipe.get_text_hidden_states = fake_encode
     params = engine.GenerateParams(
         architecture=arch, prompt="cat", width=512, height=256, steps=3, cfg=cfg, sampler=sampler, seed=1
     )
     previews: list[torch.Tensor] = []
+    runner = krea2.Krea2Runner(pipe, "cpu")
 
-    image, _ = krea2.Krea2Runner(pipe, "cpu").generate(
-        params, on_step=lambda _: None, cancelled=lambda: False, on_latents=previews.append
-    )
+    image, _ = runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_latents=previews.append)
 
     assert image.size == (512, 256)
     assert [p.shape for p in previews] == [(1, 16, 1, 32, 64)] * 3  # unpacked for the Qwen-Image preview decoder
@@ -129,32 +135,6 @@ def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     assert len(branches) == (6 if cfg > 1 else 3)
     assert any(b.any() for b in branches) == (cfg > 1)
 
-
-def test_krea2_runner_wires_prompt_cache() -> None:
-    pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
-    encoded: list[str] = []
-
-    def fake_encode(prompt, max_len, device):
-        key = prompt if isinstance(prompt, str) else prompt[0]
-        encoded.append(key)
-        return torch.full((1, 5, 3, 16), float(len(key))), torch.ones(1, 5, dtype=torch.bool)
-
-    pipe.get_text_hidden_states = fake_encode
-    runner = krea2.Krea2Runner(pipe, "cpu")
-    params = engine.GenerateParams(
-        architecture="krea2", prompt="cat", negative_prompt="blurry", width=256, height=256, steps=1, cfg=5.5, seed=1
-    )
-
-    statuses: list[str] = []
-    runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_status=statuses.append)
-    assert encoded == ["cat", "blurry"] and "encoding_prompt" in statuses
-
-    encoded.clear()
-    statuses.clear()
-    runner.generate(
-        params.model_copy(update={"seed": 2}),
-        on_step=lambda _: None,
-        cancelled=lambda: False,
-        on_status=statuses.append,
-    )
-    assert encoded == [] and "encoding_prompt" not in statuses
+    calls_after_first = encode_calls
+    runner.generate(params.model_copy(update={"seed": 2}), on_step=lambda _: None, cancelled=lambda: False)
+    assert encode_calls == calls_after_first

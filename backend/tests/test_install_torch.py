@@ -212,17 +212,13 @@ def test_select_backend_explicit_overrides(monkeypatch):
 
 
 def test_main_ignores_unknown_args(monkeypatch):
-    seen: list[str] = []
-
-    def fake_select(choice: str):
-        seen.append(choice)
-        return ("intel", [])
-
-    monkeypatch.setattr(install_torch, "select_backend", fake_select)
-    monkeypatch.setattr(install_torch, "run", lambda *args: None)
+    cmds: list[tuple] = []
+    monkeypatch.setattr(install_torch, "detect_intel", list)
+    monkeypatch.setattr(install_torch, "run", lambda *args: cmds.append(args))
 
     install_torch.main(["--host", "0.0.0.0", "--gpu", "intel", "--port", "9000"])
-    assert seen == ["intel"]
+    assert len(cmds) == 3
+    assert install_torch.INTEL_INDEX in cmds[1]
 
 
 @pytest.mark.parametrize("vendor, targets", [("nvidia", []), ("amd", ["gfx1201"]), ("intel", [])])

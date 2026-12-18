@@ -42,3 +42,9 @@ override-dependencies = ["torch; sys_platform == 'never'"]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    "ignore:.*__array__:DeprecationWarning:diffusers\\.",
+    "ignore:__array_wrap__:DeprecationWarning:(diffusers|numpy)\\.",
+]

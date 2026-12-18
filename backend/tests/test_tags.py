@@ -1,5 +1,7 @@
 import io
+import json
 import urllib.error
+import urllib.parse
 
 import pytest
 
@@ -30,11 +32,12 @@ def test_danbooru_reads_cache_until_refresh(tmp_path, monkeypatch):
     monkeypatch.setattr(tags, "DANBOORU_PATH", tmp_path / "danbooru.json")
     calls = []
 
-    def fake_page(page):
+    def fake_urlopen(req, timeout):
+        page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)["page"][0])
         calls.append(page)
-        return [{"name": f"tag_{len(calls)}", "category": 0, "post_count": 5}]
+        return io.BytesIO(json.dumps([{"name": f"tag_{len(calls)}", "category": 0, "post_count": 5}]).encode())
 
-    monkeypatch.setattr(tags, "_fetch_page", fake_page)
+    monkeypatch.setattr(tags.urllib.request, "urlopen", fake_urlopen)
 
     assert tags.danbooru().tags == [("tag_1", 0, 5)]
     assert tags.danbooru().tags == [("tag_1", 0, 5)]

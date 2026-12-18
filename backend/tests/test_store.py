@@ -1,4 +1,6 @@
 import io
+from datetime import datetime
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -92,10 +94,13 @@ def test_path_of_rejects_traversal():
 
 def test_delete_cleans_empty_dir_and_keeps_siblings(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    fixed = datetime(2026, 11, 26, 12, 0, 0)
+    tokens = iter(["0001", "0002"])
+    monkeypatch.setattr(store, "datetime", SimpleNamespace(now=lambda: fixed))
+    monkeypatch.setattr(store.secrets, "token_hex", lambda _n: next(tokens))
+
     first = store.save(Image.new("RGB", (8, 8)), FIELDS)
     second = store.save(Image.new("RGB", (8, 8)), FIELDS)
-    if second.id == first.id:
-        second = store.save(Image.new("RGB", (8, 8)), FIELDS)
 
     first_path = store.path_of(first.id)
     second_path = store.path_of(second.id)

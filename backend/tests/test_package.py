@@ -12,7 +12,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import package
 
 
-def _make_fake_repo(tmp_path: Path) -> tuple[Path, Path]:
+def _make_fake_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     backend = repo / "backend"
     pkg = backend / "better_diffusion_ui"

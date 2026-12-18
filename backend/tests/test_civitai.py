@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import urllib.error
+import urllib.parse
 
 import numpy as np
 import pytest
@@ -61,16 +62,17 @@ def test_search_opens_model_by_url_or_id_and_falls_back_to_text(monkeypatch):
 
     calls = []
 
-    def fake_get(path, params=None):
+    def fake_urlopen(req, timeout):
+        path = urllib.parse.urlsplit(req.full_url).path.removeprefix("/api/v1")
         calls.append(path)
         if path == "/models/123":
             versions = [{"id": 1, "baseModel": "Illustrious"}, {"id": 456, "baseModel": "Illustrious"}]
-            return {"id": 123, "name": "M", "type": "LORA", "modelVersions": versions}
+            return io.BytesIO(json.dumps({"id": 123, "name": "M", "type": "LORA", "modelVersions": versions}).encode())
         if path.startswith("/models/"):
-            return None
-        return {"items": [], "metadata": {}}
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+        return io.BytesIO(json.dumps({"items": [], "metadata": {}}).encode())
 
-    monkeypatch.setattr(civitai, "_get", fake_get)
+    monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_urlopen)
     result = civitai.search("https://civitai.com/models/123?modelVersionId=456")
     assert [v.id for v in result.items[0].versions] == [456, 1]
     assert result.items[0].is_lora is True
@@ -303,11 +305,13 @@ def test_delete_model_and_non_lora_default_prompt(model_root, monkeypatch):
         "files": [],
     }
     ckpt_hash = hashlib.sha256(b"ckpt").hexdigest().upper()
-    monkeypatch.setattr(
-        civitai,
-        "_get",
-        lambda path: ckpt_version if path == f"/model-versions/by-hash/{ckpt_hash}" else None,
-    )
+
+    def fake_urlopen(req, timeout):
+        if req.full_url.endswith(f"/model-versions/by-hash/{ckpt_hash}"):
+            return io.BytesIO(json.dumps(ckpt_version).encode())
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_urlopen)
 
     identified = client.post("/api/models/identify", params={"folder": "sdxl/checkpoint", "name": "base.safetensors"})
     assert identified.status_code == 200 and identified.json()["found"]

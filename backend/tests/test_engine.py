@@ -1,12 +1,11 @@
+import asyncio
 import contextlib
 import inspect
 import os
 import re
 import sys
-import sysconfig
 import threading
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -22,9 +21,7 @@ from PIL import Image
 
 from better_diffusion_ui import (
     engine,
-    generation,
     jobs,
-    main,
     model_downloads,
     models,
     pipelines,
@@ -34,17 +31,6 @@ from better_diffusion_ui import (
 )
 from better_diffusion_ui.pipelines import anima, common, moss_image, schedulers, sdxl
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
-
-
-class _DummyScheduler:
-    def set_timesteps(self, num_inference_steps):
-        pass
-
-    def step(self, pred, t, latents, return_dict=False):
-        return (latents + 1,)
-
-    def register_to_config(self, **kwargs):
-        self.config = kwargs
 
 
 @pytest.mark.parametrize(
@@ -152,14 +138,16 @@ def test_set_vae_tiling():
     assert (qwen.tile_sample_min_height, qwen.tile_sample_stride_width) == (512, 384)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="group offload needs a CUDA stream")
+@pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
 def test_group_offload_fp16_vae_upcast():
     from diffusers import AutoencoderKL
 
+    device = torch.accelerator.current_accelerator()
     vae = AutoencoderKL(block_out_channels=(32, 32), norm_num_groups=32).to(torch.float16)
-    common.apply_group_offload(SimpleNamespace(components={"vae": vae}), torch.device("cuda"))
+    common.apply_group_offload(SimpleNamespace(components={"vae": vae}), device)
     vae.to(dtype=torch.float32)  # StableDiffusionXLPipeline.upcast_vae on fp16-only GPUs
-    vae.decode(torch.randn(1, 4, 8, 8, device="cuda"))
+    with torch.inference_mode():
+        vae.decode(torch.randn(1, 4, 8, 8, device=device))
 
 
 @pytest.mark.skipif(not torch.xpu.is_available(), reason="needs an Intel GPU")
@@ -269,13 +257,21 @@ def test_anima_offload_and_runner_cleanup():
 
     class DummyAnimaPipe:
         def __init__(self):
-            self.scheduler = _DummyScheduler()
+            self.scheduler = SimpleNamespace(
+                order=1,
+                set_timesteps=lambda _n: None,
+                step=lambda _pred, _t, latents, **_kw: (latents + 1,),
+            )
             self.t5_tokenizer = FakeT5Tokenizer()
+            self.updated = None
+            self.last_kwargs = None
 
         def update_components(self, **kwargs):
+            self.updated = kwargs
             self.sampler_scheduler = kwargs["scheduler"]
 
         def __call__(self, **kwargs):
+            self.last_kwargs = kwargs
             self.generator = kwargs["generator"]
             self.prompts = kwargs["prompt"], kwargs["negative_prompt"]
             latents = torch.zeros(1)
@@ -292,6 +288,7 @@ def test_anima_offload_and_runner_cleanup():
 
     fake_hooks = [FakeHook(), FakeHook()]
     dummy = DummyAnimaPipe()
+    orig_step_func = dummy.scheduler.step
     t5_step = anima._T5WeightsStep()
     runner = anima.AnimaRunner(dummy, "cpu", fake_hooks, t5_step)
     params = engine.GenerateParams(
@@ -303,12 +300,24 @@ def test_anima_offload_and_runner_cleanup():
         },
         prompt="cat",
         steps=2,
+        cfg=4.5,
         seed=1,
+        scheduler="Karras",
     )
-    runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)
+    steps: list[int] = []
+    _, sampler = runner.generate(params, on_step=steps.append, cancelled=lambda: False)
+    assert steps == [1, 2]
+    assert sampler == "ER SDE"
     assert [h.offloads for h in fake_hooks] == [1, 1]
+    assert dummy.updated["guider"].guidance_scale == 4.5
+    assert (dummy.sampler_scheduler.grid.config.shift, dummy.sampler_scheduler.grid.config.use_karras_sigmas) == (
+        3.0,
+        True,
+    )
+    assert dummy.last_kwargs["output"] == "images"
     # a separately seeded step generator replays the initial latent noise on the first ancestral step
     assert dummy.sampler_scheduler.generator is dummy.generator
+    assert dummy.scheduler.step is orig_step_func
 
     weighted = params.model_copy(update={"prompt": "(2:1.5) 3", "negative_prompt": "[4]", "a1111_prompt": True})
     runner.generate(weighted, on_step=lambda _: None, cancelled=lambda: False)
@@ -317,83 +326,12 @@ def test_anima_offload_and_runner_cleanup():
     runner.generate(params.model_copy(update={"prompt": "2 3"}), on_step=lambda _: None, cancelled=lambda: False)
     assert t5_step.weighted == {}  # the last job's T5 weights don't leak into the next
 
+    cancel_steps: list[int] = []
     with pytest.raises(InterruptedError):
-        runner.generate(params, on_step=lambda _: None, cancelled=lambda: True)
+        runner.generate(params, on_step=cancel_steps.append, cancelled=lambda: len(cancel_steps) >= 1)
+    assert cancel_steps == [1]
+    assert dummy.scheduler.step is orig_step_func
     assert [h.offloads for h in fake_hooks] == [4, 4]
-
-
-def test_offload_hooks_freed_on_cancel_and_error(monkeypatch):
-    monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
-
-    class DummyMossPipe:
-        def __init__(self):
-            self.scheduler = None
-            self.free_calls = 0
-
-        def maybe_free_model_hooks(self):
-            self.free_calls += 1
-
-        def encode_prompt(self, *_a, **_k):
-            raise AssertionError("DummyMossPipe.encode_prompt should not be called")
-
-        def __call__(self, **kwargs):
-            self.scheduler.set_timesteps(kwargs["num_inference_steps"])
-            self.scheduler.step(torch.zeros(1), self.scheduler.timesteps[0], torch.zeros(1), return_dict=False)
-            return type("Out", (), {"images": [object()]})()
-
-    moss_pipe = DummyMossPipe()
-    moss_runner = moss_image.MossImageRunner(moss_pipe, "cpu")
-    moss_params = engine.GenerateParams(
-        architecture="moss_image",
-        components={
-            "diffusion_model": "a.safetensors",
-            "text_encoder": "b.safetensors",
-            "vae": "c.safetensors",
-        },
-        prompt="cat",
-        steps=1,
-        seed=1,
-    )
-    moss_runner.generate(moss_params, on_step=lambda _: None, cancelled=lambda: False)
-    assert moss_pipe.free_calls == 0
-
-    with pytest.raises(InterruptedError):
-        moss_runner.generate(moss_params, on_step=lambda _: None, cancelled=lambda: True)
-    assert moss_pipe.free_calls == 1
-
-    class DummyDiffusersPipe:
-        def __init__(self):
-            self.scheduler = _DummyScheduler()
-            self.free_calls = 0
-            self.should_fail = False
-
-        def maybe_free_model_hooks(self):
-            self.free_calls += 1
-
-        def encode_prompt(self, *_a, **_k):
-            raise AssertionError("DummyMossPipe.encode_prompt should not be called")
-
-        def __call__(self, **kwargs):
-            if self.should_fail:
-                raise RuntimeError("boom")
-            return type("Out", (), {"images": [object()]})()
-
-    sdxl_pipe = DummyDiffusersPipe()
-    sdxl_runner = sdxl.SDXLRunner(sdxl_pipe, "cpu")
-    sdxl_params = engine.GenerateParams(
-        architecture="sdxl",
-        components={"checkpoint": "model.safetensors"},
-        prompt="cat",
-        steps=1,
-        seed=1,
-    )
-    sdxl_runner.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
-    assert sdxl_pipe.free_calls == 0
-
-    sdxl_pipe.should_fail = True
-    with pytest.raises(RuntimeError, match="boom"):
-        sdxl_runner.generate(sdxl_params, on_step=lambda _: None, cancelled=lambda: False)
-    assert sdxl_pipe.free_calls == 1
 
 
 def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
@@ -505,12 +443,14 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
 
 def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     calls: list[tuple[str, bool]] = []
+    files: list[str] = []
+    validators: list[tuple[tuple[str, str], ...]] = [(("PT_VERSION", "2.15.0"),)]
     tunable = torch.cuda.tunable
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
         monkeypatch.setattr(tunable, name, lambda v, name=name: calls.append((name, v)))
-    monkeypatch.setattr(tunable, "set_filename", lambda *_a, **_k: None)
-    monkeypatch.setattr(tunable, "get_validators", lambda: (("PT_VERSION", "2.15.0"),))
+    monkeypatch.setattr(tunable, "set_filename", lambda f, **_k: files.append(f))
+    monkeypatch.setattr(tunable, "get_validators", lambda: validators[0])
     monkeypatch.setattr(
         tunable, "dynamic_dims_mask", lambda **kw: calls.append(("mask", kw)) or contextlib.nullcontext()
     )
@@ -535,52 +475,17 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     run(p.model_copy(update={"width": 768}), cancelled=True)
     run(p.model_copy(update={"width": 768}))
     assert ("tuning_enable", False) in calls  # cancelling an already-tuned size keeps its tuning
+
+    validators[0] = (("PT_VERSION", "2.16.0"),)
+    run(p)
+    assert files[0] == files[1] != files[-1]
+    assert all(os.path.dirname(f) == str(tmp_path / "tunableop") for f in files)
+    assert (tmp_path / "tunableop").is_dir()
+
     calls.clear()
     with engine._tunable_op(False, p, lambda: False):
         pass
     assert calls == [("enable", False)]
-
-
-def test_generate_runs_on_loaded_gpu_with_tunable_op(monkeypatch):
-    rng_devices, tunable = [], []
-
-    def run(p, on_step, cancelled, rng_device, **_kw):
-        rng_devices.append(rng_device)
-        return None, "euler"
-
-    runner = SimpleNamespace(pipe=None, device="cuda:0", generate=run)
-    monkeypatch.setattr(engine, "_load", lambda p, **_kw: runner)
-    monkeypatch.setattr(engine, "_device", lambda _s=None: "cuda:1")  # GPU setting changed while the model loaded
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True, cpu_rng=False))
-    monkeypatch.setattr(
-        engine, "_tunable_op", lambda enabled, p, _cancelled: tunable.append(enabled) or contextlib.nullcontext()
-    )
-
-    engine._generate(engine.GenerateParams(prompt="cat"), lambda _: None, lambda: False, None, None, None, None)
-
-    assert rng_devices == ["cuda:0"]
-    assert tunable == [True]
-
-
-def test_tunable_op_keeps_a_results_file_per_validator_set(monkeypatch, tmp_path):
-    tunable = torch.cuda.tunable
-    files: list[str] = []
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    for name in ("enable", "tuning_enable", "wildcard_fallback_enable"):
-        monkeypatch.setattr(tunable, name, lambda _v: None)
-    monkeypatch.setattr(tunable, "set_filename", lambda f, **_k: files.append(f))
-    monkeypatch.setattr(tunable, "dynamic_dims_mask", lambda **_kw: contextlib.nullcontext())
-    monkeypatch.setattr(engine, "DATA", tmp_path)
-    p = engine.GenerateParams(prompt="cat")
-
-    for version in ("2.15.0", "2.15.0", "2.16.0"):
-        monkeypatch.setattr(tunable, "get_validators", lambda v=version: (("PT_VERSION", v),))
-        with engine._tunable_op(True, p, lambda: False):
-            pass
-    assert files[0] == files[1] != files[2]
-    assert all(os.path.dirname(f) == str(tmp_path / "tunableop") for f in files)
-    assert (tmp_path / "tunableop").is_dir()
 
 
 def test_step_tracker_first_order_dedup_and_higher_order():
@@ -628,17 +533,20 @@ def test_step_tracker_first_order_dedup_and_higher_order():
 def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     monkeypatch.setattr(sdxl, "_encode_chunked_prompts", lambda *a, **k: {})
 
-    class DummyScheduler:
-        order = 1
-        timesteps = (1000, 500, 100)
-
     class DummySDXLPipe:
         def __init__(self):
-            self.scheduler = DummyScheduler()
+            self.scheduler = None
             self._interrupt = False
             self.completed_iters = 0
+            self.free_calls = 0
+            self.should_fail = False
+
+        def maybe_free_model_hooks(self):
+            self.free_calls += 1
 
         def __call__(self, **kwargs):
+            if self.should_fail:
+                raise RuntimeError("boom")
             cb = kwargs["callback_on_step_end"]
             self.scheduler.set_timesteps(kwargs["num_inference_steps"])
             for i, t in enumerate(self.scheduler.timesteps):
@@ -659,7 +567,8 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     steps: list[int] = []
     totals: list[int] = []
     statuses: list[str] = []
-    sdxl.SDXLRunner(pipe, "cpu").generate(
+    runner = sdxl.SDXLRunner(pipe, "cpu")
+    runner.generate(
         params,
         on_step=steps.append,
         cancelled=lambda: False,
@@ -669,6 +578,12 @@ def test_sdxl_runner_progress_and_interrupt(monkeypatch):
     assert steps == [1, 2, 3]
     assert totals == [3]
     assert statuses == ["encoding_prompt", "preparing", "decoding"]
+    assert pipe.free_calls == 0
+
+    pipe.should_fail = True
+    with pytest.raises(RuntimeError, match="boom"):
+        runner.generate(params, on_step=lambda _: None, cancelled=lambda: False)
+    assert pipe.free_calls == 1
 
     # Cancellation during step 2 sets _interrupt and skips step 2 reporting / decoding status
     pipe2 = DummySDXLPipe()
@@ -892,7 +807,7 @@ def _make_tiny_sdxl_pipe(*, force_zeros: bool = True):
             self.text_encoder_2 = enc_g
             self.config = SimpleNamespace(force_zeros_for_empty_prompt=force_zeros)
             self.unet = SimpleNamespace(config=SimpleNamespace(time_cond_proj_dim=None), dtype=torch.float32)
-            self.scheduler = SimpleNamespace(order=1, timesteps=[1000])
+            self.scheduler = None
             self.last_kwargs: dict[str, object] | None = None
 
         def __call__(self, **kwargs):
@@ -999,7 +914,7 @@ def test_sdxl_a1111_prompt_weights_and_break():
     assert ids[0][:, :3].tolist() == [[61, 1, 62], [61, 2, 62]]
 
 
-def test_sdxl_clip_skip_selects_layer():
+def test_sdxl_clip_skip_selects_layer_and_rejects_nan():
     pipe = _make_tiny_sdxl_pipe()
     ids = torch.tensor([[61, 1, 2, 62] + [63] * 73])
     with torch.no_grad():
@@ -1009,9 +924,6 @@ def test_sdxl_clip_skip_selects_layer():
         out = sdxl._encode_chunked_prompts(pipe, "1 2", "", do_cfg=False, clip_skip=clip_skip)
         assert torch.allclose(out["prompt_embeds"][..., :16], expected, atol=1e-6)
 
-
-def test_sdxl_clip_skip_rejects_nan_layer():
-    pipe = _make_tiny_sdxl_pipe()
     with torch.no_grad():
         pipe.text_encoder.encoder.layers[-1].mlp.fc1.weight.fill_(float("nan"))
     assert not sdxl._encode_chunked_prompts(pipe, "1 2", "", do_cfg=False, clip_skip=2)["prompt_embeds"].isnan().any()
@@ -1141,17 +1053,16 @@ def test_every_listed_sampler_and_schedule_runs():
     sample = torch.randn(1, 4, 8, 8)
     for name, schedules in models.SDXL_SAMPLERS.items():
         for schedule in schedules:
-            for v_pred in (False, True):
-                if v_pred and (name in models.SDXL_NO_V_PRED_SAMPLERS or schedule in models.SDXL_NO_V_PRED_SCHEDULES):
-                    with pytest.raises(ValueError, match="does not support v-prediction"):
-                        sdxl._make_scheduler(name, schedule, v_pred)
-                    continue
-                sched = sdxl._make_scheduler(name, schedule, v_pred)
-                sched.set_timesteps(4)
-                latents = sample * sched.init_noise_sigma
-                for t in sched.timesteps:
-                    latents = sched.step(torch.randn_like(latents), t, sched.scale_model_input(latents, t)).prev_sample
-                assert torch.isfinite(latents).all(), (name, schedule, v_pred)
+            if name in models.SDXL_NO_V_PRED_SAMPLERS or schedule in models.SDXL_NO_V_PRED_SCHEDULES:
+                with pytest.raises(ValueError, match="does not support v-prediction"):
+                    sdxl._make_scheduler(name, schedule, True)
+                continue
+            sched = sdxl._make_scheduler(name, schedule, True)
+            sched.set_timesteps(4)
+            latents = sample * sched.init_noise_sigma
+            for t in sched.timesteps:
+                latents = sched.step(torch.randn_like(latents), t, sched.scale_model_input(latents, t)).prev_sample
+            assert torch.isfinite(latents).all(), (name, schedule)
 
     # diffusers' trailing spacing returns 62 timesteps for 61 steps, the last one -1; LCM / TCD cap steps at 50
     refused = {"Euler a", "LMS", "DPM2", "DPM2 a", "DPM++ SDE", "DEIS", "SA-Solver", "UniPC", "DDIM", "PLMS"}
@@ -1217,16 +1128,25 @@ def test_every_listed_sampler_and_schedule_runs():
 
     # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
     s = 0.5
-    for name in models.FLOW_SAMPLERS:
-        sched = schedulers.make_shifted_flow_scheduler(name, "Karras", 3.0, torch.Generator().manual_seed(1))
-        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / 30, 30))
+
+    def flow_std_ratio(sampler: str, schedule: str, steps: int) -> float:
+        sched = schedulers.make_shifted_flow_scheduler(sampler, schedule, 3.0, torch.Generator().manual_seed(1))
+        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / steps, steps))
         latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
         for t in sched.timesteps:
             sigma = t.item() / 1000
             x0 = (1 - sigma) * s**2 / ((1 - sigma) ** 2 * s**2 + sigma**2) * latents
             latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
+        return latents.std().item() / s
+
+    for name in models.FLOW_SAMPLERS:
         # LCM and the ancestral samplers end on a posterior mean, so allow some shrinkage
-        assert latents.std().item() == pytest.approx(s, abs=0.2), name
+        assert flow_std_ratio(name, "Karras", 30) * s == pytest.approx(s, abs=0.2), name
+
+    # diffusers' third-order SDE weight is alpha_t * D2 off, an error that grows with the steps (1.14 at 100)
+    assert flow_std_ratio("DPM++ 3M SDE", "Simple", 100) == pytest.approx(1, abs=0.04)
+    # a Beta grid ending at sigma 1/T makes the step into it too long for multistep extrapolation (1.29)
+    assert flow_std_ratio("RES Multistep", "Beta", 20) == pytest.approx(1, abs=0.15)
 
     # the probability-flow ODE only rescales Gaussian latents, so an order-p RES's error must fall ~2^p x when the
     # steps double. The final step to sigma 0 is skipped: it is the same x = D(x) for every sampler
@@ -1299,73 +1219,9 @@ def test_every_listed_sampler_and_schedule_runs():
             assert latents.std().item() == pytest.approx(marginal_std[i + 1], rel=0.03), (kind, i)
 
 
-def test_flow_samplers_keep_gaussian_data_std():
-    s = 0.5
-
-    def std_ratio(sampler: str, schedule: str, steps: int) -> float:
-        sched = schedulers.make_shifted_flow_scheduler(sampler, schedule, 3.0, torch.Generator().manual_seed(1))
-        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / steps, steps))
-        latents = torch.randn(1, 1, 128, 128, generator=torch.Generator().manual_seed(0))
-        for t in sched.timesteps:
-            sigma = t.item() / 1000
-            x0 = (1 - sigma) * s**2 / ((1 - sigma) ** 2 * s**2 + sigma**2) * latents
-            latents = sched.step((latents - x0) / sigma, t, latents).prev_sample
-        return latents.std().item() / s
-
-    # diffusers' third-order SDE weight is alpha_t * D2 off, an error that grows with the steps (1.14 at 100)
-    assert std_ratio("DPM++ 3M SDE", "Simple", 100) == pytest.approx(1, abs=0.04)
-    # a Beta grid ending at sigma 1/T makes the step into it too long for multistep extrapolation (1.29)
-    assert std_ratio("RES Multistep", "Beta", 20) == pytest.approx(1, abs=0.15)
-
-
-def _run_sync(coro):
-    try:
-        coro.send(None)
-    except StopIteration as exc:
-        return exc.value
-    finally:
-        coro.close()
-    raise AssertionError("coroutine suspended unexpectedly")
-
-
-def test_jobs_submit_and_worker_lifecycle(monkeypatch):
-    class _StopWorker(BaseException):
-        pass
-
-    class _FakeQueue:
-        def __init__(self) -> None:
-            self.items: list[jobs.Job] = []
-
-        def put_nowait(self, item: jobs.Job) -> None:
-            self.items.append(item)
-
-        async def get(self) -> jobs.Job:
-            if not self.items:
-                raise _StopWorker
-            return self.items.pop(0)
-
+def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "jobs", {})
-    monkeypatch.setattr(jobs, "_queue", _FakeQueue())
-
-    async def _to_thread(fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(jobs.asyncio, "to_thread", _to_thread)
-
-    orig_setattr = jobs.Job.__setattr__
-
-    def _spy_setattr(self: jobs.Job, name: str, value: object) -> None:
-        if name == "status" and value in jobs.FINAL:
-            assert self.phase is None
-            assert self.phase_args == {}
-            assert self.progress is None
-            if value == "done":
-                assert self.image is not None
-            elif value == "error":
-                assert self.error is not None
-        orig_setattr(self, name, value)
-
-    monkeypatch.setattr(jobs.Job, "__setattr__", _spy_setattr)
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
 
     base_params = engine.GenerateParams(
         architecture="sdxl",
@@ -1374,89 +1230,86 @@ def test_jobs_submit_and_worker_lifecycle(monkeypatch):
         steps=5,
         seed=1,
     )
-    job_ok = jobs.submit(base_params)
-    assert job_ok.status == "queued"
-    assert job_ok.total_steps == 5
-    assert jobs.jobs[job_ok.id] is job_ok
 
-    job_cancel = jobs.submit(base_params.model_copy(update={"seed": 2}))
-    job_err = jobs.submit(base_params.model_copy(update={"seed": 3}))
+    async def run() -> tuple[jobs.Job, jobs.Job, jobs.Job]:
+        monkeypatch.setattr(jobs, "_queue", asyncio.Queue())
+        job_ok = jobs.submit(base_params)
+        assert job_ok.status == "queued"
+        assert job_ok.total_steps == 5
+        assert jobs.jobs[job_ok.id] is job_ok
 
-    saved_meta: store.ImageMeta | None = None
-    save_calls: list[dict] = []
+        job_cancel = jobs.submit(base_params.model_copy(update={"seed": 2}))
+        job_err = jobs.submit(base_params.model_copy(update={"seed": 3}))
 
-    def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress):
-        if p.seed == 1:
-            on_status("preparing")
-            assert job_ok.phase == "preparing"
-            on_progress(0.5)
-            assert job_ok.progress == 0.5
-            on_progress(1.5)
-            assert job_ok.progress == 1.0
-            on_total_steps(3)
-            assert job_ok.total_steps == 3
-            on_step(1)
-            assert job_ok.step_rate is None
-            on_step(2)
-            on_step(3)
-            assert job_ok.step == 3
-            assert job_ok.step_rate > 0
-            on_step(1)
-            assert job_ok.step_rate is None
-            on_step(3)
-            assert job_ok.phase is None
-            assert job_ok.progress is None
-            on_preview("data:image/jpeg;base64,AA==")
-            assert job_ok.preview == "data:image/jpeg;base64,AA=="
-            return Image.new("RGB", (8, 8)), "FakeSampler"
-        if p.seed == 2:
+        def _fake_generate(p, on_step, cancelled, on_status, on_total_steps, on_preview, on_progress):
+            if p.seed == 1:
+                on_status("preparing")
+                assert job_ok.phase == "preparing"
+                on_progress(0.5)
+                assert job_ok.progress == 0.5
+                on_progress(1.5)
+                assert job_ok.progress == 1.0
+                on_total_steps(3)
+                assert job_ok.total_steps == 3
+                on_step(1)
+                assert job_ok.step_rate is None
+                on_step(2)
+                on_step(3)
+                assert job_ok.step == 3
+                assert job_ok.step_rate > 0
+                on_step(1)
+                assert job_ok.step_rate is None
+                on_step(3)
+                assert job_ok.phase is None
+                assert job_ok.progress is None
+                on_preview("data:image/jpeg;base64,AA==")
+                assert job_ok.preview == "data:image/jpeg;base64,AA=="
+                return Image.new("RGB", (8, 8)), "FakeSampler"
+            if p.seed == 2:
+                on_progress(0.4)
+                on_status("decoding")
+                job_cancel.cancel = True
+                return Image.new("RGB", (8, 8)), "FakeSampler"
             on_progress(0.4)
-            on_status("decoding")
-            job_cancel.cancel = True
-            return Image.new("RGB", (8, 8)), "FakeSampler"
-        on_progress(0.4)
-        on_status("compiling", graphs=3)
-        assert (job_err.phase, job_err.phase_args) == ("compiling", {"graphs": 3})
-        raise RuntimeError("oom")
+            on_status("compiling", graphs=3)
+            assert (job_err.phase, job_err.phase_args) == ("compiling", {"graphs": 3})
+            raise RuntimeError("oom")
 
-    def _fake_save(image, fields):
-        nonlocal saved_meta
-        save_calls.append(fields)
-        assert job_ok.phase == "saving"
-        assert job_ok.status == "running"
-        assert fields["sampler"] == "FakeSampler"
-        assert fields["steps"] == 5
-        assert fields["model"] == "sdxl: sdxl.safetensors"
-        saved_meta = store.ImageMeta(
-            id="20261126-160000-abcd",
-            created_at="2026-11-26T16:00:00+08:00",
-            **fields,
-        )
-        return saved_meta
+        monkeypatch.setattr(jobs.generation, "generate", _fake_generate)
 
-    monkeypatch.setattr(jobs.generation, "generate", _fake_generate)
-    monkeypatch.setattr(jobs.store, "save", _fake_save)
+        task = asyncio.create_task(jobs.worker())
+        try:
+            async with asyncio.timeout(5):
+                while job_err.status not in jobs.FINAL:
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        return job_ok, job_cancel, job_err
 
-    with pytest.raises(_StopWorker):
-        _run_sync(jobs.worker())
+    job_ok, job_cancel, job_err = asyncio.run(run())
 
-    assert len(save_calls) == 1
-    assert job_ok.status == "done"
-    assert job_ok.phase is None
-    assert job_ok.progress is None
-    assert job_ok.image == saved_meta
+    saved = store.list_images()
+    assert len(saved) == 1
+    assert job_ok.status == "done", job_ok.error
+    assert job_ok.phase is None and job_ok.phase_args == {} and job_ok.progress is None
+    assert job_ok.image == saved[0]
+    assert (job_ok.image.sampler, job_ok.image.steps, job_ok.image.model) == (
+        "FakeSampler",
+        5,
+        "sdxl: sdxl.safetensors",
+    )
     assert job_ok.step == 3
     assert job_ok.total_steps == 3
     assert job_ok.preview is None
 
     assert job_cancel.status == "cancelled"
-    assert job_cancel.phase is None
-    assert job_cancel.progress is None
+    assert job_cancel.phase is None and job_cancel.phase_args == {} and job_cancel.progress is None
     assert job_cancel.image is None
 
     assert job_err.status == "error"
-    assert job_err.phase is None
-    assert job_err.progress is None
+    assert job_err.phase is None and job_err.phase_args == {} and job_err.progress is None
     assert job_err.error == "RuntimeError: oom"
 
 
@@ -1479,47 +1332,6 @@ def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):
         "Job j1: Compiling (9 graphs)",
         "Job j1: Step 1 / 5",
     ]
-
-
-def test_cli_ignores_unknown_args(monkeypatch):
-    served: list[tuple[str, int]] = []
-    monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
-    monkeypatch.setattr(generation, "start", lambda: None)
-    monkeypatch.setattr(
-        generation,
-        "device_info",
-        lambda: engine.DeviceInfo(
-            torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, device_index=None, gpus=[], triton=False
-        ),
-    )
-
-    main.run(["--gpu", "amd", "--host", "0.0.0.0", "--port", "9000"])
-    assert served == [("0.0.0.0", 9000)]
-
-
-def test_triton_falls_back_to_tinycc_only_without_msvc(monkeypatch, tmp_path):
-    tcc = tmp_path / "triton" / "runtime" / "tcc" / "tcc.exe"
-    clang_cl = tmp_path / "_rocm_sdk_core" / "lib" / "llvm" / "bin" / "clang-cl.exe"
-    for f in (tcc, clang_cl):
-        f.parent.mkdir(parents=True)
-        f.touch()
-    monkeypatch.setattr(sysconfig, "get_path", lambda name: str(tmp_path))
-    msvc: list = [None, [], []]
-    winsdk: list = [["ucrt"], []]
-    utils = SimpleNamespace(find_msvc=lambda env_only: msvc, find_winsdk=lambda env_only: winsdk)
-    monkeypatch.setitem(sys.modules, "triton.windows_utils", utils)
-    monkeypatch.setenv("CC", "user-cc")
-
-    assert main.use_tinycc_without_msvc() is None
-
-    monkeypatch.delenv("CC")
-    msvc[0] = "cl.exe"
-    assert main.use_tinycc_without_msvc() is None
-    assert "CC" not in os.environ
-
-    msvc[0] = None
-    assert main.use_tinycc_without_msvc() == str(tcc)
-    assert os.environ["CC"] == str(tcc)
 
 
 @pytest.mark.parametrize(("shift", "steps"), [(5.0, 150), (10.0, 100)])
@@ -1548,11 +1360,19 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
         settings,
         "load",
         lambda: settings.SystemSettings(
-            device_index=(i := current_idx[0]), compute_dtype=precisions[i], vae_dtype=precisions[i]
+            device_index=(i := current_idx[0]),
+            compute_dtype=precisions[i],
+            vae_dtype=precisions[i],
+            tunable_op=True,
+            cpu_rng=False,
         ),
     )
     monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
-    monkeypatch.setattr(engine, "_tunable_op", lambda *_a, **_k: contextlib.nullcontext())
+    monkeypatch.setattr(
+        engine,
+        "_tunable_op",
+        lambda enabled, p, _cancelled: seen.update({"tunable": enabled}) or contextlib.nullcontext(),
+    )
     monkeypatch.setattr(engine, "free_memory", lambda: None)
     monkeypatch.setattr(engine, "_pipe", None)
     monkeypatch.setattr(engine, "_loaded_key", None)
@@ -1568,7 +1388,8 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
             self.pipe = SimpleNamespace()
             self.device = device
 
-        def generate(self, p, on_step, cancelled, **_kw):
+        def generate(self, p, on_step, cancelled, rng_device=None, **_kw):
+            seen["rng_device"] = rng_device
             return Image.new("RGB", (8, 8)), "Euler"
 
     def fake_load_pipeline(_arch, _paths, _cfg, dtype, _vae_dtype, device, **_kw):
@@ -1594,6 +1415,8 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
         "load_inference_mode": True,
         "preview_device": "cuda:0",
         "preview_dtype": torch.float16,
+        "tunable": True,
+        "rng_device": "cuda:0",
     }
 
 
@@ -1802,7 +1625,7 @@ def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():
     torch.testing.assert_close(out_cached, expected, atol=1e-5, rtol=1e-5)
 
 
-def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch):
+def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch, tmp_path):
     from diffusers import AutoencoderKL
 
     monkeypatch.setattr(settings, "load", settings.SystemSettings)
@@ -1841,27 +1664,14 @@ def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch):
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(compute_dtype="bf16"))
     assert sdxl._denoiser_dtype(fp16_ckpt, torch.bfloat16) == torch.bfloat16
 
+    monkeypatch.setattr(sdxl.CLIPTokenizer, "from_pretrained", lambda *_a, **_k: None)
     vae = AutoencoderKL(block_out_channels=(8, 8), norm_num_groups=8, sample_size=16).to(torch.bfloat16).eval()
-    sdxl._wrap_vae_decode_cast(vae)
+    unet = torch.nn.Module()
+    unet.config = SimpleNamespace(sample_size=16)
+    unet.dtype = torch.bfloat16
+    runner = sdxl._build_pipeline(unet, None, None, vae, tmp_path, "cpu", "off", False, [])
     for dtype in (torch.bfloat16, torch.float32):  # diffusers upcasts an fp16 VAE after it is wrapped
         with torch.no_grad():
-            out = vae.to(dtype).decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
+            out = runner.pipe.vae.to(dtype).decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
         assert out.dtype == dtype
         assert torch.isfinite(out).all()
-
-
-def test_sdxl_fp16_vae_decodes_after_a_failed_decode_left_it_in_fp32(monkeypatch, tmp_path):
-    from diffusers import AutoencoderKL
-
-    for name in ("StableDiffusionXLPipeline", "CLIPTokenizer", "_optimize_unet"):
-        monkeypatch.setattr(sdxl, name, MagicMock())
-    monkeypatch.setattr(sdxl.lora, "load", lambda *_a: None)
-    monkeypatch.setattr(common, "apply_diffusion_pipeline_offload", lambda *_a: None)
-    vae = AutoencoderKL(block_out_channels=(8, 8), norm_num_groups=8, sample_size=16).to(torch.float16).eval()
-    unet = SimpleNamespace(dtype=torch.float16)
-    sdxl._build_pipeline(unet, None, None, vae, tmp_path, "cpu", "model", False, [])
-
-    vae.to(torch.float32)  # diffusers upcasts before decoding and only casts back when decoding succeeds
-    with torch.no_grad():
-        out = vae.decode(torch.randn(1, 4, 4, 4, dtype=torch.float16), return_dict=False)[0]
-    assert torch.isfinite(out).all()

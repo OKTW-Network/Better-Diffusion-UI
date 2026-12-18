@@ -311,6 +311,10 @@ def test_stream_blocks_keeps_the_cpu_at_most_two_blocks_ahead(prefetch: bool) ->
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
 def test_compiled_denoiser_keeps_stream_blocks_hooks_out_of_the_graph() -> None:
+    from better_diffusion_ui import engine
+
+    if not engine._triton_available():
+        pytest.skip("needs a working Triton installation")
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
     model = torch.nn.Sequential(
@@ -335,7 +339,8 @@ def test_quant_matmul_only_on_compiled_streamed_blocks() -> None:
 
     model = torch.nn.Sequential(torch.nn.Sequential(layer()), layer())
     stream_blocks([model[0]], torch.device("cpu"), prefetch=False)
-    compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), "cpu", True)
+    with torch._dynamo.config.patch(recompile_limit=torch._dynamo.config.recompile_limit):
+        compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), "cpu", True)
     assert model[0][0].quant_matmul and not model[1].quant_matmul  # model[1] runs eager under offload
 
 
@@ -489,17 +494,25 @@ def test_step_pacer_reports_steps_when_gpu_finishes_and_cancels_while_waiting(mo
     failed.close()
     assert reported == []
 
+    before = len(created)
     cancel_flag = False
+    orig_sleep = time.sleep
 
     def flip_cancel(_s: float) -> None:
         nonlocal cancel_flag
-        cancel_flag = True
+        if len(created) >= before + 2:
+            cancel_flag = True
+        else:
+            orig_sleep(0.001)
 
     monkeypatch.setattr("better_diffusion_ui.pipelines.common.time.sleep", flip_cancel)
     pacer2 = StepPacer(3, reported.append, lambda: cancel_flag, device="cuda:0")
-    assert pacer2.step_end(sched) is True
-    assert pacer2.step_end(sched) is False
-    assert reported == []
+    try:
+        assert pacer2.step_end(sched) is True
+        assert pacer2.step_end(sched) is False
+        assert reported == []
+    finally:
+        pacer2.close()
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

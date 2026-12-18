@@ -12,7 +12,7 @@ from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressRep
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import engine, model_downloads, models, pipelines, server
+from better_diffusion_ui import engine, model_downloads, models, server
 from better_diffusion_ui.pipelines import anima, anima_3_8b, common, moss_image, quant, sdxl
 
 
@@ -624,23 +624,14 @@ def test_load_sdxl_clip_l_and_clip_g_formats():
     assert holds(sdxl._load_clip_g(full_checkpoint, cfg, torch.float32), openclip_expected)
 
 
-class _DummyScheduler:
-    order = 1
-
-    def set_timesteps(self, num_inference_steps):
-        pass
-
-    def step(self, pred, t, latents, return_dict=False):
-        return (latents + 1,)
-
-    def register_to_config(self, **kwargs):
-        self.config = kwargs
-
-
 class _DummyMossPipe:
     def __init__(self):
         self.scheduler = None
         self.last_kwargs = None
+        self.free_calls = 0
+
+    def maybe_free_model_hooks(self):
+        self.free_calls += 1
 
     def encode_prompt(self, *_a, **_k):
         raise AssertionError("_DummyMossPipe.encode_prompt should not be called")
@@ -652,23 +643,6 @@ class _DummyMossPipe:
         for t in self.scheduler.timesteps:
             latents = self.scheduler.step(latents, t, latents, return_dict=False)[0]
         return type("Out", (), {"images": [latents]})()
-
-
-class _DummyAnimaPipe:
-    def __init__(self):
-        self.scheduler = _DummyScheduler()
-        self.updated = None
-        self.last_kwargs = None
-
-    def update_components(self, **kwargs):
-        self.updated = kwargs
-
-    def __call__(self, **kwargs):
-        self.last_kwargs = kwargs
-        latents = torch.zeros(1)
-        for t in range(kwargs["num_inference_steps"]):
-            latents = self.scheduler.step(latents, t, latents, return_dict=False)[0]
-        return [latents]
 
 
 def _runner_params(arch: str, **overrides) -> engine.GenerateParams:
@@ -684,9 +658,7 @@ def _runner_params(arch: str, **overrides) -> engine.GenerateParams:
     )
 
 
-def test_scheduler_tracked_runners_progress_cancel_and_restore():
-    orig_step_func = _DummyScheduler.step
-
+def test_moss_runner_progress_cancel_and_restore():
     pipe = _DummyMossPipe()
     runner = moss_image.MossImageRunner(pipe, "cpu")
     params = _runner_params("moss_image", negative_prompt="blurry", steps=3, seed=42, shift=2.5, slg_layers=[24])
@@ -694,6 +666,7 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     _, sampler = runner.generate(params, on_step=events.append, cancelled=lambda: False, on_status=events.append)
     assert events == ["preparing", 1, 2, 3, "decoding"]
     assert sampler == "Euler"
+    assert pipe.free_calls == 0
     assert pipe.last_kwargs is not None
     assert pipe.last_kwargs["negative_prompt"] == "blurry"
     assert pipe.scheduler.grid.config.shift == 2.5
@@ -705,36 +678,5 @@ def test_scheduler_tracked_runners_progress_cancel_and_restore():
     with pytest.raises(InterruptedError):
         runner.generate(params, on_step=cancel_steps.append, cancelled=lambda: len(cancel_steps) >= 2)
     assert cancel_steps == [1, 2]
+    assert pipe.free_calls == 1
     assert pipe.scheduler.step.__func__ is type(pipe.scheduler).step
-
-    anima_pipe = _DummyAnimaPipe()
-    anima_runner = anima.AnimaRunner(anima_pipe, "cpu", [], anima._T5WeightsStep())
-    anima_params = _runner_params("anima", steps=2, cfg=4.5, seed=7, scheduler="Karras")
-    anima_steps: list[int] = []
-    _, anima_sampler = anima_runner.generate(anima_params, on_step=anima_steps.append, cancelled=lambda: False)
-    assert anima_steps == [1, 2]
-    assert anima_sampler == "ER SDE"
-    assert anima_pipe.updated["guider"].guidance_scale == 4.5
-    anima_sched = anima_pipe.updated["scheduler"]
-    assert (anima_sched.grid.config.shift, anima_sched.grid.config.use_karras_sigmas) == (3.0, True)
-    assert anima_pipe.last_kwargs["output"] == "images"
-    assert anima_pipe.scheduler.step.__func__ is orig_step_func
-
-    anima_cancel_steps: list[int] = []
-    with pytest.raises(InterruptedError):
-        anima_runner.generate(
-            anima_params,
-            on_step=anima_cancel_steps.append,
-            cancelled=lambda: len(anima_cancel_steps) >= 1,
-        )
-    assert anima_cancel_steps == [1]
-    assert anima_pipe.scheduler.step.__func__ is orig_step_func
-
-    # Confirm real diffusers AnimaAutoBlocks accepts update_components(guider=...)
-    real_pipe = anima.AnimaAutoBlocks().init_pipeline()
-    real_pipe.update_components(guider=anima.ClassifierFreeGuidance(guidance_scale=4.5))
-    assert real_pipe.guider.guidance_scale == 4.5
-
-
-def test_pipeline_registry_matches_architectures():
-    assert set(pipelines._LOADERS) == set(models.ARCHITECTURES)

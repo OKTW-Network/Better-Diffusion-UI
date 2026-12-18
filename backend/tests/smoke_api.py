@@ -36,7 +36,7 @@ def pick_local_components(arch, files):
         local_files = files.get(slot["folder"], [])
         defaults = slot.get("default_files", [])
         pick = next((f for f in defaults if f in local_files), None)
-        if pick is None and slot["key"] == "checkpoint" and local_files:
+        if pick is None and slot["required"] and local_files:
             pick = local_files[0]
         if pick is not None:
             components[slot["key"]] = pick
@@ -90,7 +90,9 @@ assert wait(blocker["id"])["status"] == "done"
 # Cancel while running: goes through diffusers' _interrupt
 before = len(call("GET", "/images"))
 running = call("POST", "/jobs", first_params | {"steps": 150})
-while call("GET", f"/jobs/{running['id']}")["step"] < 2:
+while (state := call("GET", f"/jobs/{running['id']}"))["step"] < 2:
+    if state["status"] in ("done", "error", "cancelled"):
+        break
     time.sleep(0.01)
 call("DELETE", f"/jobs/{running['id']}")
 job = wait(running["id"])
