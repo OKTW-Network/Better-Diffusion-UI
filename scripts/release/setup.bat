@@ -42,6 +42,7 @@ exit /b 1
 :setup_failed
 echo.
 echo 環境安裝失敗（錯誤代碼 %EXIT_CODE%）。
+rem Keep an ASCII line between non-ASCII ones: cmd.exe misreads the second under chcp 65001
 echo 若自動偵測失敗，可於命令提示字元手動指定顯示卡重試：
 echo   setup.bat --gpu nvidia
 echo   setup.bat --gpu amd

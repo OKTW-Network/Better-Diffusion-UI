@@ -3,14 +3,13 @@
 Usage:
     uv run --no-project scripts/package.py [--target windows-x64|linux-x64]
 
-Each package bundles the latest official uv release for its platform (SHA-256 verified).
+Each package bundles the official uv release for its platform (SHA-256 verified).
 """
 
 import argparse
 import hashlib
 import io
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +29,8 @@ LAUNCHER_FILES = {
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 GEIST_LICENSE = Path("frontend/node_modules/@fontsource-variable/geist/LICENSE")
 UV_RELEASES = "https://github.com/astral-sh/uv/releases"
+# shortcut: uv >= 0.14 rejects the "amdclang++" script in AMD's rocm-sdk-core wheel, unpin once AMD renames it
+UV_VERSION = "0.13.17"
 # target -> (release asset, path of the uv binary inside it, bundled file name)
 UV_ASSETS = {
     "windows-x64": ("uv-x86_64-pc-windows-msvc.zip", "uv.exe", "uv.exe"),
@@ -45,15 +46,6 @@ def read_version(pyproject_path: Path) -> str:
     if not isinstance(version, str) or not version.strip():
         raise ValueError(f"Missing [project].version in {pyproject_path}")
     return version.strip()
-
-
-def latest_uv_version() -> str:
-    """Resolve the latest uv release tag from GitHub's /releases/latest redirect."""
-    with urllib.request.urlopen(urllib.request.Request(f"{UV_RELEASES}/latest", method="HEAD")) as r:
-        version = r.geturl().rstrip("/").rsplit("/", 1)[1]
-    if not re.fullmatch(r"\d+(\.\d+)+", version):
-        raise ValueError(f"Unexpected uv release redirect: {r.geturl()}")
-    return version
 
 
 def download_uv(version: str, target: str, bin_dir: Path, cache_dir: Path) -> None:
@@ -152,18 +144,17 @@ def package_release(
     frontend_dir = repo_root / "frontend"
 
     version = read_version(backend_dir / "pyproject.toml")
-    uv_version = latest_uv_version()
-    print(f"Bundling uv {uv_version}", flush=True)
+    print(f"Bundling uv {UV_VERSION}", flush=True)
     build_frontend(frontend_dir)
 
     frontend_dist = frontend_dir / "dist"
     if not (frontend_dist / "index.html").is_file():
         raise FileNotFoundError(f"Built frontend not found at {frontend_dist / 'index.html'}.")
 
-    return [_package_target(repo_root, output_dir, target, version, uv_version) for target in targets]
+    return [_package_target(repo_root, output_dir, target, version) for target in targets]
 
 
-def _package_target(repo_root: Path, output_dir: Path, target: str, version: str, uv_version: str) -> tuple[Path, Path]:
+def _package_target(repo_root: Path, output_dir: Path, target: str, version: str) -> tuple[Path, Path]:
     backend_dir = repo_root / "backend"
     frontend_dist = repo_root / "frontend" / "dist"
     release_dir = repo_root / "scripts" / "release"
@@ -181,7 +172,7 @@ def _package_target(repo_root: Path, output_dir: Path, target: str, version: str
 
     bin_dir = app_dir / "bin"
     bin_dir.mkdir()
-    download_uv(uv_version, target, bin_dir, output_dir / "cache" / "uv")
+    download_uv(UV_VERSION, target, bin_dir, output_dir / "cache" / "uv")
 
     # Copy backend manifests, installer, and package source (no .venv, no __pycache__)
     stage_backend = app_dir / "backend"

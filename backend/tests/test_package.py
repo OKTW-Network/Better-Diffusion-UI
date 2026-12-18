@@ -1,5 +1,6 @@
 import hashlib
 import io
+import itertools
 import sys
 import tarfile
 import zipfile
@@ -56,7 +57,6 @@ def _make_fake_repo(tmp_path: Path) -> Path:
 def test_package_release_layout_and_zip(tmp_path, monkeypatch):
     repo = _make_fake_repo(tmp_path)
     out_dir = tmp_path / "out"
-    monkeypatch.setattr(package, "latest_uv_version", lambda: "0.13.10")
     monkeypatch.setattr(package, "build_frontend", lambda _frontend_dir: None)
     monkeypatch.setattr(
         package,
@@ -121,6 +121,14 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
     assert readme == b"linux-x64\nreadme\n"
 
 
+def test_bat_launchers_separate_non_ascii_lines():
+    # cmd.exe misreads a non-ASCII line that follows another one under chcp 65001
+    for path in (SCRIPTS_DIR / "release").glob("*.bat"):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for number, (line, following) in enumerate(itertools.pairwise(lines), 1):
+            assert line.isascii() or following.isascii(), f"{path.name}:{number}"
+
+
 @pytest.mark.parametrize("target", package.TARGETS)
 def test_download_uv_verifies_sha256(tmp_path, monkeypatch, target):
     asset, member, name = package.UV_ASSETS[target]
@@ -168,18 +176,3 @@ def test_download_uv_verifies_sha256(tmp_path, monkeypatch, target):
         package.download_uv("0.13.10", target, bad, cache)
     assert not any(bad.iterdir())
     assert (cache / "0.13.10" / asset).read_bytes() == archive
-
-
-def test_latest_uv_version(monkeypatch):
-    class Response(io.BytesIO):
-        def geturl(self):
-            return final_url
-
-    monkeypatch.setattr(package.urllib.request, "urlopen", lambda _req: Response())
-
-    final_url = "https://github.com/astral-sh/uv/releases/tag/0.13.10"
-    assert package.latest_uv_version() == "0.13.10"
-
-    final_url = "https://github.com/astral-sh/uv/releases"
-    with pytest.raises(ValueError, match="redirect"):
-        package.latest_uv_version()
