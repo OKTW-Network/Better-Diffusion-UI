@@ -76,10 +76,12 @@ def unwrap_peft(
     per forward; QuantLinear's storage stays quantized, so there it keeps its buffers at that fixed strength.
     `biases[i]` holds adapter i's bias deltas keyed "component.module", each on a layer that adapter also targets.
     """
+    loading.check_cancelled()
     for component, mod in pipe.components.items():
         if not isinstance(mod, torch.nn.Module):
             continue
         for name, layer in [(n, m) for n, m in mod.named_modules() if isinstance(m, LoraLayer)]:
+            loading.check_cancelled()
             base = layer.get_base_layer()
             if type(base) not in _LORA_CLASSES:
                 raise ValueError(f"LoRA on {type(base).__name__} layers ({name}) is not supported")
@@ -115,6 +117,7 @@ def unwrap_peft(
                 with torch.no_grad():
                     acc = w.flatten(1).to(device).float()
                     for up, down, alpha in deltas:
+                        loading.check_cancelled()
                         acc.addmm_(up.flatten(1).to(device).float(), down.flatten(1).to(device).float(), alpha=alpha)
                     w.copy_(acc.to(w.dtype).view(w.shape))
             if adapters:
@@ -196,6 +199,7 @@ def load(
     transformers_logging.disable_progress_bar()  # text encoder adapters print a "Loading weights" bar each
     biases: list[dict[str, torch.Tensor]] = []
     for i, (path, _) in enumerate(loras):
+        loading.check_cancelled()
         name = adapter_name(i)
         sd = load_file(path)
         if any("dora_scale" in k for k in sd):  # diffusers drops it with only a warning

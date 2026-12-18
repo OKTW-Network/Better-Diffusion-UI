@@ -224,13 +224,21 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
 
     compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
     with pipelines.loading.report_load(
-        paths.values(), r.status, r.progress, name=arch.label, offload=offload, compile=compile_mode
+        paths.values(),
+        r.status,
+        r.progress,
+        cancelled=r.cancelled,
+        name=arch.label,
+        offload=offload,
+        compile=compile_mode,
     ):
         pipe = pipelines.load_pipeline(
             p.architecture, pipelines.LoadSpec(paths, tokenizer_dir, dtype, vae_dtype, device, offload, loras)
         )
-    if compile_:
-        pipelines.compile_denoiser(pipe, device, quant_matmul)
+        pipelines.loading.check_cancelled()
+        if compile_:
+            pipelines.compile_denoiser(pipe, device, quant_matmul)
+        pipelines.loading.check_cancelled()
     _pipe, _loaded_key = pipe, cache_key
     return _pipe
 

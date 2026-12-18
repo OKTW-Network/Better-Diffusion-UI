@@ -63,12 +63,18 @@ class _LoadReport:
         on_status: schemas.OnStatus,
         on_progress: Callable[[float | None], None] | None,
         args: dict[str, str | int],
+        cancelled: Callable[[], bool],
     ) -> None:
         self.on_status = on_status
         self.on_progress = on_progress or (lambda _: None)
         self.args = args
+        self.cancelled = cancelled
         self.total = sum(shard.stat().st_size for path in paths for shard in models.shard_paths(path))
         self.done = self.percent = 0
+
+    def check_cancelled(self) -> None:
+        if self.cancelled():
+            raise InterruptedError("cancelled")
 
     def read(self, size: int) -> None:
         self.done += size
@@ -83,12 +89,14 @@ _load_report: ContextVar[_LoadReport | None] = ContextVar("load_report", default
 @contextmanager
 def report_load(
     paths: Iterable[Path],
-    on_status: schemas.OnStatus | None,
+    on_status: schemas.OnStatus,
     on_progress: Callable[[float | None], None] | None,
+    cancelled: Callable[[], bool],
     **args: str | int,
 ) -> Generator[None]:
     """Report the loaders run in this block; `args` go with the "loading_model" phase."""
-    token = _load_report.set(_LoadReport(paths, on_status, on_progress, args) if on_status else None)
+    report = _LoadReport(paths, on_status, on_progress, args, cancelled)
+    token = _load_report.set(report)
     try:
         yield
     finally:
@@ -97,10 +105,17 @@ def report_load(
             on_progress(None)
 
 
+def check_cancelled() -> None:
+    """Raise InterruptedError if the surrounding report_load was cancelled."""
+    if (report := _load_report.get()) is not None:
+        report.check_cancelled()
+
+
 def report_phase(phase: schemas.Phase) -> None:
     """Report a loading phase to the surrounding report_load, if any."""
     if (report := _load_report.get()) is None:
         return
+    report.check_cancelled()
     if phase != "converting_weights":  # happens between reads; the others start once every file is read
         report.on_progress(None)
     report.on_status(phase)
@@ -112,10 +127,12 @@ _READ_PIECE = 32 << 20
 _EXTRA_DTYPES = {"F8_E8M0": torch.float8_e8m0fnu, "F4": torch.float4_e2m1fn_x2}
 
 
-def _read_pieces(path: str, pieces: list[tuple[int, memoryview]]) -> int:
+def _read_pieces(path: str, pieces: list[tuple[int, memoryview]], cancelled: Callable[[], bool] | None = None) -> int:
     """Read each (file offset, buffer) piece of `path`; the number of bytes read."""
     with open(path, "rb", buffering=0) as f:
         for offset, view in pieces:
+            if cancelled is not None and cancelled():
+                raise InterruptedError("cancelled")
             f.seek(offset)
             while view.nbytes:
                 if not (got := f.readinto(view)):
@@ -131,11 +148,14 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     if not models.component_ready(path):
         raise FileNotFoundError(f"missing .safetensors file or shard in {path}")
     shards = [str(shard) for shard in models.shard_paths(path)]
-    if report := _load_report.get():
+    report = _load_report.get()
+    check_cancelled()
+    if report:
         report.on_status("loading_model", **report.args)
     if settings.load().fast_safetensors:  # mmap page faults read at queue depth 1
         batches = []
         for shard in shards:
+            check_cancelled()
             # rejects bad headers: sizes past the file or the format's limit, offsets out of bounds or off their shape
             with safe_open(shard, "pt", device="cpu") as f:
                 _merge_metadata(metadata, f.metadata())
@@ -165,9 +185,12 @@ def load_safetensors(path: Path) -> dict[str, Any]:
                     batch, size = [], 0
             if batch:
                 batches.append((shard, batch))
+        cancelled = report.cancelled if report else None
         pool = ThreadPoolExecutor(_READ_THREADS)
         try:
-            for read in as_completed([pool.submit(_read_pieces, *batch) for batch in batches]):
+            futures = [pool.submit(_read_pieces, shard, batch, cancelled) for shard, batch in batches]
+            for read in as_completed(futures):
+                check_cancelled()
                 size = read.result()
                 if report:
                     report.read(size)
@@ -175,9 +198,13 @@ def load_safetensors(path: Path) -> dict[str, Any]:
             pool.shutdown(cancel_futures=True)  # a failed read skips the queued rest of the model
     else:
         for shard in shards:  # no progress: mmap reads the data only when a later step touches it
+            check_cancelled()
             with safe_open(shard, "pt", device="cpu") as f:
                 _merge_metadata(metadata, f.metadata())
-                state_dict.update({k: f.get_tensor(k) for k in f.keys()})  # noqa: SIM118
+                for k in list(f.keys()):
+                    check_cancelled()
+                    state_dict[k] = f.get_tensor(k)
+    check_cancelled()
     return quant.group_quantized_layers(state_dict, metadata)
 
 
@@ -246,13 +273,19 @@ def instantiate_and_load(
     label: str,
 ) -> Any:
     """Instantiate a model on the meta device, load/verify its weights, and cast to dtype."""
+    check_cancelled()
     with init_empty_weights():
         model = model_factory()
     sd = state_dict(model) if callable(state_dict) else state_dict
+    check_cancelled()
     keep_fp32 = getattr(model, "_keep_in_fp32_modules", None) or ()
     keep = lambda name: any(k in name.split(".") for k in keep_fp32)
-    swapped = quant.install_quantized_layers(model, sd, lambda name: torch.float32 if keep(name) else dtype)
+    swapped = quant.install_quantized_layers(
+        model, sd, lambda name: torch.float32 if keep(name) else dtype, check_cancelled
+    )
+    check_cancelled()
     unexpected = model.load_state_dict(sd, strict=False, assign=True).unexpected_keys
+    check_cancelled()
     # older checkpoints store position_ids, now a non-persistent buffer in transformers
     unexpected = [k for k in unexpected if not k.endswith("position_ids")]
     if unexpected:
@@ -269,6 +302,7 @@ def instantiate_and_load(
     # diffusers' ModelMixin.to() warns on every dtype cast, so honor _keep_in_fp32_modules here instead
     converting = False
     for name, tensor in [*model.named_parameters(), *model.named_buffers()]:
+        check_cancelled()
         module, _, attr = name.rpartition(".")
         if module in swapped and attr != "bias":
             continue  # quantized storage and its scales stay as loaded

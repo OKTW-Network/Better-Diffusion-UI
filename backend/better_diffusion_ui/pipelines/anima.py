@@ -123,10 +123,12 @@ def _apply_offload(
     extra = extra or {}
     if offload == "off":
         pipe.to(device)
+        loading.check_cancelled()
         if extra:
             loading.report_phase("moving_to_gpu")
             for mod in extra.values():
                 mod.to(device)
+                loading.check_cancelled()
         return []
 
     loading.report_phase("setting_up_offload")
@@ -139,19 +141,25 @@ def _apply_offload(
         hooks: list[Any] = []
         prev_hook = None
         for mod in modules:
+            loading.check_cancelled()
             _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
             hooks.append(prev_hook)
+        loading.check_cancelled()
         return hooks
     if offload == "group":
         offload_mod.apply_group_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
         offload_mod.apply_group_offload(SimpleNamespace(components=extra), exec_device)
+        loading.check_cancelled()
         return []
 
     blocks = pipe.transformer.transformer_blocks
     with offload_mod.detached_modules(modules, blocks):
         for mod in modules:
+            loading.check_cancelled()
             cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
+    loading.check_cancelled()
     offload_mod.stream_blocks(blocks, exec_device, prefetch=False)
+    loading.check_cancelled()
     return []
 
 

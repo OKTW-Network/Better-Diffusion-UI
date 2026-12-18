@@ -80,6 +80,85 @@ def test_load_safetensors_reads_e8m0_and_fp4(tmp_path, monkeypatch, fast) -> Non
     assert loaded["q"].view(torch.uint8).tolist() == [[0x21, 0x43], [0x65, 0x87]]
 
 
+def test_read_pieces_checks_cancellation_between_pieces(tmp_path) -> None:
+    data = b"abcdefgh"
+    path = tmp_path / "f.bin"
+    path.write_bytes(data)
+    first, second = bytearray(4), bytearray(4)
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 1  # the first piece reads, the second is cancelled
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        loading._read_pieces(str(path), [(0, memoryview(first)), (4, memoryview(second))], cancelled)
+    assert bytes(first) == data[:4] and bytes(second) == bytes(4)
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_load_safetensors_cancels_while_reading(tmp_path, monkeypatch, fast) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.save(settings.SystemSettings(fast_safetensors=fast))
+    path = tmp_path / "m.safetensors"
+    save_file({"a": torch.zeros(1024), "b": torch.zeros(1024), "c": torch.zeros(1024)}, path)
+    cancelled = False
+    if fast:
+        monkeypatch.setattr(loading, "_READ_THREADS", 1)
+        monkeypatch.setattr(loading, "_READ_PIECE", 64)
+        original_read = loading._read_pieces
+        reads: list[int] = []
+
+        def cancel_after_first_read(shard, pieces, check=None):
+            nonlocal cancelled
+            assert check is not None
+            reads.append(1)
+            result = original_read(shard, pieces, check)
+            cancelled = True
+            return result
+
+        monkeypatch.setattr(loading, "_read_pieces", cancel_after_first_read)
+    else:
+        original_safe_open = loading.safe_open
+        reads = []
+
+        class _CancelAfterFirstTensor:
+            def __init__(self, inner) -> None:
+                self.inner = inner
+
+            def __enter__(self):
+                self.ctx = self.inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self.inner.__exit__(*exc)
+
+            def metadata(self):
+                return self.ctx.metadata()
+
+            def keys(self):
+                return self.ctx.keys()
+
+            def get_tensor(self, key):
+                nonlocal cancelled
+                tensor = self.ctx.get_tensor(key)
+                reads.append(1)
+                cancelled = True
+                return tensor
+
+        monkeypatch.setattr(
+            loading, "safe_open", lambda *a, **kw: _CancelAfterFirstTensor(original_safe_open(*a, **kw))
+        )
+
+    with (
+        report_load([path], lambda phase, /, **args: None, None, cancelled=lambda: cancelled),
+        pytest.raises(InterruptedError, match="cancelled"),
+    ):
+        load_safetensors(path)
+    assert reads and cancelled
+
+
 @pytest.mark.parametrize("broken", ["lfs pointer", "truncated"])
 def test_load_safetensors_rejects_a_broken_file(tmp_path, monkeypatch, broken) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
@@ -122,7 +201,13 @@ def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, mon
         save_file({"x": torch.zeros(4096), "y": torch.zeros(4096)}, path)
     events: list[object] = []
 
-    with report_load(paths, lambda phase, /, **args: events.append((phase, args)), events.append, name="SDXL"):
+    with report_load(
+        paths,
+        lambda phase, /, **args: events.append((phase, args)),
+        events.append,
+        cancelled=lambda: False,
+        name="SDXL",
+    ):
         load_safetensors(paths[0])
         report_phase("converting_weights")
         load_safetensors(paths[1])

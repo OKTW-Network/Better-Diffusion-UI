@@ -78,6 +78,7 @@ def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
     remaining = sum(t.nbytes + 511 for t in tensors)
     buffers: list[list] = []  # [buffer, used bytes]
     for t in tensors:
+        loading.check_cancelled()
         n = t.nbytes
         slot = next((b for b in buffers if b[1] + n <= b[0].numel()), None)
         if slot is None:
@@ -103,6 +104,7 @@ def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torc
     """
     with detached_modules(pipe.components.values(), streamed):
         for name, mod in pipe.components.items():
+            loading.check_cancelled()
             if not isinstance(mod, torch.nn.Module):
                 continue
             if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
@@ -218,6 +220,7 @@ def apply_diffusion_pipeline_offload(
         apply_group_offload(pipe, torch.device(device), streamed)
     else:
         pipe.to(device)
+    loading.check_cancelled()
 
 
 def move_and_load_loras(
@@ -231,6 +234,7 @@ def move_and_load_loras(
     if offload == "off":
         loading.report_phase("moving_to_gpu")
         pipe.to(device)
+        loading.check_cancelled()
     lora.load(pipe, loras, device, adapt_lora)
 
 
@@ -257,14 +261,17 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
     quant_matmul runs quantized layers as INT8 / FP8 matmuls on `device`.
     """
     for name in ("unet", "transformer"):
+        loading.check_cancelled()
         if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
             blocks = [block for block in mod.modules() if block in _STREAMED]
             if quant_matmul:  # compiled layers only: eager, quantizing activations costs more than the matmul saves
                 for region in blocks or [mod]:
+                    loading.check_cancelled()
                     quant.enable_quant_matmul(region, device)
             if blocks:  # static parameter shapes: one graph per block width, SDXL's resnets alone need 14
                 torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 64)
             for block in blocks:
+                loading.check_cancelled()
                 block.forward = torch.compile(block.forward)
             if not blocks:
                 mod.compile()

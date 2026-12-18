@@ -385,7 +385,10 @@ def enable_quant_matmul(module: torch.nn.Module, device: str) -> None:
 
 
 def install_quantized_layers(
-    model: torch.nn.Module, state_dict: dict[str, Any], dtype_for: Callable[[str], torch.dtype]
+    model: torch.nn.Module,
+    state_dict: dict[str, Any],
+    dtype_for: Callable[[str], torch.dtype],
+    check: Callable[[], None],
 ) -> set[str]:
     """Swap Linear modules with quantized weights for QuantLinear; dequantize other layers in place.
 
@@ -393,6 +396,7 @@ def install_quantized_layers(
     """
     swapped: set[str] = set()
     for key in [k for k, v in state_dict.items() if isinstance(v, QuantWeight)]:
+        check()
         qw = state_dict.pop(key)
         name = key.removesuffix(".weight")
         try:
