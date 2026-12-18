@@ -187,7 +187,7 @@ export function useGenerationParams(
       cfg: clampNumber(genParams.cfg, 0, MAX_CFG, 0),
       seed: genParams.seed == null ? null : String(genParams.seed),
     }
-    setGenParams(sanitized)
+    setGenParams({ ...sanitized, scheduler: genParams.scheduler })
     setPrompt(tidiedPrompt)
     setNegativePrompt(tidiedNegative)
     return { ...sanitized, prompt: tidiedPrompt, negative_prompt: tidiedNegative }

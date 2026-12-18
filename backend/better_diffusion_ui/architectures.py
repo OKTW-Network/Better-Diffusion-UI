@@ -72,10 +72,12 @@ FLOW_SAMPLERS = [
 SHIFTED_FLOW_SAMPLERS: dict[str, list[str]] = {s: ["Simple", "Karras", "Exponential", "Beta"] for s in FLOW_SAMPLERS}
 # the Anima 3.8B model card recommends RES Multistep with Beta
 ANIMA_3_8B_SAMPLERS: dict[str, list[str]] = {s: ["Beta", "Simple", "Karras", "Exponential"] for s in FLOW_SAMPLERS}
-# MOSS-Image snaps its sigmas to the training grid, so it has no schedule choice. The grid's last step before 0 is
-# ~5x longer in log sigma than the one before it, which the multistep solvers overshoot extrapolating across
+# "Automatic" uses MOSS-Image's snapped training grid, whose last step before 0 is ~3-5x longer in log sigma than
+# the one before it, so solvers that overshoot extrapolating across it only get the continuous schedules
+_MOSS_NATIVE_SAMPLERS = {"Euler", "Euler a", "Heun", "DPM++ 2S", "DEIS", "ER SDE", "RES 2S", "RES 3S", "LCM"}
 MOSS_IMAGE_SAMPLERS: dict[str, list[str]] = {
-    s: ["Simple"] for s in ["Euler", "Euler a", "Heun", "DPM++ 2S", "DEIS", "ER SDE", "RES 2S", "RES 3S", "LCM"]
+    s: ["Automatic", *SHIFTED_FLOW_SAMPLERS[s]] if s in _MOSS_NATIVE_SAMPLERS else SHIFTED_FLOW_SAMPLERS[s]
+    for s in FLOW_SAMPLERS
 }
 
 MOSS_CONFIG_REVISION = "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9"

@@ -1120,25 +1120,33 @@ def test_every_listed_sampler_and_schedule_runs():
     assert torch.allclose(shifted.sigmas, 3 * flat.sigmas / (1 + 2 * flat.sigmas), atol=1e-5)
     assert flat.sigmas[0].item() == pytest.approx(1, rel=1e-4)
 
-    for name in architectures.MOSS_IMAGE_SAMPLERS:
-        sched = moss_image._make_scheduler(name, 2.0)
-        sched.set_timesteps(4)
-        latents = sample
-        for t in sched.timesteps:
-            latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
-        assert torch.isfinite(latents).all(), name
     ref = MOSSImageScheduler(shift=2.0)
     ref.set_timesteps(20)
-    for name in architectures.MOSS_IMAGE_SAMPLERS:
-        sched = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
+    for name, schedules in architectures.MOSS_IMAGE_SAMPLERS.items():
+        for schedule in schedules:
+            sched = moss_image._make_scheduler(name, schedule, 2.0)
+            sched.set_timesteps(4)
+            latents = sample
+            for t in sched.timesteps:
+                latents = sched.step(torch.randn_like(latents), t, latents).prev_sample
+            assert torch.isfinite(latents).all(), (name, schedule)
+        default = schedules[0]
+        sched = moss_image._make_scheduler(name, default, 2.0, torch.Generator().manual_seed(1))
         sched.set_timesteps(20)
-        # each step starts every `order` model calls (Heun / RES nS add stages); DEIS / SA-Solver stop above 0
-        assert torch.allclose(sched.sigmas.cpu()[: -1 : sched.order], ref.sigmas[:-1], atol=1e-5), name
-        assert torch.allclose(sched.timesteps.float()[:: sched.order], ref.timesteps, atol=1e-2), name
-        twin = moss_image._make_scheduler(name, 2.0, torch.Generator().manual_seed(1))
+        if default == "Automatic":
+            # each step starts every `order` model calls (Heun / RES nS add stages); DEIS / SA-Solver stop above 0
+            assert torch.allclose(sched.sigmas.cpu()[: -1 : sched.order], ref.sigmas[:-1], atol=1e-5), name
+            assert torch.allclose(sched.timesteps.float()[:: sched.order], ref.timesteps, atol=1e-2), name
+        twin = moss_image._make_scheduler(name, default, 2.0, torch.Generator().manual_seed(1))
         twin.set_timesteps(20)
         t = sched.timesteps[0]
         assert torch.equal(sched.step(sample, t, sample).prev_sample, twin.step(sample, t, sample).prev_sample), name
+        simple = moss_image._make_scheduler(name, "Simple", 2.0)
+        simple.set_timesteps(20)
+        anima_simple = schedulers.make_shifted_flow_scheduler(name, "Simple", 2.0)
+        anima_simple.set_timesteps(sigmas=np.linspace(1.0, 1 / 20, 20))
+        assert torch.allclose(simple.sigmas, anima_simple.sigmas), name
+        assert torch.allclose(simple.timesteps, anima_simple.timesteps), name
 
     # x0 ~ N(0, s^2) has an exact denoiser whose output changes every step, so the higher-order terms are exercised
     s = 0.5

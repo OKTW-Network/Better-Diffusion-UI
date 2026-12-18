@@ -21,7 +21,7 @@ from ..vendor.pipeline_moss_image import (
 )
 from . import loading, lora, runtime
 from . import offload as offload_mod
-from .schedulers import make_flow_scheduler
+from .schedulers import LinspaceFlowGrid, make_flow_scheduler, make_shifted_flow_scheduler
 
 # Non-default values from OpenMOSS-Team/MOSS-Image-SFT config.json files that affect the loaded modules; its transformer uses all defaults.
 # Text-only prompts give M-RoPE identical t/h/w positions, so mrope_section and max_position_embeddings do not change the output.
@@ -79,8 +79,12 @@ def adapt_transformer_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, t
     return adapted
 
 
-def _make_scheduler(sampler: str, shift: float, generator: torch.Generator | None = None) -> Any:
-    return make_flow_scheduler(sampler, MOSSImageScheduler(shift=shift), generator)
+def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None) -> Any:
+    if schedule == "Automatic":
+        return make_flow_scheduler(sampler, MOSSImageScheduler(shift=shift), generator)
+    if schedule == "Simple":
+        return make_flow_scheduler(sampler, LinspaceFlowGrid(shift=shift), generator)
+    return make_shifted_flow_scheduler(sampler, schedule, shift, generator)
 
 
 class MOSSImageRunner:
@@ -105,7 +109,7 @@ class MOSSImageRunner:
         rng_device: str | None = None,
     ) -> tuple[Image.Image, dict[str, Any]]:
         generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
-        self.pipe.scheduler = _make_scheduler(p.sampler, p.shift, generator)
+        self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, p.shift, generator)
         try:
             with (
                 self._prompt_cache.status(on_status),

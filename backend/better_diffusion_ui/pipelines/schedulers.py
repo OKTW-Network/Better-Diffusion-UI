@@ -434,6 +434,13 @@ def make_flow_scheduler(sampler: str, grid: Any, generator: torch.Generator | No
     return scheduler
 
 
+class LinspaceFlowGrid(FlowMatchEulerDiscreteScheduler):
+    """Unshifted linspace(1, 1/N, N) shifted once, avoiding diffusers' double shift of sigma_min when sigmas is None."""
+
+    def set_timesteps(self, num_inference_steps: int) -> None:
+        super().set_timesteps(sigmas=np.linspace(1.0, 1 / num_inference_steps, num_inference_steps))
+
+
 class ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
     """Beta spacing (arXiv 2407.12173) over the full unshifted training range [1/T, 1], then shifted.
 

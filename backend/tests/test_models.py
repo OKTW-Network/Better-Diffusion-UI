@@ -93,7 +93,11 @@ def test_rejects_unsafe_paths_and_invalid_params():
 
     moss = engine.GenerateParams(architecture="moss_image", prompt="cat", clip_skip=1, slg_layers=[24])
     assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip) == (5.0, [22], [24], None)
-    assert (moss.sampler, moss.scheduler) == ("Euler", "Simple")
+    assert (moss.sampler, moss.scheduler) == ("Euler", "Automatic")
+    moss_ms = engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M")
+    assert (moss_ms.sampler, moss_ms.scheduler) == ("DPM++ 2M", "Simple")
+    with pytest.raises(ValueError, match="does not support schedule type"):
+        engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M", scheduler="Automatic")
 
     with pytest.raises(ValueError, match="does not support sampler"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="DPM++ 2M Karras")
