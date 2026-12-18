@@ -1370,6 +1370,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
 
     monkeypatch.setattr(engine, "gpus", lambda: found)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda.tunable, "is_enabled", lambda: False)
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
     monkeypatch.setattr(
         settings,
