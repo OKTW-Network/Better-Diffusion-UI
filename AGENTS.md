@@ -4,7 +4,7 @@
 
 - `backend/`: FastAPI + diffusers + PyTorch (CUDA / ROCm / XPU), Python >=3.14.11, managed with `uv`
 - `frontend/`: React 19 + Vite + Tailwind CSS v4 + shadcn/ui (Base UI) + TanStack Query, managed with `pnpm`
-- `scripts/`: portable packager (`package.py`) for Windows x64 / Linux x86_64 and release launchers (`release/`)
+- `scripts/`: portable packager (`package.py`) for Windows x64 / Linux x86_64 / Linux arm64 and release launchers (`release/`)
 - `data/` (gitignored; override with `BETTER_DIFFUSION_UI_DATA`): models, outputs, settings, tokens, logs, caches. Model folders per architecture are listed in `README.md`.
 
 ## Development
@@ -100,10 +100,10 @@ CI pins CPU torch to `install_torch.py`'s versions; bump both together.
 ## Packaging
 
 ```sh
-uv run --no-project scripts/package.py  # both targets into build/; --target windows-x64 | linux-x64 for one
+uv run --no-project scripts/package.py  # all targets into build/; --target windows-x64 | linux-x64 | linux-arm64 for one
 ```
 
-Pushing a `v<version>` tag makes CI create a draft GitHub release with both packages; the tag must match the version in `backend/pyproject.toml`.
+Pushing a `v<version>` tag makes CI create a draft GitHub release with all packages; the tag must match the version in `backend/pyproject.toml`.
 
 ## Documentation
 

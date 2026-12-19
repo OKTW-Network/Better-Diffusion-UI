@@ -1,7 +1,7 @@
-"""Build Windows x64 and Linux x86_64 portable release packages for Better Diffusion UI.
+"""Build Windows x64, Linux x86_64, and Linux arm64 portable release packages for Better Diffusion UI.
 
 Usage:
-    uv run --no-project scripts/package.py [--target windows-x64|linux-x64]
+    uv run --no-project scripts/package.py [--target windows-x64|linux-x64|linux-arm64]
 
 Each package bundles the official uv release for its platform (SHA-256 verified).
 """
@@ -21,10 +21,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_FILES = (".python-version", "pyproject.toml", "uv.lock", "install_torch.py")
-TARGETS = ("windows-x64", "linux-x64")
+TARGETS = ("windows-x64", "linux-x64", "linux-arm64")
 LAUNCHER_FILES = {
     "windows-x64": ("setup.bat", "start.bat", "start-lan.bat"),
     "linux-x64": ("setup.sh", "start.sh", "start-lan.sh"),
+    "linux-arm64": ("setup.sh", "start.sh", "start-lan.sh"),
 }
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 GEIST_LICENSE = Path("frontend/node_modules/@fontsource-variable/geist/LICENSE")
@@ -35,6 +36,7 @@ UV_VERSION = "0.13.17"
 UV_ASSETS = {
     "windows-x64": ("uv-x86_64-pc-windows-msvc.zip", "uv.exe", "uv.exe"),
     "linux-x64": ("uv-x86_64-unknown-linux-gnu.tar.gz", "uv-x86_64-unknown-linux-gnu/uv", "uv"),
+    "linux-arm64": ("uv-aarch64-unknown-linux-gnu.tar.gz", "uv-aarch64-unknown-linux-gnu/uv", "uv"),
 }
 
 

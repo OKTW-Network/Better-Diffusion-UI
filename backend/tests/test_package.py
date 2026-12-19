@@ -64,12 +64,16 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
         lambda _version, target, bin_dir, _cache: (bin_dir / package.UV_ASSETS[target][2]).write_bytes(b"fake-uv"),
     )
 
-    (stage_dir, zip_path), (linux_stage, tar_path) = package.package_release(repo_root=repo, output_dir=out_dir)
+    (stage_dir, zip_path), (linux_stage, tar_path), (arm64_stage, arm64_tar_path) = package.package_release(
+        repo_root=repo, output_dir=out_dir
+    )
 
     assert stage_dir == out_dir / "windows-x64" / "Better Diffusion UI"
     assert zip_path == out_dir / "better-diffusion-ui-0.2.3-windows-x64.zip"
     assert linux_stage == out_dir / "linux-x64" / "Better Diffusion UI"
     assert tar_path == out_dir / "better-diffusion-ui-0.2.3-linux-x64.tar.gz"
+    assert arm64_stage == out_dir / "linux-arm64" / "Better Diffusion UI"
+    assert arm64_tar_path == out_dir / "better-diffusion-ui-0.2.3-linux-arm64.tar.gz"
     assert stage_dir.is_dir()
     assert zip_path.is_file()
 
@@ -109,16 +113,17 @@ def test_package_release_layout_and_zip(tmp_path, monkeypatch):
     assert (stage_dir / "README.txt").read_bytes() == b"windows-x64\r\nreadme\r\n"
 
     linux_rel = {rel.replace("uv.exe", "uv").replace(".bat", ".sh") for rel in expected_rel}
-    with tarfile.open(tar_path, "r:gz") as tf:
-        members = {m.name.removeprefix(prefix): m for m in tf.getmembers() if m.isfile()}
-        assert set(members) == linux_rel
-        for rel, member in members.items():
-            executable = rel.endswith(".sh") or rel == "app/bin/uv"
-            assert member.mode == (0o755 if executable else 0o644), rel
-        start = tf.extractfile(prefix + "start.sh").read()
-        readme = tf.extractfile(prefix + "README.txt").read()
-    assert b"\r" not in start and start.startswith(b"#!/bin/sh\n")
-    assert readme == b"linux-x64\nreadme\n"
+    for archive_target, archive_path in (("linux-x64", tar_path), ("linux-arm64", arm64_tar_path)):
+        with tarfile.open(archive_path, "r:gz") as tf:
+            members = {m.name.removeprefix(prefix): m for m in tf.getmembers() if m.isfile()}
+            assert set(members) == linux_rel
+            for rel, member in members.items():
+                executable = rel.endswith(".sh") or rel == "app/bin/uv"
+                assert member.mode == (0o755 if executable else 0o644), rel
+            start = tf.extractfile(prefix + "start.sh").read()
+            readme = tf.extractfile(prefix + "README.txt").read()
+        assert b"\r" not in start and start.startswith(b"#!/bin/sh\n")
+        assert readme == f"{archive_target}\nreadme\n".encode()
 
 
 def test_bat_launchers_separate_non_ascii_lines():

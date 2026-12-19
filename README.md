@@ -22,7 +22,7 @@
 
 ### 支援的顯示卡
 
-| 廠牌 | 支援範圍（Windows x64 / Linux x86_64） | 需求與參考 |
+| 廠牌 | 支援範圍（Windows x64 / Linux x86_64，Linux arm64 僅支援 NVIDIA） | 需求與參考 |
 | :--- | :--- | :--- |
 | **NVIDIA** | GTX 16 / RTX 20 系列以上 | 驅動程式 ≥ 580（建議 595 以上） |
 | **AMD** | RX 7000 / 9000 系列與 RDNA 3 / 3.5 APU | 詳細型號見 [AMD 官方清單](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html) |
@@ -37,7 +37,7 @@
 
      ```sh
      sudo apt install build-essential   # Debian / Ubuntu
-     tar -xzf better-diffusion-ui-<版本>-linux-x64.tar.gz
+     tar -xzf better-diffusion-ui-<版本>-linux-x64.tar.gz   # arm64 改用 -linux-arm64.tar.gz
      cd "Better Diffusion UI"
      ./start.sh                         # 區網連線改用 ./start-lan.sh
      ```
