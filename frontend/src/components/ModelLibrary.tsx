@@ -248,11 +248,12 @@ export function ModelLibrary({
                       {folder.slice(root.length + 1)}
                     </h4>
                     {items.map((e) => (
+                      // contain-intrinsic-size is content-box (excludes p-1.5), so match CoverImage's size-10
                       <button
                         key={e.name}
                         type="button"
                         onClick={() => setSelectedKey(entryKey(e))}
-                        className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left [content-visibility:auto] [contain-intrinsic-size:auto_52px] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left [content-visibility:auto] [contain-intrinsic-size:auto_2.5rem] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       >
                         <CoverImage
                           src={e.cover != null ? modelCoverUrl(e) : null}
