@@ -30,7 +30,7 @@
 
 ### 下載與啟動
 
-1. 從最新 [CI Artifacts](https://github.com/OKTW-Network/Better-Diffusion-UI/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 下載對應系統的免安裝版（需登入 GitHub），解壓縮到剩餘空間充足的資料夾。
+1. 從 [Releases](https://github.com/OKTW-Network/Better-Diffusion-UI/releases/latest) 下載對應系統的免安裝版（想使用最新開發版，可改從 [CI Artifacts](https://github.com/OKTW-Network/Better-Diffusion-UI/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 下載，需登入 GitHub），解壓縮到剩餘空間充足的資料夾。
 2. 啟動程式：
    - **Windows**：連點兩下 `start.bat`（僅供本機開啟，預設 `http://127.0.0.1:8765`）。想讓同一區網的手機或平板連線，改執行 `start-lan.bat` 並用手機掃描終端機上的 QR Code。
    - **Linux / WSL2**：先安裝 C 編譯器（供編譯加速使用），並參考下方「**Linux / WSL2 使用注意事項**」完成前置設定後，解壓縮並執行啟動檔：
