@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Power, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { version as frontendVersion } from '../../package.json'
 import {
   collectGarbage,
   getSettings,
   shutdownServer,
   updateSettings,
   type CpuOffloadMode,
-  type DeviceInfo,
+  type HealthInfo,
   type ModelsCatalog,
   type Precision,
   type SystemSettings,
@@ -35,10 +36,11 @@ import { NumberField } from '@/components/ui/number-field'
 import { Switch } from '@/components/ui/switch'
 import { LANGUAGES } from '@/i18n'
 import { clampDimension } from '@/lib/generation'
+import { cn } from '@/lib/utils'
 
 interface SystemSettingsTabProps {
   catalog: ModelsCatalog | undefined
-  deviceInfo: DeviceInfo | undefined
+  deviceInfo: HealthInfo | undefined
   serverOffline: boolean
 }
 
@@ -109,6 +111,7 @@ export function SystemSettingsTab({
 
   const saveSettings = (next: SystemSettings) => settingsMutation.mutate(next)
 
+  const backendVersion = deviceInfo?.version
   const gpuName = deviceInfo?.gpu
   const noTriton = deviceInfo?.triton === false
   const torchCompile = systemSettings.torch_compile && !noTriton
@@ -328,6 +331,23 @@ export function SystemSettingsTab({
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">PyTorch</span>
             <span className="truncate font-mono text-[11px]">{deviceInfo?.torch ?? '—'}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-muted-foreground">{t('frontendVersion')}</span>
+            <span className="font-mono text-[11px] tabular-nums">{frontendVersion}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-muted-foreground">{t('backendVersion')}</span>
+            <span
+              className={cn(
+                'font-mono text-[11px] tabular-nums',
+                backendVersion &&
+                  backendVersion !== frontendVersion &&
+                  'text-amber-600 dark:text-amber-400',
+              )}
+            >
+              {backendVersion ?? '—'}
+            </span>
           </div>
           <div className="grid gap-1 border-t border-border/60 pt-2">
             <span className="text-muted-foreground">{t('modelsFolder')}</span>

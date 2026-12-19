@@ -137,6 +137,8 @@ const en = {
   system: 'System',
   systemInfo: 'System Info',
   backend: 'Backend',
+  frontendVersion: 'Frontend Version',
+  backendVersion: 'Backend Version',
   modelsFolder: 'Models Folder',
   server: 'Server',
   freeMemoryTitle: 'Run garbage collection and release cached GPU / pinned memory',

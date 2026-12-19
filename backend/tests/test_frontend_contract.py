@@ -1,6 +1,8 @@
 """Values the frontend repeats from the backend: renaming or changing one side alone breaks the UI silently."""
 
+import json
 import re
+import tomllib
 from pathlib import Path
 
 from better_diffusion_ui import events
@@ -31,3 +33,10 @@ def test_frontend_limits_match_generate_params():
     assert consts["MAX_DIM"] == _bound("width", "le") == _bound("height", "le")
     assert consts["MAX_STEPS"] == _bound("steps", "le")
     assert consts["MAX_CFG"] == _bound("cfg", "le")
+
+
+def test_frontend_version_matches_pyproject():
+    root = SRC.parents[1]
+    backend = tomllib.loads((root / "backend" / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    frontend = json.loads((root / "frontend" / "package.json").read_text(encoding="utf-8"))["version"]
+    assert frontend == backend

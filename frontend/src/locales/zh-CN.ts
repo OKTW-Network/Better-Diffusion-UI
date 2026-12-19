@@ -134,6 +134,8 @@ const zhCN: Locale = {
   system: '系统',
   systemInfo: '系统信息',
   backend: '后端',
+  frontendVersion: '前端版本',
+  backendVersion: '后端版本',
   modelsFolder: '模型文件夹',
   server: '服务器',
   freeMemoryTitle: '执行垃圾回收，并释放缓存的显存和锁页内存',

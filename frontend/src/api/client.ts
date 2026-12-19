@@ -9,7 +9,7 @@ export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
 export type Job = components['schemas']['Job']
 export type ImageMeta = components['schemas']['ImageMeta']
-export type DeviceInfo = components['schemas']['DeviceInfo']
+export type HealthInfo = components['schemas']['HealthInfo']
 export type SamplingOptions = components['schemas']['SamplingOptions']
 export type LoraRef = components['schemas']['LoraRef']
 export type TagList = components['schemas']['TagList']
@@ -58,7 +58,7 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({
 
 export const signIn = (token: string) =>
   api<void>('/auth', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
-export const getHealth = () => api<DeviceInfo>('/health')
+export const getHealth = () => api<HealthInfo>('/health')
 export const getSettings = () => api<SystemSettings>('/settings')
 export const updateSettings = (s: SystemSettings) => api<SystemSettings>('/settings', jsonInit('PUT', s))
 export const collectGarbage = () => api<void>('/gc', { method: 'POST' })

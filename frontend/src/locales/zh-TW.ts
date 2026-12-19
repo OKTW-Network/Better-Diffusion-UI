@@ -134,6 +134,8 @@ const zhTW: Locale = {
   system: '系統',
   systemInfo: '系統資訊',
   backend: '後端',
+  frontendVersion: '前端版本',
+  backendVersion: '後端版本',
   modelsFolder: '模型資料夾',
   server: '伺服器',
   freeMemoryTitle: '執行垃圾回收，並釋放快取的 GPU 記憶體與 pinned memory',

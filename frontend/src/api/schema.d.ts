@@ -604,31 +604,6 @@ export interface components {
             /** Default Files */
             default_files?: string[];
         };
-        /** DeviceInfo */
-        DeviceInfo: {
-            /** Torch */
-            torch: string;
-            /** Cuda */
-            cuda: string | null;
-            /** Hip */
-            hip: string | null;
-            /** Xpu */
-            xpu: string | null;
-            /** Gpu */
-            gpu: string | null;
-            /**
-             * Device Index
-             * @description GPU in use, after resolving the automatic choice
-             */
-            device_index: number | null;
-            /** Gpus */
-            gpus: components["schemas"]["GpuInfo"][];
-            /**
-             * Triton
-             * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
-             */
-            triton: boolean;
-        };
         /** Download */
         Download: {
             /** Id */
@@ -798,6 +773,33 @@ export interface components {
              * @description Most frequent training caption tags (kohya)
              */
             tags?: string[];
+        };
+        /** HealthInfo */
+        HealthInfo: {
+            /** Torch */
+            torch: string;
+            /** Cuda */
+            cuda: string | null;
+            /** Hip */
+            hip: string | null;
+            /** Xpu */
+            xpu: string | null;
+            /** Gpu */
+            gpu: string | null;
+            /**
+             * Device Index
+             * @description GPU in use, after resolving the automatic choice
+             */
+            device_index: number | null;
+            /** Gpus */
+            gpus: components["schemas"]["GpuInfo"][];
+            /**
+             * Triton
+             * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
+             */
+            triton: boolean;
+            /** Version */
+            version: string;
         };
         /** IdentifyResult */
         IdentifyResult: {
@@ -1203,7 +1205,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeviceInfo"];
+                    "application/json": components["schemas"]["HealthInfo"];
                 };
             };
         };

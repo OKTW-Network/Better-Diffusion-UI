@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -25,6 +26,9 @@ from . import (
 )
 
 log = logging.getLogger(__name__)
+VERSION = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))[
+    "project"
+]["version"]
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 _IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 
@@ -42,7 +46,7 @@ async def lifespan(_: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="Better Diffusion UI", lifespan=lifespan)
+app = FastAPI(title="Better Diffusion UI", version=VERSION, lifespan=lifespan)
 app.add_middleware(events.OriginMiddleware)
 app.add_middleware(auth.TokenMiddleware)
 
@@ -54,8 +58,8 @@ def _job(job_id: str) -> jobs.Job:
 
 
 @app.get("/api/health")
-def health() -> schemas.DeviceInfo:
-    return worker_process.device_info()
+def health() -> schemas.HealthInfo:
+    return schemas.HealthInfo(**worker_process.device_info().model_dump(), version=VERSION)
 
 
 @app.get("/api/settings")

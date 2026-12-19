@@ -1,6 +1,7 @@
 import { Moon, Settings, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ArchitectureInfo, DeviceInfo, ModelsCatalog } from '@/api/client'
+import { version } from '../../package.json'
+import type { ArchitectureInfo, HealthInfo, ModelsCatalog } from '@/api/client'
 import { GenerationSettingsTab } from '@/components/GenerationSettingsTab'
 import { SystemSettingsTab } from '@/components/SystemSettingsTab'
 import { Button } from '@/components/ui/button'
@@ -21,7 +22,7 @@ interface SettingsSidebarProps {
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
-  deviceInfo: DeviceInfo | undefined
+  deviceInfo: HealthInfo | undefined
   serverOffline: boolean
   highlightedField: string | null
   darkMode: boolean
@@ -77,7 +78,12 @@ export function SettingsSidebar({
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
         <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold">Better Diffusion UI</h1>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <h1 className="truncate text-sm font-semibold">Better Diffusion UI</h1>
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+              v{version}
+            </span>
+          </div>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass)} />
             <span className="truncate">{statusLabel}</span>

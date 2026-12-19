@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from better_diffusion_ui import auth, civitai_downloads, events, jobs, models, server, store
+from better_diffusion_ui import auth, civitai_downloads, events, jobs, models, schemas, server, store, worker_process
 from tests.test_store import FIELDS
 
 
@@ -124,3 +124,14 @@ def test_job_endpoints_run_on_event_loop(monkeypatch, fixed_token):
 
     assert [name for name, _ in loops] == ["submit", "job", "job", "cancel"]
     assert len({loop for _, loop in loops}) == 1
+
+
+def test_health_includes_backend_version(monkeypatch, fixed_token):
+    info = schemas.DeviceInfo(
+        torch="2.15.0", cuda=None, hip=None, xpu=None, gpu="Test GPU", device_index=0, gpus=[], triton=False
+    )
+    monkeypatch.setattr(worker_process, "device_info", lambda: info)
+    res = _client().get("/api/health")
+    assert res.status_code == 200
+    assert res.json()["version"] == server.VERSION
+    assert res.json()["gpu"] == "Test GPU"

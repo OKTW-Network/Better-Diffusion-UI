@@ -128,6 +128,10 @@ class DeviceInfo(BaseModel):
     triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
 
 
+class HealthInfo(DeviceInfo):
+    version: str
+
+
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str

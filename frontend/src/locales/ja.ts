@@ -136,6 +136,8 @@ const ja: Locale = {
   system: 'システム',
   systemInfo: 'システム情報',
   backend: 'バックエンド',
+  frontendVersion: 'フロントエンドバージョン',
+  backendVersion: 'バックエンドバージョン',
   modelsFolder: 'モデルフォルダー',
   server: 'サーバー',
   freeMemoryTitle: 'ガベージコレクションを実行し、キャッシュされた GPU メモリとピン留めメモリを解放します',
