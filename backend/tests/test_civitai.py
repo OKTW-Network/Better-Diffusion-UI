@@ -4,8 +4,10 @@ import io
 import json
 import os
 import stat
+import threading
 import urllib.error
 import urllib.parse
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -273,6 +275,10 @@ def test_identify_and_download_endpoints(model_root, monkeypatch):
 
     assert start(10).status_code == 400  # pickle files are never offered
     assert start(9, "anima/lora").status_code == 400
+    elsewhere = model_root / "elsewhere/B.safetensors"
+    with monkeypatch.context() as m:  # a shortcut already provides this name, which Windows compares ignoring case
+        m.setattr(models, "_shortcuts", lambda folder: [(folder / "b.lnk", elsewhere)])
+        assert start(9).status_code == 409
     first = start(9).json()
     assert first["name"] == "b.safetensors"
     assert start(9).status_code == 409
@@ -283,6 +289,36 @@ def test_identify_and_download_endpoints(model_root, monkeypatch):
     client.delete(f"/api/civitai/downloads/{second['id']}")
     client.delete(f"/api/civitai/downloads/{second['id']}")
     assert client.get("/api/civitai/downloads").json() == []
+
+
+def test_shortcut_checks_stay_off_the_event_loop(model_root, monkeypatch):
+    """A target on a sleeping disk blocks until it spins up, which would freeze every other request."""
+    weights = model_root / "elsewhere/b.safetensors"
+    weights.parent.mkdir()
+    weights.write_bytes(b"lora")
+    (model_root / "sdxl/lora").mkdir(parents=True)
+    file = {"id": 9, "name": "b.safetensors", "sizeKB": 1, "metadata": {"format": "SafeTensor"}, "downloadUrl": "u"}
+    version = {"id": 2, "modelId": 1, "name": "v1", "baseModel": "Illustrious", "files": [file]}
+    threads = []
+
+    def shortcuts(folder):
+        threads.append(threading.get_ident())
+        return [(folder / "b.lnk", weights)]
+
+    async def body():
+        return _png()
+
+    async def requests():
+        with pytest.raises(FileExistsError):
+            await civitai_downloads.submit(
+                civitai_downloads.DownloadRequest(version_id=2, file_id=9, folder="sdxl/lora")
+            )
+        await server.set_model_cover(SimpleNamespace(body=body), "sdxl/lora", "b.safetensors")
+
+    monkeypatch.setattr(civitai, "get_json", lambda path: version | {"model": {"name": "A", "type": "LORA"}})
+    monkeypatch.setattr(models, "_shortcuts", shortcuts)
+    asyncio.run(requests())
+    assert threads and threading.get_ident() not in threads
 
 
 def test_delete_model_and_non_lora_default_prompt(model_root, monkeypatch):

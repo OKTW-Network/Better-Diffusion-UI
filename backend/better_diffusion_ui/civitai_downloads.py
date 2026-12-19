@@ -65,7 +65,7 @@ async def submit(req: DownloadRequest) -> Download:
         raise ValueError(f"{model.get('type')} for {version.base_model} cannot go into {req.folder}")
     name = models.validate_safetensors_relpath(file.name)
     target = models.model_path(req.folder, name)
-    if target.exists():
+    if target.exists() or await asyncio.to_thread(models.find_shortcuts, target):
         raise FileExistsError(f"{name} already exists in {req.folder}")
     if any(d.folder == req.folder and d.name == name and d.status not in FINAL for d in downloads.values()):
         raise FileExistsError(f"{name} is already downloading")
@@ -165,7 +165,7 @@ def _download(dl: Download) -> None:
     if dl.sha256 and hasher.hexdigest().upper() != dl.sha256.upper():
         part.unlink(missing_ok=True)
         raise civitai.CivitaiError("SHA-256 mismatch; the partial file was removed, try again")
-    if target.exists():
+    if target.exists() or models.find_shortcuts(target):
         raise FileExistsError(f"{dl.name} appeared in {dl.folder} during the download")
     os.replace(part, target)
     # a sidecar or cover left by an earlier file of the same name describes something else

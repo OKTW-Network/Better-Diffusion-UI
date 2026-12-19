@@ -102,6 +102,7 @@
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 
+- **把模型放在其他位置**：支援軟連結（soft link）與捷徑（`.lnk`，僅限 Windows，不支援網路位置），放入對應的元件子資料夾即可。
 - **Krea 2**：主模型（Diffusion Model）須先同意 Krea 2 授權條款才能下載，因此不會自動下載，請用以下任一方式取得：
   - 從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重，放入 `data/models/krea2/transformer/`。
   - 在「模型管理 → Civitai」搜尋 Krea 2 模型後按下載，按下即表示同意該模型的授權。

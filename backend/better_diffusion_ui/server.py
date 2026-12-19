@@ -163,7 +163,7 @@ def model_cover(folder: str, name: str):
 @app.put("/api/models/cover")
 async def set_model_cover(request: Request, folder: str, name: str, image_id: str | None = None) -> library.ModelEntry:
     """Cover from a history image (`image_id`) or from an uploaded image in the request body."""
-    target = _model(folder, name)
+    target = await asyncio.to_thread(_model, folder, name)
     if image_id is not None:
         path = store.path_of(image_id)
         if not path or not path.is_file():
@@ -175,7 +175,7 @@ async def set_model_cover(request: Request, folder: str, name: str, image_id: st
         await asyncio.to_thread(library.save_cover, target, data)
     except (UnidentifiedImageError, DecompressionBombError, OSError, ValueError) as e:
         raise HTTPException(400, f"not a readable image: {e}") from e
-    return _changed_entry(folder, target)
+    return await asyncio.to_thread(_changed_entry, folder, target)
 
 
 @app.delete("/api/models/cover")

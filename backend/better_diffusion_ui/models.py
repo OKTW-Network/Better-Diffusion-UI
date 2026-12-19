@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from pydantic import Field, model_validator
 
-from . import MODELS
+from . import MODELS, lnk
 from .architectures import ARCHITECTURES, SLOT_FOLDERS, find_default_source
 from .schemas import ArchitectureId, LoraRef, ModelsCatalog, SamplingOptions, Seed
 
@@ -116,19 +117,56 @@ def component_ready(path: Path) -> bool:
     return all(p.is_file() for p in shard_paths(path))
 
 
-def _scan_safetensors(folder: Path) -> list[str]:
-    if not folder.is_dir():
+def _shortcuts(folder: Path) -> list[tuple[Path, Path]]:
+    """Every Windows shortcut in a component folder with its target; none on other systems."""
+    if sys.platform != "win32":
         return []
-    found: list[str] = []
-    for p in folder.iterdir():
-        if p.name.startswith("."):
+    return [(link, target) for link in sorted(folder.glob("*.lnk")) if (target := lnk.target(link))]
+
+
+def find_shortcuts(path: Path) -> list[tuple[Path, Path]]:
+    """Return the shortcuts that stand in for a model missing from path itself, with their unchecked targets."""
+    if path.exists():
+        return []
+    name = path.name.casefold()  # Windows file names ignore case
+    return [(link, target) for link, target in _shortcuts(path.parent) if target.name.casefold() == name]
+
+
+def follow(path: Path) -> Path:
+    """Return where a model's weights are: path, or the target of the shortcut standing in for it. Only read there."""
+    shortcuts = find_shortcuts(path)
+    if not shortcuts:
+        return path
+    for _, target in shortcuts:
+        if component_ready(target):
+            return target
+    link, target = shortcuts[0]
+    raise FileNotFoundError(f"shortcut '{link.name}' points to a missing or incomplete model: {target}")
+
+
+def model_files(folder: str) -> dict[str, Path]:
+    """Return every ready model of a component folder by name, with where its weights are."""
+    base = MODELS / folder
+    if not base.is_dir():
+        return {}
+    found: dict[str, Path] = {}
+    seen: set[str] = set()
+    linked = [target for _, target in _shortcuts(base) if not (base / target.name).exists()]
+    for p in (*base.iterdir(), *linked):
+        name = p.name.casefold()
+        if name.startswith(".") or (name in seen and p in linked):
             continue
         shard = _SHARD_RE.match(p.name)
-        if p.is_file() and (p.suffix.lower() != ".safetensors" or (shard and int(shard.group(2)) != 1)):
+        try:
+            if p.is_file() and (p.suffix.lower() != ".safetensors" or (shard and int(shard.group(2)) != 1)):
+                continue
+            ready = component_ready(p)
+        except OSError:  # one unreadable folder must not hide every other model
             continue
-        if component_ready(p):
-            found.append(p.name)
-    return sorted(found)
+        if ready:
+            found[p.name] = p
+            seen.add(name)
+    return dict(sorted(found.items()))
 
 
 def catalog() -> ModelsCatalog:
@@ -137,7 +175,7 @@ def catalog() -> ModelsCatalog:
     return ModelsCatalog(
         models_dir=str(MODELS),
         architectures=list(ARCHITECTURES.values()),
-        files={folder: _scan_safetensors(MODELS / folder) for folder in SLOT_FOLDERS},
+        files={folder: list(model_files(folder)) for folder in SLOT_FOLDERS},
     )
 
 
@@ -171,7 +209,7 @@ def model_path(folder: str, name: str) -> Path:
 def resolve_lora(architecture: ArchitectureId, relpath: str) -> Path:
     folder = ARCHITECTURES[architecture].lora_folder
     clean = validate_safetensors_relpath(relpath)
-    target = model_path(folder, clean)
+    target = follow(model_path(folder, clean))
     if not target.is_file():
         raise FileNotFoundError(f"LoRA not found in {folder}: {clean}")
     return target
@@ -198,7 +236,7 @@ def resolve_components(
                 raise ValueError(f"missing required component '{slot.key}' ({slot.label}) for {architecture}")
             continue
         clean = validate_component_relpath(raw)
-        target = model_path(slot.folder, clean)
+        target = follow(model_path(slot.folder, clean))
         if target.is_file() and not clean.lower().endswith(".safetensors"):
             raise ValueError(f"only .safetensors files are supported: {clean}")
         if component_ready(target) or (

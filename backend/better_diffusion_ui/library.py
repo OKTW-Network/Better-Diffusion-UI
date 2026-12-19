@@ -71,10 +71,11 @@ def resolve(folder: str, name: str) -> Path:
         raise ValueError(f"unknown model folder: {folder}")
     clean = models.validate_component_relpath(name)
     target = models.model_path(folder, clean)
+    weights = models.follow(target)
     # sidecars, covers, tokenizer files and download parts share the folder but are no models
-    if clean.startswith(".") or (target.is_file() and not clean.lower().endswith(".safetensors")):
+    if clean.startswith(".") or (weights.is_file() and not clean.lower().endswith(".safetensors")):
         raise ValueError(f"not a model: {name}")
-    if not models.component_ready(target):
+    if not models.component_ready(weights):
         raise FileNotFoundError(f"model not found in {folder}: {name}")
     return target
 
@@ -112,33 +113,35 @@ def update_meta(target: Path, **changes) -> ModelMeta:
         return write_meta(target, read_meta(target).model_copy(update=changes))
 
 
-def entry(folder: str, target: Path) -> ModelEntry:
+def entry(folder: str, target: Path, weights: Path | None = None) -> ModelEntry:
     cover = cover_path(target)
     return ModelEntry(
         folder=folder,
         name=target.name,
-        size=sum(p.stat().st_size for p in models.shard_paths(target)),
+        size=sum(p.stat().st_size for p in models.shard_paths(weights or models.follow(target))),
         meta=read_meta(target),
         cover=cover.stat().st_mtime_ns if cover else None,
     )
 
 
 def list_entries() -> list[ModelEntry]:
-    files = models.catalog().files
     return [
-        entry(folder, models.MODELS / folder / name) for folder in architectures.SLOT_FOLDERS for name in files[folder]
+        entry(folder, models.MODELS / folder / name, weights)
+        for folder in architectures.SLOT_FOLDERS
+        for name, weights in models.model_files(folder).items()
     ]
 
 
 def sha256(target: Path) -> str | None:
     """SHA-256 of a single-file model (cached in the sidecar); None for shard sets, which Civitai never hosts."""
-    if target.is_dir() or len(models.shard_paths(target)) > 1:
+    weights = models.follow(target)
+    if weights.is_dir() or len(models.shard_paths(weights)) > 1:
         return None
-    st = target.stat()
+    st = weights.stat()
     meta = read_meta(target)
     if meta.sha256 and meta.hashed_size == st.st_size and meta.hashed_mtime_ns == st.st_mtime_ns:
         return meta.sha256
-    with target.open("rb") as f:
+    with weights.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest().upper()
     update_meta(target, sha256=digest, hashed_size=st.st_size, hashed_mtime_ns=st.st_mtime_ns)
     return digest
@@ -164,10 +167,19 @@ def remove_cover(target: Path) -> None:
 
 
 def delete_model(target: Path) -> None:
-    """Delete a model (single file, flat shard set, or shard directory) along with its sidecar and covers."""
+    """Delete a model (single file, flat shard set, or shard directory) along with its sidecar and covers.
+
+    For a model behind shortcuts or a symlink, delete every link and never the weights they point to.
+    """
     with _lock:
-        if target.is_dir():
-            shutil.rmtree(target)
+        if shortcuts := models.find_shortcuts(target):
+            for link, _ in shortcuts:
+                link.unlink()
+        elif target.is_dir():
+            if target.is_symlink() or target.is_junction():
+                target.unlink()
+            else:
+                shutil.rmtree(target)
         else:
             for p in models.shard_paths(target):
                 p.unlink(missing_ok=True)
@@ -178,7 +190,7 @@ def delete_model(target: Path) -> None:
 def header_info(target: Path) -> HeaderInfo:
     """Title and top caption tags from the safetensors header metadata, when the trainer wrote them."""
     try:
-        with safe_open(str(models.shard_paths(target)[0]), "np") as f:
+        with safe_open(str(models.shard_paths(models.follow(target))[0]), "np") as f:
             meta = f.metadata() or {}
     except (OSError, ValueError, SafetensorError):
         return HeaderInfo()

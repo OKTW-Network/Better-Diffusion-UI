@@ -1,7 +1,11 @@
 import asyncio
 import json
+import locale
 import logging
+import os
 import shutil
+import struct
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +17,7 @@ from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressRep
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import architectures, engine, hf_downloads, models, server
+from better_diffusion_ui import architectures, engine, hf_downloads, library, lnk, models, server
 from better_diffusion_ui.pipelines import anima, anima_3_8b, loading, moss_image, quant, sdxl
 
 
@@ -56,6 +60,102 @@ def test_catalog_lists_only_visible_safetensors(model_root):
     bad_count = ckpt / "model-00001-of-00000.safetensors"
     assert models.shard_paths(bad_count) == [bad_count]
     assert not models.component_ready(bad_count)
+
+
+def _write_lnk(path: Path, target: Path | str, *, wide: bool = False, share: str | None = None) -> None:
+    ansi = locale.getencoding()
+    text = b"?\0" if wide else str(target).encode(ansi) + b"\0"
+    if share is not None:
+        net = share.encode(ansi) + b"\0"
+        body = struct.pack("<5I", 20 + len(net), 0, 20, 0, 0) + net
+        info = struct.pack("<7I", 28 + len(body) + len(text), 28, 2, 0, 0, 28, 28 + len(body)) + body + text
+    elif wide:
+        unicode_path = str(target).encode("utf-16-le") + b"\0\0"
+        end = 38 + len(unicode_path)
+        info = struct.pack("<9I", end + 2, 36, 1, 0, 36, 0, 37, 38, end) + text + unicode_path + b"\0\0"
+    else:
+        info = struct.pack("<7I", 28 + len(text), 28, 1, 0, 28, 0, 28 + len(text) - 1) + text
+    path.write_bytes(struct.pack("<I16xI52x", 76, 3) + struct.pack("<H", 4) + b"id\0\0" + info)
+
+
+def test_shortcuts_stand_in_for_models_but_are_never_written_through(model_root, monkeypatch):
+    models.ensure_model_dirs()
+    ckpt = model_root / "sdxl" / "checkpoint"
+    elsewhere = model_root / "elsewhere"
+    weights = elsewhere / "x.safetensors"
+    shards = elsewhere / "分片モデル"
+    shards.mkdir(parents=True)
+    weights.write_bytes(b"weights")
+    for k in (1, 2):
+        (shards / f"model-{k:05d}-of-00002.safetensors").write_bytes(b"ok")
+    file_link, shard_link = ckpt / "x.safetensors - Shortcut.lnk", ckpt / "shards.lnk"
+    _write_lnk(file_link, weights)
+    _write_lnk(shard_link, shards, wide=True)
+    _write_lnk(ckpt / "many.lnk", elsewhere)
+    (ckpt / "broken.lnk").write_bytes(b"not a shortcut")
+    _write_lnk(ckpt / "gone.lnk", elsewhere / "sd_xl_base_1.0.safetensors")
+    second_link, locked = ckpt / "x again.lnk", elsewhere / "locked"
+    _write_lnk(second_link, weights)
+    locked.mkdir()
+    _write_lnk(ckpt / "locked.lnk", locked)
+    iterdir = Path.iterdir
+
+    def guarded_iterdir(path):
+        if path == locked:
+            raise PermissionError(13, "Access is denied", str(path))
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", guarded_iterdir)
+
+    def resolve(name):
+        return models.resolve_components("sdxl", {"checkpoint": name}, allow_missing_defaults=True)["checkpoint"]
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert models.catalog().files["sdxl/checkpoint"] == []
+    with pytest.raises(FileNotFoundError):
+        resolve("x.safetensors")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert models.catalog().files["sdxl/checkpoint"] == ["x.safetensors", "分片モデル"]
+    assert (resolve("x.safetensors"), resolve("分片モデル")) == (weights, shards)
+    assert resolve("X.SafeTensors") == weights  # Windows file names ignore case
+    lora_link = model_root / "sdxl" / "lora" / "style.lnk"
+    _write_lnk(lora_link, weights)
+    assert models.resolve_lora("sdxl", "x.safetensors") == weights
+    lora_link.unlink()
+    with pytest.raises(FileNotFoundError, match="gone.lnk"):  # not downloaded again while its drive is away
+        resolve("sd_xl_base_1.0.safetensors")
+
+    outside = sorted(elsewhere.rglob("*"))
+    target = library.resolve("sdxl/checkpoint", "x.safetensors")
+    assert library.sha256(target)
+    assert library.sidecar_path(target) == ckpt / "x.bdui.json" and library.sidecar_path(target).is_file()
+    assert [(e.name, e.size) for e in library.list_entries()] == [("x.safetensors", 7), ("分片モデル", 4)]
+    library.delete_model(target)
+    library.delete_model(library.resolve("sdxl/checkpoint", "分片モデル"))
+    assert not file_link.exists() and not shard_link.exists() and not library.sidecar_path(target).exists()
+    assert not second_link.exists() and models.catalog().files["sdxl/checkpoint"] == []
+    assert sorted(elsewhere.rglob("*")) == outside
+
+    _write_lnk(ckpt / "net.lnk", r"loras\a.safetensors", share=r"\\nas\models")
+    assert lnk.target(ckpt / "net.lnk") is None
+
+
+def test_deleting_a_linked_shard_folder_keeps_its_target(model_root):
+    shards = model_root / "elsewhere" / "sharded"
+    shards.mkdir(parents=True)
+    shard = shards / "model-00001-of-00001.safetensors"
+    shard.write_bytes(b"ok")
+    link = model_root / "sdxl" / "checkpoint" / "sharded"
+    link.parent.mkdir(parents=True)
+    if sys.platform == "win32":  # symlinks need Developer Mode there, junctions do not
+        import _winapi
+
+        _winapi.CreateJunction(str(shards), str(link))
+    else:
+        link.symlink_to(shards)
+    library.delete_model(library.resolve("sdxl/checkpoint", "sharded"))
+    assert not os.path.lexists(link) and shard.is_file()
 
 
 def test_rejects_unsafe_paths_and_invalid_params():
