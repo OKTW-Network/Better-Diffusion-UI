@@ -10,11 +10,11 @@
 
 ## 特色
 
-- **獨立環境，不弄亂系統**：首次啟動會自動建置執行環境，所有檔案都集中在同一個資料夾。選好模型後按下 **Generate** 就會自動下載並開始生成。
+- **獨立環境，不弄亂系統**：首次啟動會自動建置執行環境，所有檔案都集中在同一個資料夾。選好模型後按下 **生成** 就會自動下載並開始生成。
 - **支援三大廠牌顯示卡**：NVIDIA、AMD、Intel 顯示卡皆可使用，自動偵測硬體並搭配對應的 PyTorch 環境。
 - **效能與記憶體兼顧**：支援平行快速載入模型、`torch.compile` 與低精度加速，同時提供 CPU Offload 與量化模型支援，高階顯示卡跑得更快，VRAM 較小也能順利生成。
 - **多架構與 LoRA 支援**：支援 SDXL、Anima、Anima 3.8B、MOSS-Image 與 Krea 2，也能直接放入自己的模型與 LoRA。
-- **電腦與手機都順手**：支援區網手機掃描 QR Code 遠端操作與即時生成預覽。生成的 PNG 會內嵌完整參數，瀏覽歷史圖庫時可一鍵還原參數。
+- **電腦與手機都順手**：支援區網手機掃描 QR Code 遠端操作與即時生成預覽。介面支援繁中、簡中、日文與英文，提示詞支援 Danbooru 標籤自動補完（SDXL 與 Anima 系列亦支援 A1111 權重語法）。生成的 PNG 會內嵌完整參數，瀏覽歷史圖庫時可一鍵還原參數。
 
 ---
 
@@ -32,7 +32,7 @@
 
 1. 從最新 [CI Artifacts](https://github.com/OKTW-Network/Better-Diffusion-UI/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 下載對應系統的免安裝版（需登入 GitHub），解壓縮到剩餘空間充足的資料夾。
 2. 啟動程式：
-   - **Windows**：連點兩下 `start.bat`（僅供本機開啟，預設 `http://127.0.0.1:8765`）；想讓同一區網的手機或平板連線，改執行 `start-lan.bat` 並用手機掃描終端機上的 QR Code。
+   - **Windows**：連點兩下 `start.bat`（僅供本機開啟，預設 `http://127.0.0.1:8765`）。想讓同一區網的手機或平板連線，改執行 `start-lan.bat` 並用手機掃描終端機上的 QR Code。
    - **Linux / WSL2**：先安裝 C 編譯器（供編譯加速使用），並參考下方「**Linux / WSL2 使用注意事項**」完成前置設定後，解壓縮並執行啟動檔：
 
      ```sh
@@ -45,8 +45,14 @@
 3. 首次啟動會自動下載執行環境與 PyTorch（約需數分鐘），完成後以瀏覽器開啟終端機顯示的網址即可開始使用。
 
 > [!TIP]
-> - **登入與更換 Port**：網址內含登入 token，瀏覽器開啟一次後會記住狀態。若出現 Sign in 畫面，貼上 `data/token` 的內容即可。想改用其他 port，在終端機加上 `--port 9000` 啟動。
-> - **更新與移除**：所有模型與圖片都在 `data/`，程式本體在 `app/`。更新時請**先刪除整個 `app/` 資料夾**，再放入新版 `app/`（以及根目錄有變動的啟動檔），不要直接覆蓋，下次啟動會自動重建環境並保留 `data/` 內的所有資料。移除只要直接刪除整個資料夾（`torch.compile` 的編譯快取除外）。
+> 網址內含登入 token，瀏覽器開啟一次後會記住狀態。若出現「登入」畫面，貼上 `data/token` 的內容即可。想改用其他 port，在終端機加上 `--port 9000` 啟動。
+
+### 更新與移除
+
+程式目錄分為三個資料夾：`app/`（程式本體）、`data/`（模型、圖片與設定）、`runtime/`（`uv` 管理的 Python 與套件快取，可刪除，下次啟動會自動重建）。
+
+- **更新**：保留 `data/` 與 `runtime/`，**先刪除整個 `app/`**（請勿直接覆蓋），再放入新版 `app/` 與根目錄有變動的啟動檔。下次啟動會沿用 `runtime/` 快取並自動重建環境。
+- **移除**：直接刪除整個程式資料夾即可。資料夾外可能另留有 Triton / `torch.compile` 快取（見下方常見問題）與 AMD 的 `~/.miopen`。
 
 ---
 
@@ -54,7 +60,7 @@
 
 ### 各模型預估記憶體需求
 
-以生成 `1024×1024` 圖片為基準的預估值，實際用量會依解析度、系統佔用與是否使用量化模型而有差異（高解析度生圖請保持開啟預設的 **VAE Tiling**）。
+以生成 `1024×1024` 圖片為基準的預估值，實際用量會依解析度、系統佔用與是否使用量化模型而有差異（高解析度生圖請保持開啟預設的 **VAE 分塊**）。
 
 | 模型架構 | 模型大小（約） | 建議 VRAM（`Off` ／ `Model` ／ `Group`） | 建議系統記憶體（RAM） |
 | :--- | :--- | :--- | :--- |
@@ -66,18 +72,18 @@
 
 ### 各等級硬體建議的 CPU Offload 模式
 
-可在網頁的 **System** 分頁調整 **CPU Offload**，在速度與記憶體用量之間取捨：
+可在網頁的 **系統** 分頁調整 **CPU Offload**，在速度與記憶體用量之間取捨：
 
 | 硬體等級 | 建議模式 | 說明 |
 | :--- | :--- | :--- |
 | **高階**<br>（24–32 GB+ VRAM） | **`Off`**（Full GPU）<br>超大原版模型用 **`Model`** | 模型全放 VRAM，速度最快。執行 MOSS-Image 或 Krea 2 原版 BF16 時，若 VRAM 不足改用 `Model`，速度幾乎沒有影響。 |
-| **中高階**<br>（12–16 GB VRAM、32 GB+ RAM） | 輕量模型用 **`Off`**<br>中大型模型用 **`Model`**<br>超大模型用 **`Group`** | SDXL 與 Anima 可直接全放 VRAM；Anima 3.8B 與量化版 MOSS-Image／Krea 2 適合用 `Model`（一次只載入單一元件）；原版大模型改用 `Group`。 |
+| **中高階**<br>（12–16 GB VRAM、32 GB+ RAM） | 輕量模型用 **`Off`**<br>中大型模型用 **`Model`**<br>超大模型用 **`Group`** | SDXL 與 Anima 可直接全放 VRAM，Anima 3.8B 與量化版 MOSS-Image／Krea 2 適合用 `Model`（一次只載入單一元件），原版大模型改用 `Group`。 |
 | **主流**<br>（8 GB VRAM、16–32 GB RAM） | 輕量模型用 **`Model`**<br>中大型模型用 **`Group`** | SDXL 與 Anima 用 `Model` 速度接近全放 VRAM，中大型模型則改用 `Group` 分批非同步預載。使用 `Group` 建議配 32 GB 以上 RAM，若僅 16 GB 請搭配量化模型或改用 `Sequential`。 |
 | **入門／記憶體吃緊**<br>（4–6 GB VRAM，或 16 GB RAM 跑大模型） | **`Group`**（RAM 充足）<br>**`Sequential`**（RAM 不足） | `Sequential` 所需 VRAM 最低，也不會把整個模型鎖定在實體記憶體，適合 VRAM 與系統記憶體都吃緊的環境，但速度最慢。 |
 | **APU／內顯**<br>（如 AMD RDNA 3 / 3.5 APU、Intel Core Ultra） | 優先 **`Off`** 或 **`Model`** | 內顯與 CPU 共用系統記憶體，只要可用 VRAM 足夠，優先選擇 `Off` 或 `Model`，避免在同一份記憶體間重複搬移資料。 |
 
 > [!TIP]
-> 系統記憶體（RAM）不足導致載入模型失敗或明顯變慢時，可到 **System** 分頁關閉 **Fast Model Loading**，改用 mmap 讀取模型檔以降低載入時的記憶體佔用。
+> 系統記憶體（RAM）不足導致載入模型失敗或明顯變慢時，可到 **系統** 分頁關閉 **快速載入模型**，改用 mmap 讀取模型檔，讓系統在記憶體吃緊時可以回收權重頁面。
 
 ---
 
@@ -102,8 +108,8 @@
 
   Text Encoder 與 VAE 會在第一次生成時自動下載。架構請選擇與權重對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
 - **模型管理與 Civitai**：左側的「模型管理」可以瀏覽本機模型、設定封面與觸發詞，也能自動從 Civitai 補上觸發詞與封面。按 **Civitai** 就能搜尋（或直接貼上模型網址）並一鍵下載，部分模型需要先在 Civitai 帳號設定建立 API 金鑰並貼上。
-- **LoRA**：支援常見 kohya、ComfyUI、diffusers 格式，放入架構的 `lora/` 資料夾即可在生成頁面調整強度。決定強度後若要大量生成，可在 **System** 分頁開啟 **Fuse LoRA** 減少每步的額外耗時。
-- **量化模型（省記憶體）**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等 `.safetensors` 權重，放入對應元件資料夾即可自動辨識（**不支援 GGUF**）。建議搭配 **System** 分頁的 `torch.compile`（與 **INT8 / FP8 Matmul**）獲得接近甚至超越原版的速度。
+- **LoRA**：支援常見 kohya、ComfyUI、diffusers 格式，放入架構的 `lora/` 資料夾即可在生成頁面調整強度。決定強度後若要大量生成，可在 **系統** 分頁開啟 **融合 LoRA** 減少每步的額外耗時。
+- **量化模型（省記憶體）**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等 `.safetensors` 權重，放入對應元件資料夾即可自動辨識（**不支援 GGUF**）。建議搭配 **系統** 分頁的 `torch.compile`（與 **INT8 / FP8 Matmul**）獲得接近甚至超越原版的速度。
 
 ---
 
@@ -125,7 +131,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 
 多顯卡預設偵測順序為 **NVIDIA > AMD > Intel**（一套環境僅能使用同一家廠牌）。
 
-- **同廠牌切換**：在介面 **System** 分頁的 **GPU** 下拉選單選擇要使用的顯示卡（預設 Auto 會選記憶體最大的獨顯）。
+- **同廠牌切換**：在介面 **系統** 分頁的 **GPU** 下拉選單選擇要使用的顯示卡（預設「自動」會選記憶體最大的獨顯）。
 - **改用其他廠牌／重裝環境**：在命令提示字元執行對應指令（Linux / WSL2 改用 `./setup.sh`）：
 
   ```bat
@@ -153,7 +159,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 
 `torch.compile` 與低精度 Matmul 加速會用到 Triton，需要對應的系統元件：
 
-- **NVIDIA / AMD（Windows）**：請安裝最新版 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe)。NVIDIA 不需另裝 MSVC；AMD 若遇編譯失敗，建議安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。
+- **NVIDIA / AMD（Windows）**：請安裝最新版 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe)。NVIDIA 不需另裝 MSVC。AMD 找不到 MSVC 時會發出警告並改用內建的 TinyCC，若遇編譯失敗，建議安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。
 - **Intel（Windows）**：需安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)（勾選「使用 C++ 的桌面開發」），並從「**x64 Native Tools Command Prompt for VS**」執行 `start.bat`。
 - **Linux / WSL2**：請先安裝 `gcc` 或 `clang`（Debian / Ubuntu 可執行 `sudo apt install build-essential`）。
 - **NVIDIA GTX 16 / RTX 20 系列（全平台）**：自 Triton 3.3 起不在官方支援範圍內，`torch.compile` 等加速功能可能無法正常使用或失去加速效果。
@@ -163,7 +169,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 - Windows：`%USERPROFILE%\.triton\cache\`、`%TEMP%\torchinductor_<使用者名稱>\`
 - Linux / WSL2：`~/.triton/cache/`、`/tmp/torchinductor_<使用者名稱>/`
 
-若環境仍無法使用 Triton，可執行 `setup.bat --no-triton`（Linux / WSL2 為 `./setup.sh --no-triton`）停用 Triton。所有模型仍可正常生成，僅會停用 `torch.compile`。
+若環境仍無法使用 Triton，可執行 `setup.bat --no-triton`（Linux / WSL2 為 `./setup.sh --no-triton`）停用 Triton。所有模型仍可正常生成，僅會停用 `torch.compile` 與 **INT8 / FP8 Matmul**。
 
 </details>
 
@@ -172,17 +178,9 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 
 #### 顯示卡前置設定（Linux / WSL2）
 
-- **NVIDIA**：一般 Linux 與 WSL2 皆請安裝 CUDA Toolkit（以下以 Ubuntu 26.04 為例，其他發行版或版本請見 [CUDA Toolkit 下載頁](https://developer.nvidia.com/cuda-downloads?target_os=Linux&target_arch=x86_64&Distribution=Ubuntu&target_version=26.04&target_type=deb_network) 與 [CUDA Linux 安裝指南](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/)）：
-
-  ```sh
-  wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb
-  sudo dpkg -i cuda-keyring_1.1-1_all.deb
-  sudo apt-get update
-  sudo apt-get -y install cuda-toolkit-13
-  ```
-
-  - 一般 Linux：請一併確認已安裝 NVIDIA 顯示卡驅動程式（≥ 580，建議 595 以上）。
-  - WSL2：僅需在 Windows 安裝驅動程式，**不要**在 WSL2 內安裝 Linux 顯示卡驅動或含驅動的 `cuda` 套件。
+- **NVIDIA**：無需另裝 CUDA Toolkit，但需能執行 `nvidia-smi` 供自動偵測顯示卡：
+  - 一般 Linux：請確認已安裝 NVIDIA 顯示卡驅動程式（≥ 580，建議 595 以上）及 `nvidia-smi`。
+  - WSL2：僅需在 Windows 安裝驅動程式（會自動提供 `/usr/lib/wsl/lib/nvidia-smi`），**不要**在 WSL2 內安裝 Linux 顯示卡驅動或含驅動的 `cuda` 套件。
 
 - **Intel**：
   - 一般 Linux：請依 [Intel 官方文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html) 安裝對應的 Linux 驅動與運算套件。
@@ -206,7 +204,7 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
        ./setup.sh --gpu intel
        ```
 
-- **AMD**：Linux 請安裝支援的驅動程式；WSL2 於 Windows 安裝支援的驅動程式即可，啟動時會自動透過 Windows 驅動偵測架構（若偵測異常可參考上方「有多張顯示卡，或偵測到錯誤的顯示卡」手動指定架構）。
+- **AMD**：Linux 請安裝支援的驅動程式。WSL2 於 Windows 安裝支援的驅動程式即可，啟動時會自動透過 Windows 驅動偵測架構（若偵測異常可參考上方「有多張顯示卡，或偵測到錯誤的顯示卡」手動指定架構）。
 
 #### WSL2 其他注意事項
 

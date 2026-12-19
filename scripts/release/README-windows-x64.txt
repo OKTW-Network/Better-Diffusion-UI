@@ -39,13 +39,13 @@ Better Diffusion UI - Windows 免安裝版
 
 Triton（torch.compile 會用到）的編譯器需求：
 - NVIDIA：不需要另外安裝 MSVC。
-- AMD：建議安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」；
+- AMD：建議安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
   找不到時會顯示警告並自動改用內建的 TinyCC。
 - Intel：需安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
   並從「x64 Native Tools Command Prompt for VS」執行 start.bat，
   否則無法使用 torch.compile。
 
-若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile）：
+若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile 與 INT8 / FP8 Matmul）：
   setup.bat --no-triton
 
 若 AMD 架構偵測錯誤或有多張 AMD 顯示卡，可先設定環境變數再執行 setup.bat：
@@ -54,10 +54,10 @@ Triton（torch.compile 會用到）的編譯器需求：
 
 多張顯示卡
 ----------
-只能使用已安裝那一家廠商的顯示卡；換廠商請用 setup.bat --gpu 重新安裝。
-同一廠商有多張卡時，可在 System 分頁的 GPU 選擇使用哪一張（Auto 選記憶體最大的獨立顯卡）。
+只能使用已安裝那一家廠商的顯示卡。換廠商請用 setup.bat --gpu 重新安裝。
+同一廠商有多張卡時，可在「系統」分頁的 GPU 選擇使用哪一張（自動選記憶體最大的獨立顯卡）。
 若要在啟動前隱藏某些卡，可先設定環境變數再執行 start.bat（設定後編號從 0 重新開始）：
-  set CUDA_VISIBLE_DEVICES=1              （NVIDIA；加 set CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
+  set CUDA_VISIBLE_DEVICES=1              （NVIDIA，加 set CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
   set HIP_VISIBLE_DEVICES=1               （AMD）
   set ONEAPI_DEVICE_SELECTOR=level_zero:1 （Intel）
 
@@ -83,5 +83,5 @@ PyTorch 相關套件的路徑超過 260 字元，安裝與每次啟動時會檢�
 ----------
 - app\       程式本體（包含 bin\uv.exe、backend\ 與虛擬環境 .venv\、前端網頁 frontend\dist\），
              授權條款見 app\LICENSE（Apache-2.0）與 app\THIRD_PARTY_NOTICES.md
-- runtime\   由 uv 管理的 Python 3.14 與套件快取
+- runtime\   由 uv 管理的 Python 3.14 與套件快取（可刪除，下次啟動會自動重建）
 - data\      模型權重、設定與生成的圖片

@@ -16,11 +16,11 @@ It includes code adapted from the projects below, which remain under their own l
 | [GumGum10/comfyui-anima-3-8B](https://github.com/GumGum10/comfyui-anima-3-8B) | `backend/better_diffusion_ui/pipelines/anima_3_8b.py` (Semantic Connector v2, modified) | MIT | Copyright (c) 2026 GumGum10 contributors |
 | [OpenMOSS-Team/MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT) | `backend/better_diffusion_ui/vendor/pipeline_moss_image.py` (MOSS-Image modeling and pipeline, modified) | Apache-2.0 | OpenMOSS Team (no copyright line given upstream) |
 
-## Windows portable release
+## Portable releases
 
 | Component | Location | License | Copyright |
 |---|---|---|---|
-| [uv](https://github.com/astral-sh/uv) | `app/bin/uv.exe` | MIT OR Apache-2.0 (used under MIT) | Copyright (c) 2025 Astral Software Inc. |
+| [uv](https://github.com/astral-sh/uv) | `app/bin/uv.exe` (Windows) / `app/bin/uv` (Linux) | MIT OR Apache-2.0 (used under MIT) | Copyright (c) 2025 Astral Software Inc. |
 | [Geist](https://github.com/vercel/geist-font) font | `app/frontend/dist/assets/` | SIL Open Font License 1.1 (full text in `app/Geist-OFL.txt`) | Copyright 2024 The Geist Project Authors |
 | npm packages bundled into the web UI (React, Base UI, TanStack Query, lucide-react, ...) | `app/frontend/dist/assets/` | MIT, ISC, Apache-2.0 (full list and texts in `app/frontend/dist/.vite/license.md`, generated at build time) | Their respective authors |
 

@@ -17,6 +17,8 @@ if not exist "%MARKER%" goto :run_setup
 set "PREV_ROOT="
 set /p PREV_ROOT=<"%MARKER%"
 if /i not "%PREV_ROOT%"=="%ROOT%" goto :run_setup
+"%APP%\backend\.venv\Scripts\python.exe" -c "" >nul 2>&1
+if errorlevel 1 goto :run_setup
 goto :launch
 
 :run_setup

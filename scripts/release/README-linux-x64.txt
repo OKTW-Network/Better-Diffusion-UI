@@ -3,12 +3,12 @@ Better Diffusion UI - Linux x86_64 / WSL2 免安裝版
 
 快速開始
 --------
-1. 解壓縮到任意路徑（建議放在剩餘空間充足的磁碟；WSL2 請放在 Linux 檔案系統，例如 ~/，
+1. 解壓縮到任意路徑（建議放在剩餘空間充足的磁碟，WSL2 請放在 Linux 檔案系統，例如 ~/，
    不要放在 /mnt/c 等 Windows 磁碟，否則讀取模型很慢）：
      tar -xzf better-diffusion-ui-<版本>-linux-x64.tar.gz
      cd "Better Diffusion UI"
    WSL2 想和 Windows 版共用模型與圖片，可在首次啟動前建立指向 Windows 版 data 的軟連結
-   （模型載入會較慢；token、設定與 log 也會共用，兩邊請勿同時執行）：
+   （模型載入會較慢，token、設定與 log 也會共用，兩邊請勿同時執行）：
      ln -s "/mnt/c/Better Diffusion UI/data" data
 2. 執行 ./start.sh 啟動伺服器（僅本機存取）：
    - 首次執行會自動偵測顯示卡，透過內附的 app/bin/uv 下載 Python 3.14、
@@ -39,14 +39,9 @@ Better Diffusion UI - Linux x86_64 / WSL2 免安裝版
 
 Linux / WSL2 顯示卡前置設定
 ---------------------------
-- NVIDIA（一般 Linux 與 WSL2 皆適用；以下以 Ubuntu 26.04 為例，其他版本請見
-  https://developer.nvidia.com/cuda-downloads）：
-    wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb
-    sudo dpkg -i cuda-keyring_1.1-1_all.deb
-    sudo apt-get update
-    sudo apt-get -y install cuda-toolkit-13
-  * 一般 Linux 請確認已安裝 NVIDIA 顯示卡驅動程式。
-  * WSL2 僅需在 Windows 安裝驅動，不要在 WSL2 內安裝 Linux 驅動或含驅動的 cuda 套件。
+- NVIDIA（無需另裝 CUDA Toolkit，但需能執行 nvidia-smi 供自動偵測顯示卡）：
+  * 一般 Linux：請確認已安裝 NVIDIA 顯示卡驅動程式（>= 580，建議 R595 以上）及 nvidia-smi。
+  * WSL2：僅需在 Windows 安裝驅動（會自動提供 /usr/lib/wsl/lib/nvidia-smi），不要在 WSL2 內安裝 Linux 驅動或含驅動的 cuda 套件。
 
 - Intel（參考 https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html）：
   * 一般 Linux：請依上方官方文件安裝對應的 Linux 驅動與運算套件。
@@ -70,10 +65,10 @@ Linux / WSL2 顯示卡前置設定
 
 多張顯示卡
 ----------
-只能使用已安裝那一家廠商的顯示卡；換廠商請用 ./setup.sh --gpu 重新安裝。
-同一廠商有多張卡時，可在 System 分頁的 GPU 選擇使用哪一張（Auto 選記憶體最大的獨立顯卡）。
+只能使用已安裝那一家廠商的顯示卡。換廠商請用 ./setup.sh --gpu 重新安裝。
+同一廠商有多張卡時，可在「系統」分頁的 GPU 選擇使用哪一張（自動選記憶體最大的獨立顯卡）。
 若要在啟動前隱藏某些卡，可在指令前設定環境變數（設定後編號從 0 重新開始）：
-  CUDA_VISIBLE_DEVICES=1 ./start.sh               （NVIDIA；加 CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
+  CUDA_VISIBLE_DEVICES=1 ./start.sh               （NVIDIA，加 CUDA_DEVICE_ORDER=PCI_BUS_ID 可改用 nvidia-smi 的順序）
   HIP_VISIBLE_DEVICES=1 ./start.sh                （AMD）
   ONEAPI_DEVICE_SELECTOR=level_zero:1 ./start.sh  （Intel）
 
@@ -82,7 +77,7 @@ Triton
 torch.compile 會用到 Triton，它需要 C 編譯器（gcc 或 clang），找不到時啟動會顯示警告。
 Debian / Ubuntu 可執行：
   sudo apt install build-essential
-若不想安裝，可加上 --no-triton 不安裝 Triton（會停用 torch.compile）：
+若不想安裝，可加上 --no-triton 不安裝 Triton（會停用 torch.compile 與 INT8 / FP8 Matmul）：
   ./setup.sh --no-triton
 
 模型與輸出資料夾（data/）
@@ -101,5 +96,5 @@ Debian / Ubuntu 可執行：
 ----------
 - app/       程式本體（包含 bin/uv、backend/ 與虛擬環境 .venv/、前端網頁 frontend/dist/），
              授權條款見 app/LICENSE（Apache-2.0）與 app/THIRD_PARTY_NOTICES.md
-- runtime/   由 uv 管理的 Python 3.14 與套件快取
+- runtime/   由 uv 管理的 Python 3.14 與套件快取（可刪除，下次啟動會自動重建）
 - data/      模型權重、設定與生成的圖片
