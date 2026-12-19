@@ -223,11 +223,13 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
         raise InterruptedError("cancelled")
 
     compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
+    slot_labels = {paths[slot.key]: slot.label for slot in arch.slots if slot.key in paths}
     with pipelines.loading.report_load(
         paths.values(),
         r.status,
         r.progress,
         cancelled=r.cancelled,
+        labels=slot_labels,
         name=arch.label,
         offload=offload,
         compile=compile_mode,
@@ -326,13 +328,19 @@ def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[
     graph compile, and stop tuning so the remaining GEMMs run untuned until that check.
     """
     compiles = 0
+    compiling = False
 
-    def on_compile(_args) -> None:
-        nonlocal compiles
+    def on_compile_start(_args) -> None:
+        nonlocal compiles, compiling
         if cancelled():
             raise InterruptedError("cancelled")
+        compiling = True
         compiles += 1
         on_status("compiling", graphs=compiles)
+
+    def on_compile_end(_args) -> None:
+        nonlocal compiling
+        compiling = False
 
     tunable = torch.cuda.tunable
     tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
@@ -344,19 +352,21 @@ def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[
             if cancelled():
                 tunable.tuning_enable(False)
                 return
-            if (n := len(tunable.get_results())) != last:
+            if not compiling and (n := len(tunable.get_results())) != last:
                 last = n
                 on_status("tuning", tuned=n - baseline)
 
     # TunableOp has no callback, but each tuned GEMM lands in get_results() right away
     poller = threading.Thread(target=poll, args=(len(tunable.get_results()),), daemon=True) if tuning else None
-    callback_handler.register_start_callback(on_compile)
+    callback_handler.register_start_callback(on_compile_start)
+    callback_handler.register_end_callback(on_compile_end)
     if poller:
         poller.start()
     try:
         yield
     finally:
-        callback_handler.remove_start_callback(on_compile)
+        callback_handler.remove_start_callback(on_compile_start)
+        callback_handler.remove_end_callback(on_compile_end)
         stop.set()
         if poller:
             poller.join()

@@ -159,7 +159,7 @@ def snapshot(sub: Subscriber) -> dict:
     for job_id, (state, sent) in _job_state.items():
         job = jobs.jobs.get(job_id)
         active.append(state | {"preview": sent if job and sub.follows(job) else None})
-    return {"type": "snapshot", "jobs": active, "downloads": _downloads}
+    return {"type": "snapshot", "jobs": active, "downloads": _downloads, "now": round(time.time(), 2)}
 
 
 async def broadcaster() -> None:

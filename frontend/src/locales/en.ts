@@ -32,8 +32,6 @@ const en = {
   queued: 'Queued',
   jobsAhead_one: '{{count}} job ahead',
   jobsAhead_other: '{{count}} jobs ahead',
-  loadingModel: 'Loading model',
-  generating: 'Generating',
   secondsLeft: '~{{n}}s left',
   lostConnection: 'Lost connection to the server',
   appliedField: 'Applied {{field}}',
@@ -290,7 +288,13 @@ const en = {
   noSafetensorsFiles: 'No .safetensors files in this version',
   downloaded: 'Downloaded',
 
-  statusConverting: 'Converting weight precision',
+  stageDownloading: 'Downloading',
+  stageLoading: 'Loading Model',
+  stageEncoding: 'Encoding Prompt',
+  stageGenerating: 'Generating',
+  stageFinishing: 'Finishing',
+
+  statusConverting: 'Converting {{name}} precision',
   statusMovingToGpu: 'Moving model to GPU',
   statusApplyingLoras: 'Applying LoRAs',
   statusSettingUpOffload: 'Setting up CPU offload',
@@ -301,12 +305,16 @@ const en = {
   statusPreviewDecoder: 'Loading preview decoder',
   statusCompiling: 'Compiling with torch.compile',
   statusTuning: 'Tuning GEMMs with TunableOp',
-  statusLoading: 'Loading {{name}}',
+  statusLoading: 'Reading {{name}}',
   statusDownloading: 'Downloading {{name}}',
+  statusDownloadingCount: 'Downloading {{name}} ({{index}}/{{count}})',
   statusDownloadingTokenizer: 'Downloading tokenizer for {{name}}',
   statusGraphs_one: '{{count}} graph',
   statusGraphs_other: '{{count}} graphs',
   statusTuned: '{{n}} tuned',
+  activityCompiling_one: 'Compiling {{count}} graph',
+  activityCompiling_other: 'Compiling {{count}} graphs',
+  activityTuning: 'Tuning GEMMs ({{n}})',
 }
 
 export type Locale = Record<Exclude<keyof typeof en, `${string}_one`>, string>

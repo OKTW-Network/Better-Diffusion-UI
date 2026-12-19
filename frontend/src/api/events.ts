@@ -8,7 +8,7 @@ export type JobUpdate = Omit<Job, 'preview'> & { preview?: Job['preview'] }
 type Posted<T> = T & { origin?: string }
 
 export type ServerEvent =
-  | { type: 'snapshot'; jobs: Job[]; downloads: ModelDownload[] }
+  | { type: 'snapshot'; jobs: Job[]; downloads: ModelDownload[]; now?: number }
   | { type: 'job'; job: JobUpdate }
   | { type: 'downloads'; downloads: ModelDownload[] }
   | Posted<{ type: 'image_deleted'; id: string }>

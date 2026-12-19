@@ -33,8 +33,6 @@ const zhCN: Locale = {
 
   queued: '排队中',
   jobsAhead_other: '前面还有 {{count}} 个',
-  loadingModel: '正在加载模型',
-  generating: '生成中',
   secondsLeft: '剩余约 {{n}} 秒',
   lostConnection: '与服务器的连接已断开',
   appliedField: '已应用“{{field}}”',
@@ -284,7 +282,13 @@ const zhCN: Locale = {
   noSafetensorsFiles: '此版本没有 .safetensors 文件',
   downloaded: '已下载',
 
-  statusConverting: '正在转换权重精度',
+  stageDownloading: '下载模型',
+  stageLoading: '加载模型',
+  stageEncoding: '编码提示词',
+  stageGenerating: '生成图片',
+  stageFinishing: '解码保存',
+
+  statusConverting: '正在转换 {{name}} 精度',
   statusMovingToGpu: '正在将模型移至 GPU',
   statusApplyingLoras: '正在应用 LoRA',
   statusSettingUpOffload: '正在设置 CPU 卸载',
@@ -295,11 +299,14 @@ const zhCN: Locale = {
   statusPreviewDecoder: '正在加载预览解码器',
   statusCompiling: '正在使用 torch.compile 编译',
   statusTuning: '正在使用 TunableOp 调优 GEMM',
-  statusLoading: '正在加载 {{name}}',
+  statusLoading: '正在读取 {{name}}',
   statusDownloading: '正在下载 {{name}}',
+  statusDownloadingCount: '正在下载 {{name}}（{{index}}/{{count}}）',
   statusDownloadingTokenizer: '正在下载 {{name}} 的分词器',
   statusGraphs_other: '{{count}} 个计算图',
   statusTuned: '已调优 {{n}} 个',
+  activityCompiling_other: '编译 {{count}} 个计算图',
+  activityTuning: '调优 GEMM（{{n}}）',
 }
 
 export default zhCN

@@ -33,8 +33,6 @@ const ja: Locale = {
 
   queued: '待機中',
   jobsAhead_other: '先に {{count}} 件あります',
-  loadingModel: 'モデルを読み込み中',
-  generating: '生成中',
   secondsLeft: '残り約 {{n}} 秒',
   lostConnection: 'サーバーとの接続が切れました',
   appliedField: '「{{field}}」を適用しました',
@@ -286,7 +284,13 @@ const ja: Locale = {
   noSafetensorsFiles: 'このバージョンに .safetensors ファイルはありません',
   downloaded: 'ダウンロード済み',
 
-  statusConverting: '重みの精度を変換中',
+  stageDownloading: 'ダウンロード',
+  stageLoading: 'モデル読込',
+  stageEncoding: 'プロンプト処理',
+  stageGenerating: '画像生成',
+  stageFinishing: '仕上げ',
+
+  statusConverting: '{{name}} の精度を変換中',
   statusMovingToGpu: 'モデルを GPU に移動中',
   statusApplyingLoras: 'LoRA を適用中',
   statusSettingUpOffload: 'CPU オフロードを設定中',
@@ -299,9 +303,12 @@ const ja: Locale = {
   statusTuning: 'TunableOp で GEMM をチューニング中',
   statusLoading: '{{name}} を読み込み中',
   statusDownloading: '{{name}} をダウンロード中',
+  statusDownloadingCount: '{{name}} をダウンロード中（{{index}}/{{count}}）',
   statusDownloadingTokenizer: '{{name}} のトークナイザーをダウンロード中',
   statusGraphs_other: '{{count}} 個のグラフ',
   statusTuned: '{{n}} 件チューニング済み',
+  activityCompiling_other: '{{count}} 個のグラフをコンパイル中',
+  activityTuning: 'GEMM チューニング（{{n}}）',
 }
 
 export default ja

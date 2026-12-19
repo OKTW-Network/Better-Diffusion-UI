@@ -23,9 +23,23 @@ class Job(BaseModel):
     step: int = 0
     total_steps: int | None = None
     step_rate: float | None = Field(None, description="Denoising speed in steps per second")
+    stage: schemas.Stage | None = Field("queued", description="Current macro stage of the job")
+    stages: list[schemas.Stage] = Field(
+        default_factory=lambda: ["queued"], description="Ordered stages this job runs through"
+    )
+    stage_durations: dict[schemas.Stage, float] = Field(
+        default_factory=dict, description="Elapsed seconds of completed stages"
+    )
+    stage_started_at: float | None = Field(None, description="Unix timestamp (seconds) when the current stage started")
     phase: schemas.Phase | None = Field(None, description="Current non-step phase; the UI turns it into localized text")
     phase_args: dict[str, str | int] = Field(
         default_factory=dict, description="Values for `phase`, e.g. model name or bytes downloaded"
+    )
+    activity: schemas.Activity | None = Field(
+        None, description="Background optimization activity within the current stage"
+    )
+    activity_args: dict[str, str | int] = Field(
+        default_factory=dict, description="Values for `activity`, e.g. compiled graph count or tuned GEMM count"
     )
     progress: float | None = Field(
         None, ge=0, le=1, description="Progress (0-1) of the current non-step phase, e.g. model download"
@@ -35,6 +49,7 @@ class Job(BaseModel):
     error: str | None = None
     cancel: bool = Field(False, exclude=True)
     owner: str | None = Field(None, exclude=True, description="Tab that submitted it; it gets the previews")
+    queued_at: float = Field(default_factory=time.perf_counter, exclude=True)
 
 
 # shortcut: jobs live in memory, are never evicted and vanish on restart; each is tiny,
@@ -46,7 +61,13 @@ _queue: asyncio.Queue[Job] = asyncio.Queue()
 def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
     if params.seed is None:
         params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
-    job = Job(id=secrets.token_hex(8), params=params, total_steps=params.steps, owner=owner)
+    job = Job(
+        id=secrets.token_hex(8),
+        params=params,
+        total_steps=params.steps,
+        owner=owner,
+        stage_started_at=round(time.time(), 2),
+    )
     jobs[job.id] = job
     _queue.put_nowait(job)
     return job
@@ -59,6 +80,24 @@ def cancel(job: Job) -> None:
 
 
 STATUS_LOG_INTERVAL = 10.0
+QUEUE_RECORD_THRESHOLD = 0.5
+
+_PHASE_STAGE: dict[schemas.Phase, schemas.Stage] = {
+    "downloading": "downloading",
+    "downloading_tokenizer": "downloading",
+    "loading_model": "loading",
+    "converting_weights": "loading",
+    "moving_to_gpu": "loading",
+    "applying_loras": "loading",
+    "setting_up_offload": "loading",
+    "loading_preview_decoder": "loading",
+    "encoding_prompt": "encoding",
+    "preparing": "generating",
+    "decoding": "finishing",
+    "saving": "finishing",
+}
+_STAGE_RANK = {stage: idx for idx, stage in enumerate(schemas.STAGE_ORDER)}
+_ACTIVITIES: frozenset[str] = frozenset(("compiling", "tuning"))
 
 
 def _progress_logger(job_id: str):
@@ -84,14 +123,39 @@ class _JobReporter:
         self._log = _progress_logger(job.id)
         self._step_t0 = 0.0
         self._step_s0: int | None = None
+        self._stage_t0: float | None = None
 
     def cancelled(self) -> bool:
         return self._job.cancel
 
+    def _enter_stage(self, target: schemas.Stage) -> bool:
+        job = self._job
+        if job.stage is not None and _STAGE_RANK[target] < _STAGE_RANK[job.stage]:
+            return False
+        if job.stage != target:
+            now_mono = time.perf_counter()
+            if job.stage is not None and self._stage_t0 is not None:
+                job.stage_durations = {
+                    **job.stage_durations,
+                    job.stage: round(now_mono - self._stage_t0, 2),
+                }
+            if not job.stages or job.stages == ["queued"]:
+                job.stages = [*job.stages, *schemas.STAGE_ORDER[_STAGE_RANK[target] :]]
+            elif target not in job.stages:
+                job.stages = sorted({*job.stages, target}, key=_STAGE_RANK.__getitem__)
+            job.stage = target
+            self._stage_t0 = now_mono
+            job.stage_started_at = round(time.time(), 2)
+            job.activity, job.activity_args = None, {}
+            job.progress = None
+        return True
+
     def step(self, s: int, /) -> None:
         job = self._job
+        self._enter_stage("generating")
         job.step = s
         job.phase, job.phase_args = None, {}
+        job.activity, job.activity_args = None, {}
         job.progress = None
         now = time.perf_counter()
         # measured from the first reported step: earlier work (encoding, warm-up) would skew the rate
@@ -116,7 +180,17 @@ class _JobReporter:
         self._job.total_steps = total
 
     def status(self, phase: schemas.Phase, /, **args: str | int) -> None:
+        if phase in _ACTIVITIES:
+            self._job.activity, self._job.activity_args = phase, args
+            self._log(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
+            return
+        target = _PHASE_STAGE[phase]
+        if not self._enter_stage(target):
+            return
         self._job.phase, self._job.phase_args = phase, args
+        if phase in ("decoding", "saving"):
+            self._job.activity, self._job.activity_args = None, {}
+            self._job.progress = None
         self._log(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
 
     def progress(self, fraction: float | None, /) -> None:
@@ -135,8 +209,16 @@ async def _run_job(job: Job) -> None:
     if job.cancel:
         job.status = "cancelled"
         return
+    start = time.perf_counter()
+    queued_sec = start - job.queued_at
+    waited = queued_sec >= QUEUE_RECORD_THRESHOLD
     job.status = "running"
+    job.stage = None
+    job.stage_started_at = None
+    job.stages = ["queued"] if waited else []
+    job.stage_durations = {"queued": round(queued_sec, 2)} if waited else {}
     job.phase, job.phase_args = None, {}
+    job.activity, job.activity_args = None, {}
     job.progress = None
     p = job.params
     log.info(
@@ -148,13 +230,10 @@ async def _run_job(job: Job) -> None:
         p.steps,
         p.seed,
     )
-    start = time.perf_counter()
     reporter = _JobReporter(job)
     try:
         image, meta = await asyncio.to_thread(worker_process.generate, job.params, reporter)
         if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
-            job.phase, job.phase_args = None, {}
-            job.progress = None
             job.status = "cancelled"
             return
         reporter.status("saving")
@@ -167,12 +246,8 @@ async def _run_job(job: Job) -> None:
             }
         )
         job.image = await asyncio.to_thread(store.save, image, fields)
-        job.phase, job.phase_args = None, {}
-        job.progress = None
         job.status = "done"
     except Exception as e:  # one failed job must not kill the worker
-        job.phase, job.phase_args = None, {}
-        job.progress = None
         if job.cancel:
             job.status = "cancelled"
         else:
@@ -180,5 +255,9 @@ async def _run_job(job: Job) -> None:
             job.error = f"{type(e).__name__}: {e}"
             job.status = "error"
     finally:
+        job.phase, job.phase_args = None, {}
+        job.activity, job.activity_args = None, {}
+        job.progress = None
+        job.stage_started_at = None
         job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
         log.info("Job %s %s after %.1fs", job.id, job.status, time.perf_counter() - start)

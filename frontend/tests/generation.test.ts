@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   SIZE_PRESETS,
+  formatStageDuration,
   ignoresNegativePrompt,
+  jobProgress,
   lockedDimensionBounds,
   matchesSizePreset,
   removeDeletedModel,
@@ -11,6 +13,7 @@ import {
   setModelComponent,
   type GenerationSettings,
 } from '../src/lib/generation.ts'
+import type { Job } from '../src/api/client.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
   const skips = { negative_guides_below_one: false }
@@ -229,4 +232,42 @@ it('resets prediction when deleting the active or implicit-default primary model
   const deletedLora = removeDeletedModel(base, arch, 'sdxl/lora', 'style.safetensors', files)
   assert.deepEqual(deletedLora.loras, [])
   assert.equal(deletedLora.prediction, 'epsilon')
+})
+
+describe('job status helpers', () => {
+  const baseJob: Job = {
+    id: 'j1',
+    params: {
+      architecture: 'sdxl',
+      components: { checkpoint: 'm.safetensors' },
+      prompt: 'cat',
+      width: 1024,
+      height: 1024,
+      steps: 20,
+      cfg: 7,
+    },
+    status: 'running',
+    step: 0,
+    stage: 'loading',
+    stages: ['loading', 'encoding', 'generating', 'finishing'],
+  }
+
+  it('returns exact progress only for download, load, and denoising steps', () => {
+    assert.equal(jobProgress({ ...baseJob, status: 'queued', stage: 'queued' }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: null }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: 'downloading', progress: 0.42 }), 42)
+    assert.equal(jobProgress({ ...baseJob, stage: 'downloading', progress: null }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: 'loading', progress: 1.5 }), 100)
+    assert.equal(jobProgress({ ...baseJob, stage: 'loading', progress: null }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: 'encoding', progress: 0.5 }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: 'generating', step: 0 }), null)
+    assert.equal(jobProgress({ ...baseJob, stage: 'generating', step: 5, total_steps: 20 }), 25)
+    assert.equal(jobProgress({ ...baseJob, stage: 'finishing', step: 20, progress: 1 }), null)
+  })
+
+  it('formats stage durations', () => {
+    assert.equal(formatStageDuration(-1), '0.0s')
+    assert.equal(formatStageDuration(3.24), '3.2s')
+    assert.equal(formatStageDuration(65.9), '1m 05s')
+  })
 })

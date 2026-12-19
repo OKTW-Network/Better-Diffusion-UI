@@ -33,8 +33,6 @@ const zhTW: Locale = {
 
   queued: '排隊中',
   jobsAhead_other: '前面還有 {{count}} 個',
-  loadingModel: '正在載入模型',
-  generating: '生成中',
   secondsLeft: '剩餘約 {{n}} 秒',
   lostConnection: '與伺服器的連線已中斷',
   appliedField: '已套用「{{field}}」',
@@ -284,7 +282,13 @@ const zhTW: Locale = {
   noSafetensorsFiles: '此版本沒有 .safetensors 檔案',
   downloaded: '已下載',
 
-  statusConverting: '正在轉換權重精度',
+  stageDownloading: '下載模型',
+  stageLoading: '載入模型',
+  stageEncoding: '編碼提示詞',
+  stageGenerating: '生成圖片',
+  stageFinishing: '解碼儲存',
+
+  statusConverting: '正在轉換 {{name}} 精度',
   statusMovingToGpu: '正在將模型移至 GPU',
   statusApplyingLoras: '正在套用 LoRA',
   statusSettingUpOffload: '正在設定 CPU Offload',
@@ -295,11 +299,14 @@ const zhTW: Locale = {
   statusPreviewDecoder: '正在載入預覽解碼器',
   statusCompiling: '正在以 torch.compile 編譯',
   statusTuning: '正在以 TunableOp 調校 GEMM',
-  statusLoading: '正在載入 {{name}}',
+  statusLoading: '正在讀取 {{name}}',
   statusDownloading: '正在下載 {{name}}',
+  statusDownloadingCount: '正在下載 {{name}}（{{index}}/{{count}}）',
   statusDownloadingTokenizer: '正在下載 {{name}} 的分詞器',
   statusGraphs_other: '{{count}} 個計算圖',
   statusTuned: '已調校 {{n}} 個',
+  activityCompiling_other: '編譯 {{count}} 個計算圖',
+  activityTuning: '調校 GEMM（{{n}}）',
 }
 
 export default zhTW

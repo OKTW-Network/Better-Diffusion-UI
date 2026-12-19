@@ -262,10 +262,23 @@ export function removeDeletedModel(
   }
 }
 
-export function jobProgress(j: Job) {
-  const total = j.total_steps ?? j.params.steps
-  const ratio = j.progress ?? (total > 0 ? j.step / total : 0)
-  return Math.min(100, Math.max(0, ratio * 100))
+export function jobProgress(j: Job): number | null {
+  if (j.stage === 'downloading' || j.stage === 'loading') {
+    return j.progress != null ? Math.min(100, Math.max(0, j.progress * 100)) : null
+  }
+  if (j.stage === 'generating') {
+    const total = j.total_steps ?? j.params.steps
+    return j.step > 0 && total > 0 ? Math.min(100, Math.max(0, (j.step / total) * 100)) : null
+  }
+  return null
+}
+
+export function formatStageDuration(seconds: number): string {
+  const s = Math.max(0, seconds)
+  if (s < 60) return `${s.toFixed(1)}s`
+  const mins = Math.floor(s / 60)
+  const rem = Math.floor(s % 60)
+  return `${mins}m ${String(rem).padStart(2, '0')}s`
 }
 
 export function countChangedOptions(

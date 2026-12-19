@@ -64,11 +64,13 @@ class _LoadReport:
         on_progress: Callable[[float | None], None] | None,
         args: dict[str, str | int],
         cancelled: Callable[[], bool],
+        labels: dict[Path, str] | None = None,
     ) -> None:
         self.on_status = on_status
         self.on_progress = on_progress or (lambda _: None)
         self.args = args
         self.cancelled = cancelled
+        self.labels = dict(labels) if labels else {}
         self.total = sum(shard.stat().st_size for path in paths for shard in models.shard_paths(path))
         self.done = self.percent = 0
 
@@ -92,10 +94,11 @@ def report_load(
     on_status: schemas.OnStatus,
     on_progress: Callable[[float | None], None] | None,
     cancelled: Callable[[], bool],
+    labels: dict[Path, str] | None = None,
     **args: str | int,
 ) -> Generator[None]:
     """Report the loaders run in this block; `args` go with the "loading_model" phase."""
-    report = _LoadReport(paths, on_status, on_progress, args, cancelled)
+    report = _LoadReport(paths, on_status, on_progress, args, cancelled, labels=labels)
     token = _load_report.set(report)
     try:
         yield
@@ -111,14 +114,14 @@ def check_cancelled() -> None:
         report.check_cancelled()
 
 
-def report_phase(phase: schemas.Phase) -> None:
+def report_phase(phase: schemas.Phase, **args: str | int) -> None:
     """Report a loading phase to the surrounding report_load, if any."""
     if (report := _load_report.get()) is None:
         return
     report.check_cancelled()
     if phase != "converting_weights":  # happens between reads; the others start once every file is read
         report.on_progress(None)
-    report.on_status(phase)
+    report.on_status(phase, **args)
 
 
 _READ_THREADS = 16
@@ -151,7 +154,10 @@ def load_safetensors(path: Path) -> dict[str, Any]:
     report = _load_report.get()
     check_cancelled()
     if report:
-        report.on_status("loading_model", **report.args)
+        args = report.args
+        if (label := report.labels.get(path)) is not None:
+            args = {**args, "name": label}
+        report.on_status("loading_model", **args)
     if settings.load().fast_safetensors:  # mmap page faults read at queue depth 1
         batches = []
         for shard in shards:
@@ -310,6 +316,6 @@ def instantiate_and_load(
         if tensor.is_floating_point() and tensor.dtype != target:
             if not converting:
                 converting = True
-                report_phase("converting_weights")
+                report_phase("converting_weights", name=label)
             tensor.data = tensor.data.to(target)
     return model

@@ -1,25 +1,31 @@
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Circle,
   Hourglass,
+  Loader2,
   Maximize2,
   Minimize2,
   Sparkles,
   Square,
   X,
 } from 'lucide-react'
-import { useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PromptAssistMenu } from '@/components/PromptAssist'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
+import type { JobStatusView } from '@/hooks/useGenerationJob'
 import {
   usePromptAssist,
   usePromptAssistSettings,
   type PromptAssist,
 } from '@/hooks/usePromptAssist'
+import { stageLabel } from '@/i18n'
+import { formatStageDuration } from '@/lib/generation'
 import type { PromptAssistSettings } from '@/lib/promptAssist'
 import { cn } from '@/lib/utils'
 
@@ -39,9 +45,7 @@ export interface FloatingPromptBarProps {
   showNegative: boolean
   onShowNegativeChange: (open: boolean) => void
   busy: boolean
-  progress: number
-  statusText: string | null
-  statusDetail: string | null
+  statusView: JobStatusView | null
   error: string | null
   onDismissError?: () => void
   onGenerate: (assistSettings: PromptAssistSettings) => void
@@ -54,6 +58,132 @@ export interface FloatingPromptBarProps {
 }
 
 const isFinePointer = matchMedia('(pointer: fine)').matches
+
+function JobStatusCard({ view }: { view: JobStatusView }) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const [nowSec, setNowSec] = useState(() => Date.now() / 1000)
+
+  const expandable = view.stages.length > 1
+  const isExpanded = expanded && expandable
+
+  useEffect(() => {
+    if (!isExpanded || view.stageStartedAt == null) return
+    const tick = () => setNowSec(Date.now() / 1000)
+    tick()
+    const id = window.setInterval(tick, 200)
+    return () => window.clearInterval(id)
+  }, [isExpanded, view.stageStartedAt])
+
+  const currentIdx = view.stage ? view.stages.indexOf(view.stage) : -1
+  const badge =
+    currentIdx >= 0 && view.stages.length > 1
+      ? `${currentIdx + 1}/${view.stages.length} ${view.stageLabel}`
+      : view.stageLabel
+  const tooltip = [
+    badge,
+    view.text,
+    view.detail,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const liveElapsed =
+    view.stageStartedAt != null
+      ? formatStageDuration(nowSec + view.clockOffset - view.stageStartedAt)
+      : null
+
+  const summaryContent = (
+    <>
+      <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-primary">
+        {badge}
+      </span>
+      {view.text && <span className="min-w-12 shrink-[99] truncate">{view.text}</span>}
+      {view.detail && (
+        <span className="min-w-0 truncate text-muted-foreground">{view.detail}</span>
+      )}
+      {expandable &&
+        (isExpanded ? (
+          <ChevronDown className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronUp className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+        ))}
+    </>
+  )
+
+  return (
+    <div
+      data-status-card
+      className="pointer-events-auto relative flex w-fit max-w-[min(38rem,100%)] flex-col overflow-hidden rounded-xl border border-border/80 bg-background/90 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
+    >
+      {isExpanded && (
+        <ul className="flex flex-col gap-1 border-b border-border/60 px-3 py-2">
+          {view.stages.map((s, idx) => {
+            const done = currentIdx >= 0 && idx < currentIdx
+            const active = idx === currentIdx
+            let duration: string | null = null
+            if (done && view.stageDurations[s] != null) {
+              duration = formatStageDuration(view.stageDurations[s]!)
+            } else if (active) {
+              duration = liveElapsed
+            }
+            let icon = <Circle className="size-2.5 shrink-0 opacity-45" aria-hidden="true" />
+            if (done) {
+              icon = <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
+            } else if (active) {
+              icon = <Loader2 className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
+            }
+            return (
+              <li
+                key={s}
+                className={cn(
+                  'flex items-center gap-2 text-[11px] leading-snug',
+                  active ? 'text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                {icon}
+                <span className={cn('shrink-0', active && 'font-semibold')}>
+                  {stageLabel(s)}
+                </span>
+                {active && (view.text || view.detail) && (
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    {[view.text, view.detail].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+                {duration && (
+                  <span className="ml-auto shrink-0 pl-2 text-muted-foreground tabular-nums">
+                    {duration}
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {expandable ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          aria-expanded={isExpanded}
+          title={tooltip}
+          className="flex items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        >
+          {summaryContent}
+        </button>
+      ) : (
+        <div title={tooltip} className="flex items-center gap-2 px-3 py-1.5">
+          {summaryContent}
+        </div>
+      )}
+      {view.progress !== null && (
+        <Progress
+          aria-label={t('generationProgress')}
+          value={view.progress}
+          className="absolute inset-x-0 bottom-0 *:data-[slot=progress-track]:h-0.5 *:data-[slot=progress-track]:rounded-none"
+        />
+      )}
+    </div>
+  )
+}
 
 export function FloatingPromptBar({
   prompt,
@@ -68,9 +198,7 @@ export function FloatingPromptBar({
   showNegative,
   onShowNegativeChange,
   busy,
-  progress,
-  statusText,
-  statusDetail,
+  statusView,
   error,
   onDismissError,
   onGenerate,
@@ -140,22 +268,7 @@ export function FloatingPromptBar({
     </Button>
   )
 
-  const statusCard = busy && (
-    <div
-      data-status-card
-      title={statusDetail ? `${statusText}${t('paren', { text: statusDetail })}` : (statusText ?? undefined)}
-      className="pointer-events-auto relative flex max-w-[38rem] items-center gap-2 overflow-hidden rounded-xl border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl tabular-nums dark:bg-card/90"
-    >
-      <Progress
-        aria-label={t('generationProgress')}
-        value={progress}
-        className="absolute inset-x-0 bottom-0 *:data-[slot=progress-track]:h-0.5 *:data-[slot=progress-track]:rounded-none"
-      />
-      <Hourglass className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate">{statusText}</span>
-      {statusDetail && <span className="shrink-0 text-muted-foreground">{statusDetail}</span>}
-    </div>
-  )
+  const statusCard = busy && statusView && <JobStatusCard view={statusView} />
 
   const negativeInUse = !negativeOffReason && negativePrompt.trim().length > 0
   const negativeLabel = negativeOffReason

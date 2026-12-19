@@ -921,6 +921,29 @@ export interface components {
              */
             step_rate?: number | null;
             /**
+             * Stage
+             * @description Current macro stage of the job
+             * @default queued
+             */
+            stage: ("queued" | "downloading" | "loading" | "encoding" | "generating" | "finishing") | null;
+            /**
+             * Stages
+             * @description Ordered stages this job runs through
+             */
+            stages?: ("queued" | "downloading" | "loading" | "encoding" | "generating" | "finishing")[];
+            /**
+             * Stage Durations
+             * @description Elapsed seconds of completed stages
+             */
+            stage_durations?: {
+                [key: string]: number;
+            };
+            /**
+             * Stage Started At
+             * @description Unix timestamp (seconds) when the current stage started
+             */
+            stage_started_at?: number | null;
+            /**
              * Phase
              * @description Current non-step phase; the UI turns it into localized text
              */
@@ -930,6 +953,18 @@ export interface components {
              * @description Values for `phase`, e.g. model name or bytes downloaded
              */
             phase_args?: {
+                [key: string]: string | number;
+            };
+            /**
+             * Activity
+             * @description Background optimization activity within the current stage
+             */
+            activity?: ("compiling" | "tuning") | null;
+            /**
+             * Activity Args
+             * @description Values for `activity`, e.g. compiled graph count or tuned GEMM count
+             */
+            activity_args?: {
                 [key: string]: string | number;
             };
             /**

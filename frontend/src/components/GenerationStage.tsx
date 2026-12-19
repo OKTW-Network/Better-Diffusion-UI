@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { imageUrl, type ImageMeta, type Job } from '@/api/client'
 import { FloatingPromptBar, type FloatingPromptBarProps } from '@/components/FloatingPromptBar'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { stageLabel } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 const ACTION_CLASS = 'size-9 border border-border/80 shadow-sm desktop:size-7'
@@ -65,7 +66,7 @@ export function GenerationStage({
   }, [busy])
   const generating = busy && !isHistory ? job : null
   const shownImage = generating ? null : image
-  const generatingLabel = generating?.status === 'queued' ? t('queued') : t('generating')
+  const generatingLabel = generating ? stageLabel(generating.stage) : ''
 
   let stageContent: ReactNode = null
   if (generating) {

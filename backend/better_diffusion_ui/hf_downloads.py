@@ -146,19 +146,29 @@ def ensure_components(
 ) -> dict[str, Path]:
     """Resolve component paths, automatically downloading any missing default .safetensors weights."""
     paths = models.resolve_components(architecture, components, allow_missing_defaults=True)
+    missing_slots = [
+        slot
+        for slot in architectures.ARCHITECTURES[architecture].slots
+        if (path := paths.get(slot.key)) is not None and not models.component_ready(path)
+    ]
+    total_missing = len(missing_slots)
     try:
-        for slot in architectures.ARCHITECTURES[architecture].slots:
-            path = paths.get(slot.key)
-            if path is None or models.component_ready(path):
-                continue
+        for idx, slot in enumerate(missing_slots, start=1):
             filename = models.validate_component_relpath(components[slot.key])
+            count_args = {"index": idx, "count": total_missing} if total_missing > 1 else {}
             last_report = 0.0
+            if on_status:
+                on_status("downloading", name=slot.label, **count_args)
             if on_progress:
                 on_progress(0.0)
-            if on_status:
-                on_status("downloading", name=slot.label)
 
-            def report(done: int, total: int, *, _label: str = slot.label) -> None:
+            def report(
+                done: int,
+                total: int,
+                *,
+                _label: str = slot.label,
+                _count_args: dict[str, int] = count_args,
+            ) -> None:
                 nonlocal last_report
                 if not on_status and not on_progress:
                     return
@@ -168,7 +178,7 @@ def ensure_components(
                     if on_progress:
                         on_progress(min(1.0, max(0.0, done / total)) if total > 0 else None)
                     if on_status:
-                        on_status("downloading", name=_label, done=done, total=total)
+                        on_status("downloading", name=_label, done=done, total=total, **_count_args)
 
             download_default_weight(architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled)
     finally:
@@ -193,10 +203,10 @@ def ensure_tokenizers(
     ]
     if not missing:
         return target
-    if on_progress:
-        on_progress(0.0)
     if on_status:
         on_status("downloading_tokenizer", name=arch.label)
+    if on_progress:
+        on_progress(0.0)
 
     staging = target / ".hf_cfg"
     try:

@@ -65,6 +65,23 @@ await i18n
 
 type Phase = NonNullable<Job['phase']>
 type PhaseArgs = NonNullable<Job['phase_args']>
+type Stage = NonNullable<Job['stage']>
+type Activity = NonNullable<Job['activity']>
+type ActivityArgs = NonNullable<Job['activity_args']>
+
+const STAGE_KEYS: Record<Stage, keyof Locale> = {
+  queued: 'queued',
+  downloading: 'stageDownloading',
+  loading: 'stageLoading',
+  encoding: 'stageEncoding',
+  generating: 'stageGenerating',
+  finishing: 'stageFinishing',
+}
+
+/** Localized label for a macro job stage (or "Starting" before the worker enters one). */
+export function stageLabel(stage: Job['stage'] | undefined): string {
+  return stage ? i18n.t(STAGE_KEYS[stage]) : i18n.t('starting')
+}
 
 const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string, string | null]> = {
   downloading: (a) => {
@@ -73,14 +90,21 @@ const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string
       detail = formatBytes(a.done)
       if (Number(a.total) > 0) detail += ` / ${formatBytes(Number(a.total))}`
     }
-    return [i18n.t('statusDownloading', { name: a.name }), detail]
+    const text =
+      Number(a.count) > 1
+        ? i18n.t('statusDownloadingCount', { name: a.name, index: a.index, count: a.count })
+        : i18n.t('statusDownloading', { name: a.name })
+    return [text, detail]
   },
   downloading_tokenizer: (a) => [i18n.t('statusDownloadingTokenizer', { name: a.name }), null],
   loading_model: (a, progress) => [
     i18n.t('statusLoading', { name: a.name }),
     progress == null ? null : `${Math.round(progress * 100)}%`,
   ],
-  converting_weights: () => [i18n.t('statusConverting'), null],
+  converting_weights: (a, progress) => [
+    i18n.t('statusConverting', { name: a.name }),
+    progress == null ? null : `${Math.round(progress * 100)}%`,
+  ],
   moving_to_gpu: () => [i18n.t('statusMovingToGpu'), null],
   applying_loras: () => [i18n.t('statusApplyingLoras'), null],
   setting_up_offload: () => [i18n.t('statusSettingUpOffload'), null],
@@ -93,9 +117,24 @@ const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string
   saving: () => [i18n.t('statusSaving'), null],
 }
 
+const COMPACT_ACTIVITIES: Record<Activity, (a: ActivityArgs) => string> = {
+  compiling: (a) => i18n.t('activityCompiling', { count: Number(a.graphs) }),
+  tuning: (a) => i18n.t('activityTuning', { n: a.tuned }),
+}
+
 /** Localized [text, detail] for the job's current non-step phase, or null outside one. */
 export function phaseText(job: Job): [string, string | null] | null {
   return job.phase ? PHASES[job.phase](job.phase_args ?? {}, job.progress) : null
+}
+
+/** Localized [text, detail] for a background optimization activity when shown as the primary status. */
+export function activityText(job: Job): [string, string | null] | null {
+  return job.activity ? PHASES[job.activity](job.activity_args ?? {}, null) : null
+}
+
+/** Compact localized label for a background optimization activity when shown inline as a suffix. */
+export function activityCompact(job: Job): string | null {
+  return job.activity ? COMPACT_ACTIVITIES[job.activity](job.activity_args ?? {}) : null
 }
 
 export default i18n

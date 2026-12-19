@@ -16,6 +16,11 @@ Seed = Annotated[
 ]
 
 
+Stage = Literal["queued", "downloading", "loading", "encoding", "generating", "finishing"]
+STAGE_ORDER: tuple[Stage, ...] = ("queued", "downloading", "loading", "encoding", "generating", "finishing")
+Activity = Literal["compiling", "tuning"]
+
+
 Phase = Literal[
     "downloading",
     "downloading_tokenizer",

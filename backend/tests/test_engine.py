@@ -1294,7 +1294,8 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
                 return Image.new("RGB", (8, 8)), {}
             r.progress(0.4)
             r.status("compiling", graphs=3)
-            assert (job_err.phase, job_err.phase_args) == ("compiling", {"graphs": 3})
+            assert (job_err.activity, job_err.activity_args) == ("compiling", {"graphs": 3})
+            assert job_err.phase is None
             raise RuntimeError("oom")
 
         monkeypatch.setattr(jobs.worker_process, "generate", _fake_generate)
@@ -1316,6 +1317,10 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
     assert len(saved) == 1
     assert job_ok.status == "done", job_ok.error
     assert job_ok.phase is None and job_ok.phase_args == {} and job_ok.progress is None
+    assert job_ok.activity is None and job_ok.activity_args == {}
+    assert job_ok.stage_started_at is None
+    assert job_ok.stage == "finishing"
+    assert "generating" in job_ok.stage_durations
     assert job_ok.image == saved[0]
     assert (job_ok.image.sampler, job_ok.image.prediction, job_ok.image.steps, job_ok.image.model) == (
         "Euler a",
@@ -1329,11 +1334,131 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
 
     assert job_cancel.status == "cancelled"
     assert job_cancel.phase is None and job_cancel.phase_args == {} and job_cancel.progress is None
+    assert job_cancel.activity is None and job_cancel.activity_args == {}
+    assert job_cancel.stage_started_at is None
     assert job_cancel.image is None
 
     assert job_err.status == "error"
     assert job_err.phase is None and job_err.phase_args == {} and job_err.progress is None
+    assert job_err.activity is None and job_err.activity_args == {}
+    assert job_err.stage_started_at is None
     assert job_err.error == "RuntimeError: oom"
+
+
+def test_job_reporter_dynamic_stages_monotonic_and_activity() -> None:
+    params = engine.GenerateParams(prompt="cat", steps=4, seed=1)
+    job = jobs.Job(id="j-stages", params=params, total_steps=4, stage=None, stages=["queued"])
+    r = jobs._JobReporter(job)
+
+    r.status("downloading", name="VAE", index=1, count=2)
+    r.progress(0.0)
+    assert job.stages == ["queued", "downloading", "loading", "encoding", "generating", "finishing"]
+    assert job.stage == "downloading"
+    assert job.phase == "downloading"
+    assert job.progress == 0.0
+    assert job.stage_started_at is not None
+
+    r.progress(0.5)
+    r.status("loading_model", name="UNet")
+    assert job.stage == "loading"
+    assert job.progress is None
+    assert "downloading" in job.stage_durations
+
+    # Backward phase from a stale caller must be ignored
+    r.status("downloading", name="stale")
+    assert job.stage == "loading"
+    assert job.phase == "loading_model"
+
+    # Activity (compiling/tuning) must not overwrite stage, phase, step, or progress
+    r.status("encoding_prompt")
+    r.status("tuning", tuned=3)
+    assert job.stage == "encoding"
+    assert job.phase == "encoding_prompt"
+    assert (job.activity, job.activity_args) == ("tuning", {"tuned": 3})
+
+    r.step(1)
+    assert job.stage == "generating"
+    assert job.phase is None
+    assert job.activity is None
+    assert "encoding" in job.stage_durations
+
+    r.status("compiling", graphs=2)
+    assert job.stage == "generating"
+    assert job.step == 1
+    assert (job.activity, job.activity_args) == ("compiling", {"graphs": 2})
+
+    r.step(2)
+    assert job.activity is None and job.activity_args == {}
+
+    r.status("decoding")
+    assert job.stage == "finishing"
+    assert "generating" in job.stage_durations
+
+
+def test_run_job_queue_threshold_records_only_real_wait(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    monkeypatch.setattr(
+        jobs.worker_process,
+        "generate",
+        lambda *_a, **_k: (Image.new("RGB", (8, 8)), {}),
+    )
+    fast = jobs.Job(id="j-fast", params=engine.GenerateParams(prompt="a", steps=1, seed=1))
+    fast.queued_at = jobs.time.perf_counter()
+    asyncio.run(jobs._run_job(fast))
+    assert "queued" not in fast.stages
+    assert "queued" not in fast.stage_durations
+
+    waited = jobs.Job(id="j-wait", params=engine.GenerateParams(prompt="b", steps=1, seed=2))
+    waited.queued_at = jobs.time.perf_counter() - 2.0
+    asyncio.run(jobs._run_job(waited))
+    assert waited.stages[0] == "queued"
+    assert waited.stage_durations["queued"] >= 2.0
+
+
+def test_compile_and_tuning_status_suppresses_tuning_while_compiling(monkeypatch) -> None:
+    from torch._dynamo.callback import callback_handler
+
+    events: list[tuple[str, dict[str, int]]] = []
+    results: list[int] = []
+    tunable = torch.cuda.tunable
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(tunable, "is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "get_results", lambda: results)
+
+    real_event = threading.Event
+    wait_calls = 0
+
+    class _FastEvent:
+        def __init__(self) -> None:
+            self._ev = real_event()
+
+        def wait(self, timeout: float | None = None) -> bool:
+            nonlocal wait_calls
+            if timeout == 1:
+                wait_calls += 1
+                return self._ev.wait(0.01)
+            return self._ev.wait(timeout)
+
+        def __getattr__(self, name: str):
+            return getattr(self._ev, name)
+
+    monkeypatch.setattr(engine.threading, "Event", _FastEvent)
+
+    with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: False):
+        callback_handler.run_start_callbacks(None)
+        results.append(1)  # tuned while a graph compile is active
+        deadline = jobs.time.monotonic() + 1.0
+        while wait_calls < 3 and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+        assert wait_calls >= 3
+        assert events == [("compiling", {"graphs": 1})]
+        callback_handler.run_end_callbacks(None)
+        deadline = jobs.time.monotonic() + 1.0
+        while not any(e[0] == "tuning" for e in events) and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+
+    assert events == [("compiling", {"graphs": 1}), ("tuning", {"tuned": 1})]
 
 
 def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):

@@ -1,12 +1,24 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job } from '@/api/client'
+import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job, type JobStage } from '@/api/client'
 import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
 import { IMAGES_KEY } from '@/api/queryKeys'
 import { useServerEvents } from '@/hooks/useServerEvents'
-import { phaseText } from '@/i18n'
+import { activityCompact, activityText, phaseText, stageLabel } from '@/i18n'
 import { jobProgress } from '@/lib/generation'
+
+export interface JobStatusView {
+  stage: Job['stage']
+  stageLabel: string
+  stages: JobStage[]
+  stageDurations: Partial<Record<JobStage, number>>
+  stageStartedAt: number | null
+  clockOffset: number
+  text: string | null
+  detail: string | null
+  progress: number | null
+}
 
 interface UseGenerationJobOptions {
   initialJobId: string | undefined
@@ -98,26 +110,49 @@ export function useGenerationJob({
   const cancelling = busy && cancellingId === job.id
   const ahead = busy && job.status === 'queued' ? jobsAhead(serverEvents.activeJobIds, job.id) : 0
 
-  function describeJob(j: Job): [string, string | null] {
+  function describeJob(j: Job): JobStatusView {
+    const stages = (j.stages ?? []) as JobStage[]
+    const durations = (j.stage_durations ?? {}) as Partial<Record<JobStage, number>>
+    const base = {
+      stage: j.stage,
+      stageLabel: stageLabel(j.stage),
+      stages,
+      stageDurations: durations,
+      stageStartedAt: j.stage_started_at ?? null,
+      clockOffset: serverEvents.clockOffset,
+      progress: jobProgress(j),
+    }
+
     if (j.status === 'queued') {
-      return [t('queued'), ahead > 0 ? t('jobsAhead', { count: ahead }) : null]
+      return { ...base, text: ahead > 0 ? t('jobsAhead', { count: ahead }) : null, detail: null }
     }
+    if (j.stage == null) {
+      return { ...base, text: null, detail: null }
+    }
+    if (j.stage === 'generating') {
+      if (j.step > 0) {
+        const total = j.total_steps ?? j.params.steps
+        const parts: string[] = []
+        const rate = j.step_rate
+        if (rate) {
+          parts.push(rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`)
+          if (total > j.step) parts.push(t('secondsLeft', { n: Math.ceil((total - j.step) / rate) }))
+        }
+        const act = activityCompact(j)
+        if (act) parts.push(act)
+        return { ...base, text: `${j.step} / ${total}`, detail: parts.length > 0 ? parts.join(' · ') : null }
+      }
+      const primary = activityText(j) ?? phaseText(j)
+      return { ...base, text: primary ? primary[0] : t('statusPreparing'), detail: primary ? primary[1] : null }
+    }
+
     const phase = phaseText(j)
-    if (phase) return phase
-    if (j.step === 0) return [t('loadingModel'), null]
-    const total = j.total_steps ?? j.params.steps
-    let detail = `${j.step} / ${total}`
-    const rate = j.step_rate
-    if (rate) {
-      detail += ` · ${rate >= 1 ? `${rate.toFixed(2)} it/s` : `${(1 / rate).toFixed(2)} s/it`}`
-      if (total > j.step) detail += ` · ${t('secondsLeft', { n: Math.ceil((total - j.step) / rate) })}`
-    }
-    return [t('generating'), detail]
+    const act = activityCompact(j)
+    const detailParts = [phase ? phase[1] : null, act].filter(Boolean)
+    return { ...base, text: phase ? phase[0] : null, detail: detailParts.length > 0 ? detailParts.join(' · ') : null }
   }
 
-  // not a destructuring assignment to `let`s: React Compiler drops the second element
-  const [statusText, statusDetail] = busy ? describeJob(job) : [null, null]
-  const progress = busy ? jobProgress(job) : 0
+  const statusView = busy ? describeJob(job) : null
 
   let error = submitError
   if (!error && connectionLost) error = t('lostConnection')
@@ -170,9 +205,7 @@ export function useGenerationJob({
     cancelling,
     disconnected,
     connectionStatus: serverEvents.status,
-    progress,
-    statusText,
-    statusDetail,
+    statusView,
     error,
     submit,
     cancel,

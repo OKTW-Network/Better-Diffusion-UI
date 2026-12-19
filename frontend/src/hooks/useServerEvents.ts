@@ -44,6 +44,7 @@ export function useServerEvents(handlers: ServerEventHandlers) {
   const qc = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [activeJobIds, setActiveJobIds] = useState<string[]>([])
+  const [clockOffset, setClockOffset] = useState(0)
   const handlersRef = useRef(handlers)
   // latest state of recent jobs, for a job whose messages arrive before the response that created it
   const known = useRef(new Map<string, Job>())
@@ -86,6 +87,7 @@ export function useServerEvents(handlers: ServerEventHandlers) {
       if ('origin' in msg && msg.origin === CLIENT_ID) return
       switch (msg.type) {
         case 'snapshot':
+          if (typeof msg.now === 'number') setClockOffset(msg.now - Date.now() / 1000)
           setActiveJobIds(msg.jobs.map((j) => j.id))
           for (const j of msg.jobs) remember(j)
           qc.setQueryData(DOWNLOADS_KEY, msg.downloads)
@@ -206,6 +208,7 @@ export function useServerEvents(handlers: ServerEventHandlers) {
 
   return {
     status,
+    clockOffset,
     /** Unfinished jobs of every tab, in the order they run. */
     activeJobIds,
     /** The latest state of a recent job, if any message about it arrived. */
