@@ -306,7 +306,7 @@ def test_anima_offload_and_runner_cleanup():
             "text_encoder": "b.safetensors",
             "vae": "c.safetensors",
         },
-        prompt="cat",
+        prompt="2",
         steps=2,
         cfg=4.5,
         seed=1,
@@ -681,7 +681,7 @@ def test_sdxl_prompt_cache_and_lora_invalidation() -> None:
 
     assert "encoding_prompt" in run(base.model_copy(update={"clip_skip": 1}))
     assert te_calls == [3, 3]
-    assert "encoding_prompt" in run(base.model_copy(update={"a1111_prompt": True}))
+    assert "encoding_prompt" in run(base.model_copy(update={"a1111_prompt": False}))
     assert te_calls == [4, 4]
     assert "encoding_prompt" in run(base.model_copy(update={"cfg": 1.0}))
     assert te_calls == [5, 5]

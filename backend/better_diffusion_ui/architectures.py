@@ -309,7 +309,7 @@ def _slot(
     )
 
 
-_SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0, a1111_prompt=False)
+_SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0, a1111_prompt=True)
 
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
@@ -368,7 +368,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(SHIFTED_FLOW_SAMPLERS),
         default_sampler="ER SDE",
         schedulers=SHIFTED_FLOW_SAMPLERS,
-        defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
+        defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
         negative_guides_below_one=True,
     ),
     "anima_3_8b": ArchitectureInfo(
@@ -388,7 +388,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(ANIMA_3_8B_SAMPLERS),
         default_sampler="RES Multistep",
         schedulers=ANIMA_3_8B_SAMPLERS,
-        defaults=SamplingOptions(shift=3.0, a1111_prompt=False),
+        defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
         negative_guides_below_one=True,
     ),
     "moss_image": ArchitectureInfo(

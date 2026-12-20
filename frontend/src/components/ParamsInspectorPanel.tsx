@@ -98,12 +98,16 @@ export function ParamsInspectorPanel({
   const isApplied = (key: string) => recentlyApplied === key || recentlyApplied === 'all'
   const componentEntries = Object.entries(params.components)
   const samplerLabel = params.scheduler ? `${params.sampler} · ${params.scheduler}` : params.sampler
+  const isApplicable = (k: keyof SamplingOptions) => optionDefaults?.[k] != null
   const optionEntries = SAMPLING_OPTION_KEYS.flatMap((k) => {
     const v = params[k]
-    return v === null || v === undefined ? [] : [[k, v] as const]
+    return k === 'a1111_prompt' || v === null || v === undefined ? [] : [[k, v] as const]
   })
-  const isApplicable = (k: keyof SamplingOptions) => optionDefaults?.[k] != null
   const applicableOptions = optionEntries.filter(([k]) => isApplicable(k))
+  const a1111Patch =
+    params.a1111_prompt != null && isApplicable('a1111_prompt')
+      ? { a1111_prompt: params.a1111_prompt }
+      : {}
   const optionText = (v: (typeof optionEntries)[number][1]) => {
     if (Array.isArray(v)) return v.join(', ') || t('none')
     if (typeof v === 'boolean') return t(v ? 'on' : 'off')
@@ -166,18 +170,33 @@ export function ParamsInspectorPanel({
         <ParamCard
           label={t('prompt')}
           applied={isApplied('prompt')}
-          onApply={() => onApplyFields({ prompt: params.prompt }, 'prompt')}
+          onApply={() => onApplyFields({ prompt: params.prompt, ...a1111Patch }, 'prompt')}
         >
           <p className="thin-scrollbar max-h-28 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap">
             {params.prompt}
           </p>
+          {params.a1111_prompt != null && (
+            <div
+              title={isApplicable('a1111_prompt') ? undefined : t('notUsedByArch')}
+              className={cn(
+                'mt-1.5 flex items-center justify-between gap-2 border-t border-border/50 pt-1.5 text-[11px]',
+                !isApplicable('a1111_prompt') && 'opacity-50',
+              )}
+            >
+              <span className="text-muted-foreground">{t('a1111Prompt')}</span>
+              <span className="font-medium">{t(params.a1111_prompt ? 'on' : 'off')}</span>
+            </div>
+          )}
         </ParamCard>
 
         <ParamCard
           label={t('negativePrompt')}
           applied={isApplied('negative_prompt')}
           onApply={() =>
-            onApplyFields({ negative_prompt: params.negative_prompt }, 'negative_prompt')
+            onApplyFields(
+              { negative_prompt: params.negative_prompt, ...a1111Patch },
+              'negative_prompt',
+            )
           }
         >
           <p
