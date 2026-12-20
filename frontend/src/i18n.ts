@@ -112,14 +112,20 @@ const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string
   encoding_prompt: () => [i18n.t('statusEncodingPrompt'), null],
   preparing: () => [i18n.t('statusPreparing'), null],
   compiling: (a) => [i18n.t('statusCompiling'), i18n.t('statusGraphs', { count: Number(a.graphs) })],
-  tuning: (a) => [i18n.t('statusTuning'), i18n.t('statusTuned', { n: a.tuned })],
+  tuning: (a) => [
+    i18n.t('statusTuning'),
+    Number(a.tuned) > 0 ? i18n.t('statusTuned', { n: a.tuned }) : null,
+  ],
   decoding: () => [i18n.t('statusDecoding'), null],
   saving: () => [i18n.t('statusSaving'), null],
 }
 
 const COMPACT_ACTIVITIES: Record<Activity, (a: ActivityArgs) => string> = {
   compiling: (a) => i18n.t('activityCompiling', { count: Number(a.graphs) }),
-  tuning: (a) => i18n.t('activityTuning', { n: a.tuned }),
+  tuning: (a) =>
+    Number(a.tuned) > 0
+      ? i18n.t('activityTuning', { n: a.tuned })
+      : i18n.t('activityTuningActive'),
 }
 
 /** Localized [text, detail] for the job's current non-step phase, or null outside one. */

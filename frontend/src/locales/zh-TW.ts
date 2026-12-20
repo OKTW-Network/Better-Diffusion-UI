@@ -307,6 +307,7 @@ const zhTW: Locale = {
   statusTuned: '已調校 {{n}} 個',
   activityCompiling_other: '編譯 {{count}} 個計算圖',
   activityTuning: '調校 GEMM（{{n}}）',
+  activityTuningActive: '正在調校 GEMM',
 }
 
 export default zhTW

@@ -309,6 +309,7 @@ const ja: Locale = {
   statusTuned: '{{n}} 件チューニング済み',
   activityCompiling_other: '{{count}} 個のグラフをコンパイル中',
   activityTuning: 'GEMM チューニング（{{n}}）',
+  activityTuningActive: 'GEMM チューニング中',
 }
 
 export default ja

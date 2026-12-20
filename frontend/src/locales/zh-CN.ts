@@ -307,6 +307,7 @@ const zhCN: Locale = {
   statusTuned: '已调优 {{n}} 个',
   activityCompiling_other: '编译 {{count}} 个计算图',
   activityTuning: '调优 GEMM（{{n}}）',
+  activityTuningActive: '正在调优 GEMM',
 }
 
 export default zhCN

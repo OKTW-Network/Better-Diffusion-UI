@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -320,6 +321,74 @@ def _generate(
         pipelines.offload.reset_streamed_blocks()
 
 
+_TUNABLE_POLL_INTERVAL = 0.2
+
+
+def _tunable_log_path(*, min_level: int = 2) -> Path | None:
+    """Path of PyTorch's TunableOp verbose log file when enabled at >= min_level."""
+    raw = os.environ.get("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", "").strip()
+    if not raw or raw in ("err", "out"):
+        return None
+    try:
+        level = int(os.environ.get("PYTORCH_TUNABLEOP_VERBOSE", "0"))
+    except ValueError:
+        return None
+    if level < min_level:
+        return None
+    return Path(raw)
+
+
+class _TunableLogWatcher:
+    """Tail PyTorch's TunableOp verbose log in binary mode to count GEMM tuning starts and completions."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._file = None
+        self._partial = b""
+        self.started = 0
+        self.tuned = 0
+        self._open(seek_end=True)
+
+    def _open(self, *, seek_end: bool) -> bool:
+        try:
+            f = self._path.open("rb")
+        except FileNotFoundError:
+            return False
+        if seek_end:
+            f.seek(0, os.SEEK_END)
+        self._file = f
+        return True
+
+    def poll(self) -> tuple[int, int]:
+        if self._file is None and not self._open(seek_end=False):
+            return (self.started, self.tuned)
+        assert self._file is not None
+        try:
+            if self._path.stat().st_size < self._file.tell():
+                self._file.seek(0)
+                self._partial = b""
+        except OSError:
+            pass
+        chunk = self._file.read()
+        if chunk:
+            lines = (self._partial + chunk).splitlines(keepends=True)
+            if lines and not lines[-1].endswith((b"\n", b"\r")):
+                self._partial = lines.pop()
+            else:
+                self._partial = b""
+            for line in lines:
+                if b"finding fastest for " in line:
+                    self.started += 1
+                elif b"found fastest for " in line:
+                    self.tuned += 1
+        return (self.started, self.tuned)
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+
 @contextlib.contextmanager
 def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[[], bool]):
     """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts.
@@ -329,12 +398,14 @@ def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[
     """
     compiles = 0
     compiling = False
+    compile_overwrote = False
 
     def on_compile_start(_args) -> None:
-        nonlocal compiles, compiling
+        nonlocal compiles, compiling, compile_overwrote
         if cancelled():
             raise InterruptedError("cancelled")
         compiling = True
+        compile_overwrote = True
         compiles += 1
         on_status("compiling", graphs=compiles)
 
@@ -345,19 +416,46 @@ def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[
     tunable = torch.cuda.tunable
     tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
     stop = threading.Event()
+    log_path = _tunable_log_path() if tuning else None
+    watcher = _TunableLogWatcher(log_path) if log_path is not None and log_path.is_file() else None
 
-    def poll(baseline: int) -> None:
-        last = baseline
-        while not stop.wait(1):
+    def poll_log() -> None:
+        nonlocal compile_overwrote
+        assert watcher is not None
+        last = (0, 0)
+        while not stop.wait(_TUNABLE_POLL_INTERVAL):
             if cancelled():
                 tunable.tuning_enable(False)
                 return
-            if not compiling and (n := len(tunable.get_results())) != last:
+            state = watcher.poll()
+            if compiling:
+                continue
+            started, tuned = state
+            if state != last or (compile_overwrote and started > tuned):
+                last = state
+                compile_overwrote = False
+                on_status("tuning", tuned=tuned)
+
+    def concrete_results() -> int:
+        return sum("*" not in row[1] for row in tunable.get_results())
+
+    def poll_results(baseline: int) -> None:
+        last = baseline
+        while not stop.wait(_TUNABLE_POLL_INTERVAL):
+            if cancelled():
+                tunable.tuning_enable(False)
+                return
+            if not compiling and (n := concrete_results()) != last:
                 last = n
                 on_status("tuning", tuned=n - baseline)
 
-    # TunableOp has no callback, but each tuned GEMM lands in get_results() right away
-    poller = threading.Thread(target=poll, args=(len(tunable.get_results()),), daemon=True) if tuning else None
+    # Prefer PyTorch's verbose level-2 log for exact per-GEMM start/finish; fall back to get_results() otherwise
+    if watcher is not None:
+        poller = threading.Thread(target=poll_log, daemon=True)
+    elif tuning:
+        poller = threading.Thread(target=poll_results, args=(concrete_results(),), daemon=True)
+    else:
+        poller = None
     callback_handler.register_start_callback(on_compile_start)
     callback_handler.register_end_callback(on_compile_end)
     if poller:
@@ -370,6 +468,8 @@ def _compile_and_tuning_status(on_status: schemas.OnStatus, cancelled: Callable[
         stop.set()
         if poller:
             poller.join()
+        if watcher is not None:
+            watcher.close()
 
 
 _tuned: set[tuple] = set()
@@ -385,6 +485,8 @@ def _tunable_op(enabled: bool, p: GenerateParams, cancelled: Callable[[], bool])
     fallback, and unseen shapes use the default kernel without benchmarking.
     """
     if torch.cuda.is_available():
+        if (log_path := _tunable_log_path(min_level=1)) is not None:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
         torch.cuda.tunable.enable(enabled)
     if not enabled:
         yield

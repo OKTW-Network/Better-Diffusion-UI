@@ -315,6 +315,7 @@ const en = {
   activityCompiling_one: 'Compiling {{count}} graph',
   activityCompiling_other: 'Compiling {{count}} graphs',
   activityTuning: 'Tuning GEMMs ({{n}})',
+  activityTuningActive: 'Tuning GEMMs',
 }
 
 export type Locale = Record<Exclude<keyof typeof en, `${string}_one`>, string>

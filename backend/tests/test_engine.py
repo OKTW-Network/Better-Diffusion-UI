@@ -494,9 +494,13 @@ def test_tunable_op_tunes_once_per_model_and_size(monkeypatch, tmp_path):
     assert (tmp_path / "tunableop").is_dir()
 
     calls.clear()
+    disabled_log = tmp_path / "disabled_logs" / "tunableop.log"
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(disabled_log))
     with engine._tunable_op(False, p, lambda: False):
         pass
     assert calls == [("enable", False)]
+    assert disabled_log.parent.is_dir()
 
 
 def test_step_tracker_first_order_dedup_and_higher_order():
@@ -1415,50 +1419,188 @@ def test_run_job_queue_threshold_records_only_real_wait(tmp_path, monkeypatch) -
     assert waited.stage_durations["queued"] >= 2.0
 
 
-def test_compile_and_tuning_status_suppresses_tuning_while_compiling(monkeypatch) -> None:
+def test_tunable_log_watcher_counts_complete_events(tmp_path) -> None:
+    existing = tmp_path / "existing.log"
+    existing.write_bytes(
+        b"finding fastest for Gemm_old(1) out of 4 candidates\n" + "└──found fastest for Gemm_old(1) Default\n".encode()
+    )
+    watcher = engine._TunableLogWatcher(existing)
+    try:
+        assert watcher.poll() == (0, 0)  # pre-existing lines skipped via EOF seek
+
+        with existing.open("ab") as f:
+            f.write(b"finding fastest for Gemm_a(1) out of 12 candidates\n")
+        assert watcher.poll() == (1, 0)
+
+        done_bytes = "└──found fastest for Gemm_a(1) Gemm_Hipblaslt_1\n".encode()
+        with existing.open("ab") as f:
+            # split mid-character inside UTF-8 "└──" before newline arrives
+            f.write(done_bytes[:5])
+        assert watcher.poll() == (1, 0)
+
+        with existing.open("ab") as f:
+            f.write(
+                done_bytes[5:]
+                + "└──top five solutions for Gemm_a(1) \n".encode()
+                + b"   0.001000 Gemm_Hipblaslt_1\n"
+                + b"Gemm_a(1) -> Gemm_Hipblaslt_1,0.001\n"
+                + b"Gemm_a(*) -> Gemm_Hipblaslt_1,0.001\n"
+                + b"ResultEntry found for Gemm_a,1\n"
+            )
+        assert watcher.poll() == (1, 1)
+
+        # truncation resets read offset to byte 0
+        existing.write_bytes(b"finding fastest for Gemm_b(2) out of 8 candidates\n")
+        assert watcher.poll() == (2, 1)
+    finally:
+        watcher.close()
+
+    late = tmp_path / "late.log"
+    late_watcher = engine._TunableLogWatcher(late)
+    try:
+        assert late_watcher.poll() == (0, 0)
+        late.write_bytes(b"finding fastest for Gemm_late(1) out of 2 candidates\n")
+        assert late_watcher.poll() == (1, 0)
+    finally:
+        late_watcher.close()
+
+
+def test_compile_and_tuning_status_suppresses_tuning_while_compiling(monkeypatch, tmp_path) -> None:
     from torch._dynamo.callback import callback_handler
 
+    log_file = tmp_path / "tunableop.log"
+    log_file.touch()
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
+    monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
+
     events: list[tuple[str, dict[str, int]]] = []
-    results: list[int] = []
     tunable = torch.cuda.tunable
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(tunable, "is_enabled", lambda: True)
     monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
-    monkeypatch.setattr(tunable, "get_results", lambda: results)
 
     real_event = threading.Event
     wait_calls = 0
 
-    class _FastEvent:
+    class _CountingEvent:
         def __init__(self) -> None:
             self._ev = real_event()
 
         def wait(self, timeout: float | None = None) -> bool:
             nonlocal wait_calls
-            if timeout == 1:
+            if timeout == 0.01:
                 wait_calls += 1
-                return self._ev.wait(0.01)
             return self._ev.wait(timeout)
 
         def __getattr__(self, name: str):
             return getattr(self._ev, name)
 
-    monkeypatch.setattr(engine.threading, "Event", _FastEvent)
+    monkeypatch.setattr(engine.threading, "Event", _CountingEvent)
 
     with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: False):
         callback_handler.run_start_callbacks(None)
-        results.append(1)  # tuned while a graph compile is active
+        with log_file.open("ab") as f:
+            f.write(
+                b"finding fastest for GemmTunableOp_float_NN(nn_16_16_16_ld_16_16_16) out of 12 candidates\n"
+                + "└──found fastest for GemmTunableOp_float_NN(nn_16_16_16_ld_16_16_16) Default\n".encode()
+            )
         deadline = jobs.time.monotonic() + 1.0
         while wait_calls < 3 and jobs.time.monotonic() < deadline:
-            threading.Event().wait(0.005)
+            real_event().wait(0.005)
         assert wait_calls >= 3
         assert events == [("compiling", {"graphs": 1})]
         callback_handler.run_end_callbacks(None)
         deadline = jobs.time.monotonic() + 1.0
         while not any(e[0] == "tuning" for e in events) and jobs.time.monotonic() < deadline:
-            threading.Event().wait(0.005)
+            real_event().wait(0.005)
 
     assert events == [("compiling", {"graphs": 1}), ("tuning", {"tuned": 1})]
+
+
+def test_compile_and_tuning_status_reports_log_start_and_finish(monkeypatch, tmp_path) -> None:
+    log_file = tmp_path / "tunableop.log"
+    log_file.touch()
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
+    monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
+
+    events: list[tuple[str, dict[str, int]]] = []
+    tunable = torch.cuda.tunable
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(tunable, "is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
+
+    def wait_for_len(count: int) -> None:
+        deadline = jobs.time.monotonic() + 1.0
+        while len(events) < count and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+
+    with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: False):
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
+        wait_for_len(1)
+        assert events == [("tuning", {"tuned": 0})]
+
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
+        wait_for_len(2)
+        assert events == [("tuning", {"tuned": 0}), ("tuning", {"tuned": 1})]
+
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_2(2) out of 12 candidates\n")
+        wait_for_len(3)
+        assert events == [
+            ("tuning", {"tuned": 0}),
+            ("tuning", {"tuned": 1}),
+            ("tuning", {"tuned": 1}),
+        ]
+
+
+@pytest.mark.parametrize(("verbose", "filename"), [("0", "file"), ("2", "err"), ("2", "missing")])
+def test_compile_and_tuning_status_falls_back_to_results(monkeypatch, tmp_path, verbose: str, filename: str) -> None:
+    if filename in ("file", "missing"):
+        log_file = tmp_path / "tunableop.log"
+        if filename == "file":
+            log_file.touch()
+        target = str(log_file)
+    else:
+        target = filename
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", verbose)
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", target)
+    monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
+
+    events: list[tuple[str, dict[str, int]]] = []
+    results = [
+        ("GemmTunableOp_float_NN", "nn_8_8_8_ld_8_8_8", "Default", 0.01),
+        ("GemmTunableOp_float_NN", "nn_8_*_8_ld_8_8_8", "Default", 0.01),
+    ]
+    disabled: list[bool] = []
+    cancelled = False
+    tunable = torch.cuda.tunable
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(tunable, "is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "get_results", lambda: results)
+    monkeypatch.setattr(tunable, "tuning_enable", lambda v: disabled.append(v))
+
+    with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: cancelled):
+        results.extend(
+            [
+                ("GemmTunableOp_float_NN", "nn_16_16_16_ld_16_16_16", "Default", 0.01),
+                ("GemmTunableOp_float_NN", "nn_16_*_16_ld_16_16_16", "Default", 0.01),
+            ]
+        )
+        deadline = jobs.time.monotonic() + 1.0
+        while not events and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+        assert events == [("tuning", {"tuned": 1})]
+        cancelled = True
+        deadline = jobs.time.monotonic() + 1.0
+        while not disabled and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+
+    assert disabled == [False]
 
 
 def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):
