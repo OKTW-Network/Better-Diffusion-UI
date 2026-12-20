@@ -30,6 +30,7 @@ from better_diffusion_ui import (
     schemas,
     settings,
     store,
+    tunable_log,
 )
 from better_diffusion_ui.pipelines import anima, moss_image, offload, runtime, schedulers, sdxl
 from better_diffusion_ui.vendor.pipeline_moss_image import MOSSImageScheduler
@@ -1419,12 +1420,49 @@ def test_run_job_queue_threshold_records_only_real_wait(tmp_path, monkeypatch) -
     assert waited.stage_durations["queued"] >= 2.0
 
 
+def test_default_log_path_resolves_non_mbcs_windows_dir(monkeypatch, tmp_path) -> None:
+    import hashlib
+    import sys
+    import tempfile
+
+    plain = tmp_path / "plain"
+    if sys.platform != "win32" or tunable_log._mbcs_ok(plain / "logs" / "tunableop.log"):
+        assert tunable_log.default_log_path(plain) == plain / "logs" / "tunableop.log"
+        assert not (plain / "logs").exists()
+
+    unicode_data = tmp_path / "한글é"
+    tag = hashlib.sha1(str(unicode_data).encode()).hexdigest()[:8]
+    if sys.platform == "win32" and not tunable_log._mbcs_ok(unicode_data):
+        resolved = tunable_log.default_log_path(unicode_data)
+        assert tunable_log._mbcs_ok(resolved)
+
+    short_dir = tmp_path / "SHORT"
+    temp_dir = tmp_path / "TEMP"
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(tunable_log, "_mbcs_ok", lambda p: str(p).isascii())
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp_dir))
+
+    monkeypatch.setattr(
+        tunable_log,
+        "_win_mbcs_dir",
+        lambda d: short_dir if d == unicode_data / "logs" else None,
+    )
+    assert tunable_log.default_log_path(unicode_data) == short_dir / "tunableop.log"
+
+    monkeypatch.setattr(
+        tunable_log,
+        "_win_mbcs_dir",
+        lambda d: temp_dir if d == temp_dir else None,
+    )
+    assert tunable_log.default_log_path(unicode_data) == temp_dir / f"better-diffusion-ui-{tag}-tunableop.log"
+
+
 def test_tunable_log_watcher_counts_complete_events(tmp_path) -> None:
     existing = tmp_path / "existing.log"
     existing.write_bytes(
         b"finding fastest for Gemm_old(1) out of 4 candidates\n" + "└──found fastest for Gemm_old(1) Default\n".encode()
     )
-    watcher = engine._TunableLogWatcher(existing)
+    watcher = tunable_log.TunableLogWatcher(existing)
     try:
         assert watcher.poll() == (0, 0)  # pre-existing lines skipped via EOF seek
 
@@ -1456,7 +1494,7 @@ def test_tunable_log_watcher_counts_complete_events(tmp_path) -> None:
         watcher.close()
 
     late = tmp_path / "late.log"
-    late_watcher = engine._TunableLogWatcher(late)
+    late_watcher = tunable_log.TunableLogWatcher(late)
     try:
         assert late_watcher.poll() == (0, 0)
         late.write_bytes(b"finding fastest for Gemm_late(1) out of 2 candidates\n")
@@ -1465,7 +1503,61 @@ def test_tunable_log_watcher_counts_complete_events(tmp_path) -> None:
         late_watcher.close()
 
 
-def test_compile_and_tuning_status_suppresses_tuning_while_compiling(monkeypatch, tmp_path) -> None:
+def test_tunable_status_tracker_transitions(tmp_path) -> None:
+    log_file = tmp_path / "tunableop.log"
+    log_file.touch()
+    events: list[tuple[str, dict[str, int]]] = []
+    on_status = lambda phase, /, **args: events.append((phase, args))
+    tracker = tunable_log.TunableStatusTracker(log_file)
+    try:
+        # Outside compile: immediately report start, finish, and next start
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
+        tracker.poll(on_status)
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
+        tracker.poll(on_status)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_2(2) out of 12 candidates\n")
+        tracker.poll(on_status)
+        assert events == [("tuning", {"tuned": 0}), ("tuning", {"tuned": 1}), ("tuning", {"tuned": 1})]
+
+        # Completed-within-tick tuning during compile stays suppressed until compile_end
+        events.clear()
+        tracker.compile_start(1)
+        with log_file.open("ab") as f:
+            f.write(
+                "└──found fastest for Gemm_2(2) Default\n".encode()
+                + b"finding fastest for Gemm_3(3) out of 12 candidates\n"
+                + "└──found fastest for Gemm_3(3) Default\n".encode()
+            )
+        tracker.poll(on_status)
+        assert events == []
+        tracker.compile_end(on_status)
+        assert events == [("tuning", {"tuned": 3})]
+
+        # Active tuning during compile reports immediately, advances without flickering, and restores compiling
+        events.clear()
+        tracker.compile_start(2)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_4(4) out of 3032 candidates\n")
+        tracker.poll(on_status)
+        with log_file.open("ab") as f:
+            f.write(
+                "└──found fastest for Gemm_4(4) Default\n".encode()
+                + b"finding fastest for Gemm_5(5) out of 3032 candidates\n"
+            )
+        tracker.poll(on_status)
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_5(5) Default\n".encode())
+        tracker.poll(on_status)
+        tracker.compile_end(on_status)
+        assert events == [("tuning", {"tuned": 3}), ("tuning", {"tuned": 4}), ("compiling", {"graphs": 2})]
+    finally:
+        tracker.close()
+
+
+def test_compile_and_tuning_status_when_log_exists_only_cancels(monkeypatch, tmp_path) -> None:
     from torch._dynamo.callback import callback_handler
 
     log_file = tmp_path / "tunableop.log"
@@ -1475,90 +1567,42 @@ def test_compile_and_tuning_status_suppresses_tuning_while_compiling(monkeypatch
     monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
 
     events: list[tuple[str, dict[str, int]]] = []
+    compile_ends: list[bool] = []
+    disabled: list[bool] = []
+    cancelled = False
     tunable = torch.cuda.tunable
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(tunable, "is_enabled", lambda: True)
     monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
+    monkeypatch.setattr(tunable, "tuning_enable", lambda v: disabled.append(v))
 
-    real_event = threading.Event
-    wait_calls = 0
-
-    class _CountingEvent:
-        def __init__(self) -> None:
-            self._ev = real_event()
-
-        def wait(self, timeout: float | None = None) -> bool:
-            nonlocal wait_calls
-            if timeout == 0.01:
-                wait_calls += 1
-            return self._ev.wait(timeout)
-
-        def __getattr__(self, name: str):
-            return getattr(self._ev, name)
-
-    monkeypatch.setattr(engine.threading, "Event", _CountingEvent)
-
-    with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: False):
-        callback_handler.run_start_callbacks(None)
+    with engine._compile_and_tuning_status(
+        lambda phase, /, **args: events.append((phase, args)),
+        lambda: cancelled,
+        on_compile_end=lambda: compile_ends.append(True),
+    ):
         with log_file.open("ab") as f:
             f.write(
-                b"finding fastest for GemmTunableOp_float_NN(nn_16_16_16_ld_16_16_16) out of 12 candidates\n"
-                + "└──found fastest for GemmTunableOp_float_NN(nn_16_16_16_ld_16_16_16) Default\n".encode()
+                b"finding fastest for Gemm_1(1) out of 12 candidates\n"
+                + "└──found fastest for Gemm_1(1) Default\n".encode()
             )
-        deadline = jobs.time.monotonic() + 1.0
-        while wait_calls < 3 and jobs.time.monotonic() < deadline:
-            real_event().wait(0.005)
-        assert wait_calls >= 3
-        assert events == [("compiling", {"graphs": 1})]
+        callback_handler.run_start_callbacks(None)
         callback_handler.run_end_callbacks(None)
+        threading.Event().wait(0.05)
+        assert events == [("compiling", {"graphs": 1})]
+        assert compile_ends == [True]
+        cancelled = True
         deadline = jobs.time.monotonic() + 1.0
-        while not any(e[0] == "tuning" for e in events) and jobs.time.monotonic() < deadline:
-            real_event().wait(0.005)
-
-    assert events == [("compiling", {"graphs": 1}), ("tuning", {"tuned": 1})]
-
-
-def test_compile_and_tuning_status_reports_log_start_and_finish(monkeypatch, tmp_path) -> None:
-    log_file = tmp_path / "tunableop.log"
-    log_file.touch()
-    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
-    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
-    monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
-
-    events: list[tuple[str, dict[str, int]]] = []
-    tunable = torch.cuda.tunable
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(tunable, "is_enabled", lambda: True)
-    monkeypatch.setattr(tunable, "tuning_is_enabled", lambda: True)
-
-    def wait_for_len(count: int) -> None:
-        deadline = jobs.time.monotonic() + 1.0
-        while len(events) < count and jobs.time.monotonic() < deadline:
+        while not disabled and jobs.time.monotonic() < deadline:
             threading.Event().wait(0.005)
 
-    with engine._compile_and_tuning_status(lambda phase, /, **args: events.append((phase, args)), lambda: False):
-        with log_file.open("ab") as f:
-            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
-        wait_for_len(1)
-        assert events == [("tuning", {"tuned": 0})]
-
-        with log_file.open("ab") as f:
-            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
-        wait_for_len(2)
-        assert events == [("tuning", {"tuned": 0}), ("tuning", {"tuned": 1})]
-
-        with log_file.open("ab") as f:
-            f.write(b"finding fastest for Gemm_2(2) out of 12 candidates\n")
-        wait_for_len(3)
-        assert events == [
-            ("tuning", {"tuned": 0}),
-            ("tuning", {"tuned": 1}),
-            ("tuning", {"tuned": 1}),
-        ]
+    assert disabled == [False]
 
 
 @pytest.mark.parametrize(("verbose", "filename"), [("0", "file"), ("2", "err"), ("2", "missing")])
 def test_compile_and_tuning_status_falls_back_to_results(monkeypatch, tmp_path, verbose: str, filename: str) -> None:
+    from torch._dynamo.callback import callback_handler
+
     if filename in ("file", "missing"):
         log_file = tmp_path / "tunableop.log"
         if filename == "file":
@@ -1569,6 +1613,7 @@ def test_compile_and_tuning_status_falls_back_to_results(monkeypatch, tmp_path, 
     monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", verbose)
     monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", target)
     monkeypatch.setattr(engine, "_TUNABLE_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(engine, "_TUNABLE_COMPILE_IDLE", 0.04)
 
     events: list[tuple[str, dict[str, int]]] = []
     results = [
@@ -1595,6 +1640,29 @@ def test_compile_and_tuning_status_falls_back_to_results(monkeypatch, tmp_path, 
         while not events and jobs.time.monotonic() < deadline:
             threading.Event().wait(0.005)
         assert events == [("tuning", {"tuned": 1})]
+
+        callback_handler.run_start_callbacks(None)
+        results.extend(
+            [
+                ("GemmTunableOp_float_NN", "nn_32_32_32_ld_32_32_32", "Default", 0.01),
+                ("GemmTunableOp_float_NN", "nn_32_*_32_ld_32_32_32", "Default", 0.01),
+            ]
+        )
+        deadline = jobs.time.monotonic() + 1.0
+        while len(events) < 3 and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+        assert events == [("tuning", {"tuned": 1}), ("compiling", {"graphs": 1}), ("tuning", {"tuned": 2})]
+        deadline = jobs.time.monotonic() + 1.0
+        while len(events) < 4 and jobs.time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+        assert events == [
+            ("tuning", {"tuned": 1}),
+            ("compiling", {"graphs": 1}),
+            ("tuning", {"tuned": 2}),
+            ("compiling", {"graphs": 1}),
+        ]
+        callback_handler.run_end_callbacks(None)
+
         cancelled = True
         deadline = jobs.time.monotonic() + 1.0
         while not disabled and jobs.time.monotonic() < deadline:

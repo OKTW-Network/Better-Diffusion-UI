@@ -3,6 +3,7 @@ which in one process froze every HTTP request. The server process never touches 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import multiprocessing
@@ -14,7 +15,7 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from . import models, schemas, settings
+from . import models, schemas, settings, tunable_log
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -43,6 +44,10 @@ def _child(conn, cancel, s: settings.SystemSettings) -> None:
     app_log.setLevel(logging.INFO)
     app_log.propagate = False
 
+    if (log_path := tunable_log.tunable_log_path(min_level=1)) is not None:
+        with contextlib.suppress(OSError):
+            log_path.unlink()
+
     from . import engine
 
     info = engine.device_info(s)
@@ -68,6 +73,9 @@ class _PipeReporter:
     def __init__(self, send: Callable[[tuple], None], cancel) -> None:
         self._send = send
         self.cancelled = cancel.is_set
+
+    def compile_end(self) -> None:
+        self._send(("compile_end",))
 
     def step(self, step: int, /) -> None:
         self._send(("step", step))
@@ -184,24 +192,39 @@ def generate(p: models.GenerateParams, r: schemas.JobReporter) -> tuple[Image.Im
     with _lock:
         _ready()
         _cancel.clear()
-        _conn.send(("job", p, settings.load()))
+        s = settings.load()
+        log_path = tunable_log.tunable_log_path() if s.tunable_op else None
+        tunable = tunable_log.TunableStatusTracker(log_path) if log_path is not None else None
         handlers = {"step": r.step, "total_steps": r.total_steps, "preview": r.preview, "progress": r.progress}
-        while True:
-            if r.cancelled():
-                _cancel.set()
-            try:
-                if not _conn.poll(0.1):
+        try:
+            _conn.send(("job", p, s))
+            while True:
+                if r.cancelled():
+                    _cancel.set()
+                try:
+                    ready = _conn.poll(0.1)
+                except OSError:  # Windows raises here once the child is gone; _recv reports it
+                    ready = True
+                if tunable is not None:
+                    tunable.poll(r.status)
+                if not ready:
                     continue
-            except OSError:  # Windows raises here once the child is gone; _recv reports it
-                pass
-            kind, *args = _recv()
-            if kind == "done":
-                return args[0], args[1]
-            if kind == "error":
-                e, tb = args
-                e.add_note(f"In the generation process:\n{tb}")
-                raise e
-            if kind == "status":
-                r.status(args[0], **args[1])
-            else:
-                handlers[kind](*args)
+                kind, *args = _recv()
+                if kind == "done":
+                    return args[0], args[1]
+                if kind == "error":
+                    e, tb = args
+                    e.add_note(f"In the generation process:\n{tb}")
+                    raise e
+                if kind == "compile_end":
+                    if tunable is not None:
+                        tunable.compile_end(r.status)
+                elif kind == "status":
+                    if tunable is not None and args[0] == "compiling":
+                        tunable.compile_start(int(args[1].get("graphs", 1)))
+                    r.status(args[0], **args[1])
+                else:
+                    handlers[kind](*args)
+        finally:
+            if tunable is not None:
+                tunable.close()

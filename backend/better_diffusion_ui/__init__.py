@@ -31,7 +31,10 @@ os.environ.setdefault("PYTORCH_TUNABLEOP_MAX_TUNING_DURATION_MS", "30")
 # Verbose level 2 logs GEMM tuning start/finish without logging cache hits (level 3 writes every hit to the open file);
 # PyTorch caches both env vars on the first TunableOp log call, so set them before importing torch.
 os.environ.setdefault("PYTORCH_TUNABLEOP_VERBOSE", "2")
-os.environ.setdefault("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(DATA / "logs" / "tunableop.log"))
+if "PYTORCH_TUNABLEOP_VERBOSE_FILENAME" not in os.environ:
+    from . import tunable_log
+
+    os.environ["PYTORCH_TUNABLEOP_VERBOSE_FILENAME"] = str(tunable_log.default_log_path(DATA))
 # Under WSL2, Intel's driver caps each allocation at 1 GiB, below MOSS-Image's 1.9 GiB text embedding, so it runs out of
 # memory in every offload mode; use the 4 GiB limit Windows has. The driver ignores the override without the first key.
 if os.path.exists("/dev/dxg"):

@@ -2,6 +2,8 @@ import asyncio
 import logging
 import os
 import threading
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -108,6 +110,105 @@ def test_cancel_aborts_xet_download_only_when_cancelled(monkeypatch):
 
     worker_process._run(fake_engine, GenerateParams(prompt="cancel"), settings.SystemSettings(), sent.append, cancel)
     assert aborted.is_set() and isinstance(sent[-1][1], InterruptedError)
+
+
+def _tuning_child(conn, cancel, s):
+    conn.send(("ready", {0: _info(0)}))
+    log_file = Path(os.environ["PYTORCH_TUNABLEOP_VERBOSE_FILENAME"])
+    while True:
+        try:
+            conn.recv()
+        except EOFError:
+            return
+        conn.send(("status", "compiling", {"graphs": 1}))
+        time.sleep(0.2)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 3032 candidates\n")
+        time.sleep(0.4)
+        with log_file.open("ab") as f:
+            f.write(
+                "└──found fastest for Gemm_1(1) Default\n".encode()
+                + b"finding fastest for Gemm_2(2) out of 3032 candidates\n"
+            )
+        time.sleep(0.4)
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_2(2) Default\n".encode())
+        time.sleep(0.4)
+        conn.send(("compile_end",))
+        conn.send(("done", "image", {}))
+
+
+def test_worker_process_tails_tunable_log_while_child_is_blocked(fake_child, monkeypatch, tmp_path):
+    log_file = tmp_path / "tunableop.log"
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True))
+    monkeypatch.setattr(worker_process, "_child", _tuning_child)
+
+    events: list[tuple] = []
+    assert _generate("cat", events) == ("image", {})
+    assert events == [
+        ("compiling", {"graphs": 1}),
+        ("tuning", {"tuned": 0}),
+        ("tuning", {"tuned": 1}),
+        ("compiling", {"graphs": 1}),
+    ]
+
+
+def _prompt_echo_child(conn, cancel, s):
+    conn.send(("ready", {0: _info(0)}))
+    while True:
+        try:
+            _, p, _ = conn.recv()
+        except EOFError:
+            return
+        conn.send(("done", f"image of {p.prompt}", {}))
+
+
+def test_worker_process_ignores_unopenable_tunable_log(fake_child, monkeypatch, tmp_path):
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(tmp_path))
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True))
+    monkeypatch.setattr(worker_process, "_child", _prompt_echo_child)
+
+    assert _generate("cat", []) == ("image of cat", {})
+    assert _generate("dog", []) == ("image of dog", {})
+
+
+def _tuning_then_step_child(conn, cancel, s):
+    conn.send(("ready", {0: _info(0)}))
+    log_file = Path(os.environ["PYTORCH_TUNABLEOP_VERBOSE_FILENAME"])
+    while True:
+        try:
+            conn.recv()
+        except EOFError:
+            return
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
+        time.sleep(0.25)
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
+        conn.send(("step", 1))
+        time.sleep(0.25)
+        conn.send(("step", 2))
+        conn.send(("done", "image", {}))
+
+
+def test_worker_process_drains_tunable_log_before_step(fake_child, monkeypatch, tmp_path):
+    log_file = tmp_path / "tunableop.log"
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True))
+    monkeypatch.setattr(worker_process, "_child", _tuning_then_step_child)
+
+    events: list[tuple] = []
+    assert _generate("cat", events) == ("image", {})
+    assert events == [
+        ("tuning", {"tuned": 0}),
+        ("tuning", {"tuned": 1}),
+        ("step", 1),
+        ("step", 2),
+    ]
 
 
 def test_run_job_persists_resolved_prediction_from_worker(tmp_path, monkeypatch):
