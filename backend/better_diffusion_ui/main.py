@@ -67,6 +67,17 @@ def triton_without_c_compiler() -> bool:
     return not (os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang"))
 
 
+def set_linux_malloc_defaults() -> None:
+    """Reduce glibc heap retention in the spawned worker for direct `uv run` launches (start.sh covers the server too)."""
+    import os
+    import sysconfig
+
+    # Setting glibc's trim threshold (128 KiB in bytes) disables dynamic threshold growth
+    os.environ.setdefault("MALLOC_TRIM_THRESHOLD_", "131072")
+    if sysconfig.get_config_var("WITH_MIMALLOC"):
+        os.environ.setdefault("PYTHONMALLOC", "mimalloc")
+
+
 def rotate_log(path: Path) -> None:
     """Keep only the previous run's log next to the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -188,14 +199,16 @@ def run(argv: list[str] | None = None) -> None:
             "MSVC / Windows SDK not found; Triton will use its bundled TinyCC instead of ROCm's clang-cl. "
             "If torch.compile fails, install Visual Studio Build Tools with 'Desktop development with C++'."
         )
-    if sys.platform == "linux" and triton_without_c_compiler():
-        log.warning(
-            "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile. "
-            "Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
-        )
+    if sys.platform == "linux":
+        set_linux_malloc_defaults()
+        if triton_without_c_compiler():
+            log.warning(
+                "No C compiler (CC, gcc or clang) found; Triton needs one for torch.compile. "
+                "Install it (e.g. sudo apt install build-essential) or reinstall with --no-triton."
+            )
     from . import worker_process
 
-    worker_process.start()  # after CC is set, which the child inherits; it loads the GPU stack while the server loads
+    worker_process.start()  # after CC/malloc env is set, which the child inherits; it loads the GPU stack while the server loads
     log.info("Loading diffusion libraries and web server...")
     from . import server  # noqa: F401
 

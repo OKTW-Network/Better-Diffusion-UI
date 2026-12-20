@@ -90,6 +90,7 @@ def test_cli_ignores_unknown_args(monkeypatch, tmp_path):
     monkeypatch.setattr(main.logging.config, "dictConfig", lambda _cfg: None)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(main, "use_tinycc_without_msvc", lambda: None)
+    monkeypatch.setattr(main, "set_linux_malloc_defaults", lambda: None)
     monkeypatch.setattr(main, "serve", lambda host, port: served.append((host, port)))
     monkeypatch.setattr(worker_process, "start", lambda: None)
     monkeypatch.setattr(

@@ -14,4 +14,8 @@ if [ ! -x "$APP/backend/.venv/bin/python" ] || [ ! -f "$MARKER" ] || [ "$(cat "$
     sh "$ROOT/setup.sh" "$@" || exit $?
 fi
 
+# Setting glibc's trim threshold (128 KiB in bytes) disables dynamic threshold growth
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
+export PYTHONMALLOC="${PYTHONMALLOC:-mimalloc}"
+
 exec "$UV" run --no-sync --project "$APP/backend" better-diffusion-ui "$@"
