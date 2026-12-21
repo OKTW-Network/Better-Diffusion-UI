@@ -23,7 +23,7 @@ pnpm gen:api  # regenerate src/api/schema.d.ts from a running backend
 pnpm build
 ```
 
-Before finishing a change, run lint and format and fix what they report (Python config: root `ruff.toml`, 120 columns, `vendor/` excluded):
+Before finishing a change, run lint, format, and typecheck and fix what they report (Python config: root `ruff.toml`, 120 columns, `vendor/` excluded):
 
 ```sh
 uvx ruff check --fix backend scripts  # from the repo root
@@ -31,57 +31,50 @@ uvx ruff format backend scripts
 cd frontend && pnpm lint && pnpm exec tsc -b
 ```
 
+## Dependencies & Pins
+
 When adding or updating dependencies, always resolve the latest compatible version from the registry (e.g. via `uv add`, `pnpm add`, or `pnpm view` when constrained to a specific major line — never hardcode stale versions from memory). After changing dependencies, run `uv audit` in `backend/` and/or `pnpm audit` in `frontend/` and resolve any reported vulnerabilities.
 
-Keep `@babel/core` (and `@types/babel__core`) on Babel 7: with Babel 8, `babel-plugin-react-compiler@1.0.0` skips components with destructured default props (`AssignmentPattern`). A build without `[react-compiler]` warnings shows a newer combination works.
+Intentional version pins (do not blindly bump):
 
-## PyTorch & Triton
+- **`@babel/core` & `@types/babel__core`**: keep on Babel 7; on Babel 8, `babel-plugin-react-compiler@1.0.0` skips components with destructured default props (`AssignmentPattern`). A build without `[react-compiler]` warnings shows a newer combination works.
+- **`UV_VERSION` (`scripts/package.py`)**: pinned to `0.13.17` because `uv >= 0.14` rejects the `amdclang++` script in AMD's `rocm-sdk-core` wheel.
+- **`INTEL_TORCH` (`backend/install_torch.py`)**: pinned to `2.14.1+xpu` because `2.15.0+xpu` crashes with `UR_RESULT_ERROR_DEVICE_LOST` on Arc Alchemist.
+- **CI CPU PyTorch (`.github/workflows/ci.yml`)**: keep in sync with `backend/install_torch.py` when bumping torch versions.
 
-- `torch`, `torchvision` and Triton are not in `uv.lock`; `install_torch.py` installs them per GPU vendor, one vendor per venv. **`uv sync` and `uv remove` delete them**: use `uv sync --inexact` or re-run `install_torch.py`. `uv run` and `uv add` are safe.
+## PyTorch, Triton & Processes
+
+- `torch`, `torchvision`, and Triton are not in `uv.lock`; `install_torch.py` installs them per GPU vendor, one vendor per venv. **`uv sync` and `uv remove` delete them**: use `uv sync --inexact` or re-run `install_torch.py`. `uv run` and `uv add` are safe.
 - `triton-windows` (NVIDIA / AMD) and `triton-xpu` (Intel) share the `triton/` package directory and cannot coexist.
-- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` hides the real error; the result gates `torch.compile` and INT8 / FP8 Matmul.
-- GTX 16 / RTX 20 are supported GPUs but outside Triton's official support, so `torch.compile` may fail there.
+- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` hides the real error; the result gates `torch.compile` and INT8 / FP8 Matmul. GTX 16 / RTX 20 are supported GPUs outside Triton's official support, so `torch.compile` may fail there.
+- **Process isolation**: generation runs in a spawned child process (`worker_process.py`) because GPU work can hold the GIL for seconds. The server process must never import `torch` (`engine`, `pipelines`); pure-Python modules shared with the child live in `schemas`, `models`, and `tunable_log`.
 
-## Backend Constraints
+## Frontend–Backend Contracts
 
-- **Processes**: generation runs in a spawned child process (`worker_process.py`) because GPU work can hold the GIL for seconds. The server process must never import torch (`engine`, `pipelines`); types shared with the child live in `schemas` and `models`. Only the server reads `settings.json`; the child gets a copy at startup and with each job.
-- **Inference mode**: `engine.generate` runs loading, LoRA updates and generation under one `torch.inference_mode()`. Weights that require grad take another matmul path and give different images per offload mode. Code that mutates model tensors in place must run inside it.
-- **Precision**: `auto` is bf16 wherever it runs, emulated or not, since newer models overflow to black images in fp16; it falls back to fp16 only if bf16 cannot run at all. Emulated bf16 only logs a warning, and never on XPU, where `is_bf16_supported(including_emulation=False)` answers `False` unless `ocloc` is installed. With `auto`, SDXL runs UNet and CLIP in fp16 unless the UNet weights are bf16.
-- **Quantized layers** stay quantized in memory and are never mutated. LoRA applies to the dequantized weights, or to layer outputs with INT8 / FP8 Matmul. GGUF, bitsandbytes and compressed-tensors are unsupported.
-- **Shortcuts**: on Windows only, a `.lnk` in a component folder stands in for the one model it points to, under the target's file name. `models.follow()` gives the target for reading weights; sidecars, covers and deletes stay in `data/models` and must never touch the target. Network targets are ignored, because Windows blocks for minutes on an offline share.
-- **Krea 2** transformer weights are under Krea 2 Community License and must **not** be auto-downloaded (the HF repo is gated; a download the user starts from the Civitai browser counts as accepting the license and is allowed).
-- **Civitai**: the API key stays on the server and must not follow redirects to the storage host. Only `.safetensors` files are accepted. Downloads have their own queue, never the GPU job worker.
-- **Live updates**: each visible tab holds one `/api/events` SSE stream (`events.py`); the frontend polls nothing. Jobs and downloads are diffed by the broadcaster, but a handler that changes other data must call `events.invalidate(<query key>)` (or `events.post`) so other tabs refresh.
-- **UI text**: the backend reports progress as a `schemas.Phase` code plus `phase_args`, never text. Strings live in `frontend/src/locales/`, and every key is needed in every language.
-
-## Licensing
-
-The project is Apache-2.0. Never copy, port, or transcribe code from GPL / AGPL / non-commercial sources, above all ComfyUI (`comfyanonymous/ComfyUI`, `Comfy-Org/ComfyUI`, GPL-3.0); this includes one-line formulas and test expectations produced by running its code.
-
-- Reading such code to explain a behavior difference is fine. Implement the fix from the original paper or a permissive source (MIT, BSD, Apache-2.0, e.g. diffusers, transformers, `Comfy-Org/comfy-kitchen`), and name that source in the reply.
-- If only a GPL source shows the behavior, report the difference and ask before implementing.
-- Code adapted from a permissive source gets a row in `THIRD_PARTY_NOTICES.md`.
+- **API schema**: after changing FastAPI routes or schemas, regenerate `frontend/src/api/schema.d.ts` via `pnpm gen:api` against a running backend.
+- **Live updates**: each visible tab holds one `/api/events` SSE stream (`events.py`); the frontend polls nothing. Jobs and downloads are diffed by the broadcaster, but handlers that change other data must call `events.invalidate(<query key>)` (or `events.post`) using keys defined in `frontend/src/api/queryKeys.ts`.
+- **Shared bounds**: keep `GenerateParams` limits in `backend/better_diffusion_ui/models.py` aligned with `frontend/src/lib/generation.ts`. `backend/tests/test_frontend_contract.py` enforces query keys, bounds, and frontend/backend version sync.
+- **UI text**: the backend reports progress as a `schemas.Phase` code plus `phase_args`, never text. Strings live in `frontend/src/locales/` (`en`, `ja`, `zh-CN`, `zh-TW`), and every key is needed in every language.
 
 ## Testing
 
-Lazy about test count, never about risk. A test must catch a bug someone would actually ship.
+Every test should catch a real bug someone could ship — avoid pointless tests rather than testing for the sake of coverage.
 
-**Add one small test when the change has:**
-- A branch, loop, or parser
-- Money, time, auth, or security logic
-- A bug fix (one regression test that fails before the fix)
+**Write tests for:**
+- Bug fixes (a regression test that fails before the fix)
+- Non-trivial logic, parsers, state transitions, or numerical code
+- Auth or security logic
+- Cross-file / frontend–backend sync contracts that fail silently on drift (e.g. `test_frontend_contract.py`)
 
-**Skip tests for:**
-- Refactors, renames, formatting, config, or glue code with no logic
-- Removed code. Don't write tests asserting something was deleted or no longer exists
-- Constants, enums, or static values
-- Trivial code, framework behavior, or "was it called" checks
-- Anything existing tests already cover. Update those instead of adding new ones
+**Do not test:**
+- **External components**: third-party libraries or frameworks (`torch`, `diffusers`, `transformers`, `FastAPI`, `Pydantic`, `React`, Base UI, etc.) and live external services or APIs. Tiny synthetic models and FastAPI `TestClient` are fine when testing *our own* integration logic.
+- **Hardcoded values**: constants, enums, default settings, static tables/mappings/lists, file lists, or fixed strings/messages — never duplicate a literal from code into a test just to assert equality (except cross-file sync checks above).
+- **Low-risk or redundant code**: refactors, renames, formatting, config, simple glue/forwarding, removed code (never assert something was deleted), "was it called" checks, or behavior existing tests already cover.
 
 **Rules:**
-- Test behavior, not implementation
-- Mock only external boundaries (network, DB, time, filesystem)
-- Never delete or weaken existing tests to make CI pass
+- Test behavior, not implementation; mock only external boundaries (network, external APIs, subprocesses, clock, filesystem).
+- Prefer updating or extending an existing test over adding a redundant one, and group closely related cases together.
+- Keep existing tests unless the tested feature itself was removed; never delete or weaken a test to make CI pass.
 
 **Commands:**
 
@@ -96,17 +89,29 @@ cd frontend
 pnpm test                         # unit tests (node --test; not run in CI)
 ```
 
-CI pins CPU torch to `install_torch.py`'s versions; bump both together.
+## Licensing
 
-## Packaging
+The project is Apache-2.0. Never copy, port, or transcribe code from GPL / AGPL / non-commercial sources; this includes one-line formulas and test expectations produced by running their code.
+
+- Reading such code to explain a behavior difference is fine. Implement the fix from the original paper or a permissive source (MIT, BSD, Apache-2.0, e.g. `diffusers`, `transformers`), and name that source in the reply.
+- If only a restricted-license source shows the behavior, report the difference and ask before implementing.
+- Code adapted from a permissive source gets a row in `THIRD_PARTY_NOTICES.md`.
+
+**Model auto-downloads:**
+- Prefer official Hugging Face repos. If an official repo is gated, do **not** auto-download it.
+- Other components (e.g. text encoders, VAEs) may use an ungated official source instead.
+- Ask before adding quantized variants.
+- Manual download sources not auto-downloaded may be listed in `README.md`.
+
+## Packaging & Releases
 
 ```sh
 uv run --no-project scripts/package.py  # all targets into build/; --target windows-x64 | linux-x64 | linux-arm64 for one
 ```
 
-Pushing a `v<version>` tag makes CI create a draft GitHub release with all packages; the tag must match the version in `backend/pyproject.toml`.
+Pushing a `v<version>` tag makes CI create a draft GitHub release with all packages; the tag must match the version in both `backend/pyproject.toml` and `frontend/package.json`.
 
 ## Documentation
 
 - Keep `README.md` concise, well-formatted, and prioritized for end users (avoid spec-sheet lists of every UI switch, sampler, internal quantization tag, or env var).
-- Put engineering details, internal specs, and agent-relevant constraints in `AGENTS.md` instead.
+- Keep `AGENTS.md` minimal: put implementation details and local rationale in code comments, not here. Only update `AGENTS.md` when repo-wide policies, workflows, cross-stack contracts, or intentional version pins change.
