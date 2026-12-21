@@ -182,11 +182,13 @@ def _tiled(scales: torch.Tensor) -> torch.Tensor:
 
 def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeypatch) -> None:
     torch.manual_seed(0)
-    w_mx, w_nv = torch.randn(N, K), torch.randn(N, K)
+    w_mx, w_nv, w_fp8 = torch.randn(N, K), torch.randn(N, K), torch.randn(N, K)
+    pre_scale = torch.linspace(0.25, 4, K)  # inputs are multiplied by it, so stored weights are divided by it
     exp = torch.ceil(torch.log2(w_mx.view(N, -1, 32).abs().amax(-1) / 448))
-    scale_2 = w_nv.abs().amax() / (448 * 6)
-    block_scales = (w_nv.view(N, -1, 16).abs().amax(-1) / 6 / scale_2).to(torch.float8_e4m3fn)
-    values = w_nv.view(N, -1, 16) / (block_scales.float() * scale_2)[..., None]
+    smoothed = (w_nv / pre_scale).view(N, -1, 16)
+    scale_2 = smoothed.abs().amax() / (448 * 6)
+    block_scales = (smoothed.abs().amax(-1) / 6 / scale_2).to(torch.float8_e4m3fn)
+    values = smoothed / (block_scales.float() * scale_2)[..., None]
     grid = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6])
     codes = ((values.abs()[..., None] - grid).abs().argmin(-1) | ((values < 0).long() << 3)).view(N, K)
     sd = {
@@ -195,12 +197,14 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
         "nv.weight": ((codes[:, 0::2] << 4) | codes[:, 1::2]).to(torch.uint8),
         "nv.weight_scale": _tiled(block_scales.float()).to(torch.float8_e4m3fn),
         "nv.weight_scale_2": scale_2,
+        "nv.pre_quant_scale": pre_scale,
         **{f"{n}.bias": torch.zeros(N) for n in (*_LAYERS, "mx", "nv")},
         **{f"{n}.weight": torch.randn(N, K) for n in _LAYERS},
+        "fp8.weight": (w_fp8 / pre_scale).to(torch.float8_e4m3fn),
+        "fp8.pre_quant_scale": pre_scale.clone(),
     }
-    metadata = {
-        "_quantization_metadata": json.dumps({"layers": {"mx": {"format": "mxfp8"}, "nv": {"format": "nvfp4"}}})
-    }
+    formats = {"mx": "mxfp8", "nv": "nvfp4", "fp8": "float8_e4m3fn"}
+    metadata = {"_quantization_metadata": json.dumps({"layers": {n: {"format": f} for n, f in formats.items()}})}
     save_file(sd, tmp_path / "b.safetensors", metadata=metadata)
 
     class Model(_Model):
@@ -210,13 +214,57 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
 
     model = instantiate_and_load(Model, load_safetensors(tmp_path / "b.safetensors"), torch.float32, "test")
 
-    for name, w, tol in (("mx", w_mx, 0.04), ("nv", w_nv, 0.12)):
+    for name, w, tol in (("mx", w_mx, 0.04), ("nv", w_nv, 0.12), ("fp8", w_fp8, 0.07)):
         layer = getattr(model, name)
         assert isinstance(layer, QuantLinear)
         assert (layer.weight - w).norm() / w.norm() < tol, name
     monkeypatch.setattr(quant, "_fp8_mm", lambda *_: None)
     enable_quant_matmul(model, "cpu")
-    assert not model.mx.quant_matmul and not model.nv.quant_matmul  # the FP8 / INT8 paths ignore block scales
+    for name in formats:  # the FP8 / INT8 paths ignore block scales and pre_quant_scale
+        assert not getattr(model, name).quant_matmul, name
+
+    save_file(sd | {"nv.pre_quant_scale": pre_scale[:-1].clone()}, tmp_path / "b.safetensors", metadata=metadata)
+    with pytest.raises(ValueError, match="pre_quant_scale"):
+        load_safetensors(tmp_path / "b.safetensors")
+
+
+def test_asymmetric_w4a8_correction_is_applied(tmp_path) -> None:
+    torch.manual_seed(0)
+    groups = K // 16
+    wr = torch.randn(N, groups, 16) + 3 * torch.randn(N, groups, 1)
+    low = wr.amin(-1)
+    step = (wr.amax(-1) - low) / 15
+    s_channel = 8 * step.amax(1) / 127
+    codes = ((wr - low[..., None]) / step[..., None]).round().clamp(0, 15).to(torch.int32).view(N, K)
+    sd = {
+        "a.weight": _plane(codes, 4),
+        "a.weight_s_rel": step / s_channel[:, None],
+        "a.weight_s_channel": s_channel,
+        "a.weight_correction": (8 * step + low).T.contiguous(),
+        "a.comfy_quant": _marker({"format": "asym_w4a8_int8", "convrot_groupsize": ROT}),
+    }
+    save_file(sd, tmp_path / "a.safetensors")
+    dense = _rotate(wr.view(N, K))
+
+    def load():
+        return load_safetensors(tmp_path / "a.safetensors")
+
+    model = instantiate_and_load(
+        lambda: torch.nn.ModuleDict({"a": torch.nn.Linear(K, N, bias=False)}), load(), torch.float32, "test"
+    )
+    assert (model["a"].weight - dense).norm() / dense.norm() < 0.05
+
+    x = torch.randn(32, K)
+    expected = model["a"](x)
+    enable_quant_matmul(model, "cpu")
+    assert (model["a"](x) - expected).norm() / expected.norm() < 0.02
+
+    parts = load()["a.weight"].chunk(2, dim=0)
+    torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), model["a"].weight)
+
+    save_file(sd | {"a.weight_correction": sd["a.weight_correction"][:, :-1].contiguous()}, tmp_path / "a.safetensors")
+    with pytest.raises(ValueError, match="weight_correction"):
+        load()
 
 
 def test_scaled_weights_without_a_known_marker_are_rejected(tmp_path) -> None:

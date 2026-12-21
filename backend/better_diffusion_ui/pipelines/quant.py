@@ -28,10 +28,12 @@ _TENSOR_KEYS = (
     "weight_s_channel",
     "weight_codebook",
     "weight_scale_2",
+    "weight_correction",
+    "pre_quant_scale",
 )
-_SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale", "pre_quant_scale", "weight_correction")
+_SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale")
 # Per-output-row tensors that a row split (fused qkv chunk) must slice; scalars and codebooks are shared
-_ROW_KEYS = ("weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel")
+_ROW_KEYS = ("weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel", "weight_correction")
 # Unsloth prequantized files: torchao tensor subclasses saved as <layer>._weight_<field>
 _TORCHAO_FORMATS = {"Float8Tensor": "float8_e4m3fn", "Int8Tensor": "int8_tensorwise"}
 _H4 = ((1, 1, 1, -1), (1, 1, -1, 1), (1, -1, 1, 1), (-1, 1, 1, 1))
@@ -149,8 +151,12 @@ def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype
     w, scale, rotation = _decode(fmt, conf, t)
     if scale is not None:
         w = w * scale.float().view(-1, 1)
+    if (correction := t.get("weight_correction")) is not None:  # [K/G, N] offset of each asymmetric group
+        w = (w.unflatten(1, (correction.shape[0], -1)) + correction.float().t().unsqueeze(-1)).flatten(1)
     if rotation:
         w = _unrotate(w, rotation, dtype)
+    if (pre_scale := t.get("pre_quant_scale")) is not None:  # multiplies the input: (x * s) @ W.T == x @ (W * s).T
+        w = w * pre_scale.float().view(-1)
     return w.to(dtype)
 
 
@@ -201,11 +207,16 @@ class QuantWeight:
             k = s_rel.shape[1] * int(_option(self.conf, "group_size", 16))
             if k * bits != cols * 8 or (bits == 3 and "weight_codebook" not in self.tensors):
                 raise ValueError(f"{self.layer}: packed width {cols} does not match K={k} at {bits} bits")
+            correction = self.tensors.get("weight_correction")
+            if correction is not None and correction.shape != (s_rel.shape[1], n):
+                raise ValueError(f"{self.layer}: weight_correction must be [K/G, N], got {tuple(correction.shape)}")
             rotate = True
         if rotate:
             group = int(_option(self.conf, "convrot_groupsize", 256))
             if group < 4 or group & (group - 1) or group.bit_length() % 2 == 0 or k % group:
                 raise ValueError(f"{self.layer}: rotation group {group} must be a power of 4 dividing K={k}")
+        if (pre_scale := self.tensors.get("pre_quant_scale")) is not None and pre_scale.numel() not in (1, k):
+            raise ValueError(f"{self.layer}: pre_quant_scale must be a scalar or [K], got {tuple(pre_scale.shape)}")
         return n, k
 
     def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
@@ -217,8 +228,9 @@ class QuantWeight:
             return self.dequantize().chunk(chunks, dim)
         parts = [dict(self.tensors) for _ in range(chunks)]
         for key in _ROW_KEYS:
-            if (t := self.tensors.get(key)) is not None and t.dim() > 0 and t.shape[0] == self.shape[0]:
-                for part, piece in zip(parts, t.chunk(chunks, 0)):
+            rows = 1 if key == "weight_correction" else 0
+            if (t := self.tensors.get(key)) is not None and t.dim() > rows and t.shape[rows] == self.shape[0]:
+                for part, piece in zip(parts, t.chunk(chunks, rows)):
                     part[key] = piece
         return tuple(QuantWeight(self.layer, self.conf, p) for p in parts)
 
@@ -366,6 +378,8 @@ def enable_quant_matmul(module: torch.nn.Module, device: str) -> None:
         if (
             not isinstance(layer, QuantLinear)
             or layer.format in _BLOCK_SCALED
+            or hasattr(layer, "weight_correction")
+            or hasattr(layer, "pre_quant_scale")
             or layer.in_features % 16
             or layer.out_features % 16
         ):
