@@ -1,4 +1,4 @@
-"""Quantized safetensors (ComfyUI comfy_quant, Unsloth/torchao): grouping, dequantization, and QuantLinear.
+"""Quantized safetensors (`comfy_quant`, Unsloth/torchao): grouping, dequantization, and QuantLinear.
 
 The decoders (bit-plane unpacking, grouped INT3-6 to INT8 grid, int4 nibbles, regular Hadamard rotation,
 MXFP8 / NVFP4 block scales in the cuBLAS tiled layout) are modified from the eager backend of Comfy-Org/comfy-kitchen (Apache-2.0, Copyright (c) 2025 Comfy Org;
@@ -145,7 +145,7 @@ def _decode(
 
 
 def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype: torch.dtype) -> torch.Tensor:
-    """Rebuild the dense [N, K] weight of one quantized layer, matching comfy-kitchen's eager decode."""
+    """Rebuild the dense [N, K] weight of one quantized layer."""
     w, scale, rotation = _decode(fmt, conf, t)
     if scale is not None:
         w = w * scale.float().view(-1, 1)

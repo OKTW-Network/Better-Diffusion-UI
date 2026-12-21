@@ -252,7 +252,7 @@ class PromptSlot(nn.Module):
 class _BindSemanticStep(anima.T5WeightsStep):
     """Pairs the positive prompt with its Qwen3.5 states by output name, whatever order diffusers runs them in.
 
-    The negative prompt keeps native Anima conditioning, as in the reference ComfyUI workflow.
+    The negative prompt keeps native Anima conditioning; Semantic Connector v2 only conditions the positive prompt.
     """
 
     def scale(self, components: Any, embeds: torch.Tensor, weights: torch.Tensor) -> None:
@@ -272,8 +272,7 @@ class _BindSemanticStep(anima.T5WeightsStep):
 
 
 class _ExactTimestepStep(AnimaLoopBeforeDenoiser):
-    """Keeps the timestep fp32 as ComfyUI does; diffusers rounds it to bf16, which the connector's x1000 sinusoid
-    amplifies."""
+    """Keeps the timestep fp32; diffusers rounds it to bf16, which the connector's x1000 sinusoid amplifies."""
 
     def __call__(self, components: Any, block_state: Any, i: int, t: torch.Tensor) -> tuple[Any, Any]:
         components, block_state = super().__call__(components, block_state, i, t)

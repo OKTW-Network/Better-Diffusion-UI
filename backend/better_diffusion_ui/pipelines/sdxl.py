@@ -250,8 +250,7 @@ def _encode_chunked_prompts(
 ) -> dict[str, torch.Tensor]:
     """Encode positive/negative SDXL prompts in 77-token CLIP chunks without truncation.
 
-    clip_skip counts CLIP layers from the end (1 = last, 2 = penultimate), without the final layer norm,
-    matching ComfyUI and A1111 for SDXL.
+    clip_skip counts CLIP layers from the end (1 = last, 2 = penultimate), without the final layer norm.
     """
     force_zeros = getattr(getattr(pipe, "config", None), "force_zeros_for_empty_prompt", True)
     zero_neg = do_cfg and not negative_prompt and force_zeros

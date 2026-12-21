@@ -104,7 +104,7 @@ def adapt_qwen3_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.T
 
 
 def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
-    """Kohya / ComfyUI LoRAs to the `diffusion_model.*.lora_A/B` keys diffusers' Anima loader converts."""
+    """Kohya / dotted-key LoRAs to the `diffusion_model.*.lora_A/B` keys diffusers' Anima loader converts."""
     if any(k.startswith(("transformer.", "text_conditioner.")) for k in sd):
         return sd
     resolve = lora.kohya_resolver(module_paths)

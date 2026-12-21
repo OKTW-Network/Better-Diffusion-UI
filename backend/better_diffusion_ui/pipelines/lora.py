@@ -141,7 +141,7 @@ def _lora_layers(pipe: Any) -> list[LoraLayer]:
 
 
 def fold_alpha(sd: dict[str, torch.Tensor], prefixes: tuple[str, ...]) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-    """Group Kohya / ComfyUI LoRA tensors into {module: (down, up)} with alpha / rank folded into up."""
+    """Group LoRA tensors (lora_down/up or lora_A/B) into {module: (down, up)} with alpha / rank folded into up."""
     pairs: dict[str, dict[str, torch.Tensor]] = {}
     for key, tensor in sd.items():
         key = loading.strip_any_prefix(key, prefixes)

@@ -16,7 +16,7 @@ from safetensors import SafetensorError, safe_open
 from . import architectures, models
 
 SIDECAR_SUFFIX = ".bdui.json"
-# .preview.<ext> is the cover convention A1111, Forge and ComfyUI tools share, so existing covers show up as-is
+# .preview.<ext> is the common cover-image sidecar convention, so existing covers next to weights show up as-is
 COVER_EXTS = (".webp", ".png", ".jpg", ".jpeg")
 COVER_MAX_SIDE = 512
 _lock = threading.Lock()

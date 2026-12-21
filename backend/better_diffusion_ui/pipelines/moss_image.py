@@ -32,7 +32,7 @@ _VAE_DECODER_BLOCK_OUT_CHANNELS = (96, 192, 384, 384)
 
 
 def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
-    """Kohya / ComfyUI LoRA keys to peft keys for MOSSImageTransformer, splitting fused qkv like its loader."""
+    """Kohya / dotted-key LoRAs to peft keys for MOSSImageTransformer, splitting fused qkv like its loader."""
     resolve = lora.kohya_resolver(
         module_paths + [p.removesuffix(".q") + ".qkv" for p in module_paths if p.endswith(".proj.q")]
     )

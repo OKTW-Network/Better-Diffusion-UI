@@ -142,7 +142,7 @@ _ANIMA_TEXT_ENCODER = DefaultWeightSource(
     repo_id="circlestone-labs/Anima",
     repo_file="split_files/text_encoders/qwen_3_06b_base.safetensors",
 )
-# same weights as the ComfyUI-format qwen_image_vae.safetensors in Anima / Krea 2 repos, which the loader also reads
+# same weights as qwen_image_vae.safetensors in Anima / Krea 2 repos, which the loader also reads
 _QWEN_IMAGE_VAE = DefaultWeightSource(
     filename="qwen_image_vae.safetensors",
     repo_id="Qwen/Qwen-Image",

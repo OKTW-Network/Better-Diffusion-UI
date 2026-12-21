@@ -53,7 +53,7 @@ def test_unscaled_fp8_checkpoint_keeps_fp8_storage() -> None:
 
 
 @pytest.mark.parametrize("fused", [None, 0.5])
-def test_comfy_lora_maps_original_names_and_applies_diff_b(tmp_path, fused) -> None:
+def test_lora_maps_original_names_and_applies_diff_b(tmp_path, fused) -> None:
     pipe = _pipe()
     model = pipe.transformer
     down, up, bias = torch.randn(2, 64), torch.randn(32, 2), torch.randn(32)

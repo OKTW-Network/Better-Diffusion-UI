@@ -64,7 +64,7 @@ def shift_for(arch: str, width: int, height: int) -> float:
 
 
 def adapt_transformer_state_dict(raw_sd: dict[str, Any]) -> dict[str, Any]:
-    """Original / ComfyUI Krea 2 checkpoint keys to Krea2Transformer2DModel; diffusers-format dicts pass through.
+    """Original Krea 2 checkpoint keys to Krea2Transformer2DModel; diffusers-format dicts pass through.
 
     Unscaled fp8 linears stay fp8 and dequantize per forward instead of doubling in size as bf16.
     """
@@ -83,7 +83,7 @@ def _diffusers_module(path: str) -> str:
 
 
 def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) -> dict[str, torch.Tensor]:
-    """Kohya / ComfyUI / AI-Toolkit LoRAs, with diff_b bias deltas, to peft keys for Krea2Transformer2DModel."""
+    """Kohya, AI-Toolkit, and dotted-key LoRAs (with diff_b bias deltas) to peft keys for Krea2Transformer2DModel."""
     if any(k.startswith("transformer.") for k in sd):
         return sd
     resolve = lora.kohya_resolver(module_paths)

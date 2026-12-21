@@ -39,7 +39,7 @@ def test_moss_lora_splits_fused_qkv_into_the_transformer(tmp_path) -> None:
     torch.testing.assert_close(o(x) - base_o, x @ (o_up @ o_down).T * 1.5)  # no alpha: unscaled
 
 
-def test_anima_kohya_and_comfy_lora_keys_become_dotted_lora_a_b() -> None:
+def test_anima_kohya_and_dotted_lora_keys_become_lora_a_b() -> None:
     down, up = torch.ones(4, 8), torch.ones(8, 4)
     paths = ["blocks.3.adaln_modulation_self_attn.1", "blocks.10.cross_attn.output_proj"]
     out = anima.adapt_lora_state_dict(
