@@ -4,7 +4,7 @@ Adapted from OpenMOSS-Team/MOSS-Image-SFT pipeline_moss_image.py (Apache-2.0),
 modified by Better Diffusion UI.
 
 Dependencies: torch>=2.9, diffusers>=0.38, transformers>=5.3, safetensors,
-accelerate, Pillow. Copy this file anywhere and import it normally.
+accelerate, Pillow, and this package's kitchen module.
 
     import torch
     # Import MOSSImagePipeline from this file for component-level loading.
@@ -56,6 +56,8 @@ from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import AutoModel, AutoTokenizer
 
+from .. import kitchen
+
 
 class _RMSNorm(nn.Module):
     def __init__(self, dim):
@@ -95,11 +97,16 @@ def _rotate(x, rope):
     return x * cos + torch.cat((-b, a), -1) * sin
 
 
-def _attention(q, k, v, rope, heads):
-    shape = (*q.shape[:2], heads, q.shape[-1] // heads)
-    q = _rotate(q.reshape(shape), rope).transpose(1, 2)
-    k = _rotate(k.reshape(shape), rope).transpose(1, 2)
-    v = v.reshape(shape).transpose(1, 2)
+def _attention(q, k, v, rope, q_norm, k_norm, heads):
+    q, k, v = (t.unflatten(-1, (heads, -1)) for t in (q, k, v))
+    if kitchen.accelerates('rms_rope_split_half', q.device):
+        sin, cos = rope[0].float().chunk(2, -1)
+        q, k = kitchen.rms_rope(
+            q.transpose(1, 2), k.transpose(1, 2), cos, sin, q_norm.weight, k_norm.weight, 1e-6, 'rms_rope_split_half'
+        )
+    else:
+        q, k = _rotate(q_norm(q), rope).transpose(1, 2), _rotate(k_norm(k), rope).transpose(1, 2)
+    v = v.transpose(1, 2)
     return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
 
 
@@ -119,9 +126,7 @@ class _TextBlock(nn.Module):
 
     def _forward(self, x, rope):
         q, k, v = self.qkv(self.norm1(x)).chunk(3, -1)
-        q = self.q_norm(q.unflatten(-1, (self.heads, -1))).flatten(2)
-        k = self.k_norm(k.unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj(_attention(q, k, v, rope, self.heads))
+        x = x + self.proj(_attention(q, k, v, rope, self.q_norm, self.k_norm, self.heads))
         y = self.norm2(x)
         return x + self.ffn_down(_situ(self.ffn_up(y), self.ffn_gate(y)))
 
@@ -157,11 +162,10 @@ class _Block(nn.Module):
     def _forward(self, x, rope, modulation):
         shift_a, scale_a, gate_a, shift_f, scale_f, gate_f = modulation.unbind(1)
         y = self.norm1(x) * (1 + scale_a[:, None]) + shift_a[:, None]
-        dtype = self.proj['q'].weight.dtype
+        dtype = self.q_norm.weight.dtype  # reading it from a quantized proj would decode the whole weight
         y = y.to(dtype)
-        q = self.q_norm(self.proj['q'](y).unflatten(-1, (self.heads, -1))).flatten(2)
-        k = self.k_norm(self.proj['k'](y).unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads)) * gate_a[:, None]
+        q, k, v = (self.proj[name](y) for name in 'qkv')
+        x = x + self.proj['o'](_attention(q, k, v, rope, self.q_norm, self.k_norm, self.heads)) * gate_a[:, None]
         y = self.norm2(x) * (1 + scale_f[:, None]) + shift_f[:, None]
         hidden, gate = self.proj['ffn_up_gate'](y.to(dtype)).chunk(2, -1)
         return x + self.proj['ffn_down'](_situ(hidden, gate)) * gate_f[:, None]

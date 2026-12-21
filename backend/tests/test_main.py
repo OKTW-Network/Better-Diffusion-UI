@@ -97,7 +97,15 @@ def test_cli_ignores_unknown_args(monkeypatch, tmp_path):
         worker_process,
         "device_info",
         lambda: schemas.DeviceInfo(
-            torch="2.15.0", cuda=None, hip=None, xpu=None, gpu=None, device_index=None, gpus=[], triton=False
+            torch="2.15.0",
+            cuda=None,
+            hip=None,
+            xpu=None,
+            gpu=None,
+            device_index=None,
+            gpus=[],
+            triton=False,
+            fused_matmul=False,
         ),
     )
 

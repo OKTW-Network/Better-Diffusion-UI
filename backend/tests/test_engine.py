@@ -416,15 +416,21 @@ def test_engine_load_cache_invalidates_on_offload(tmp_path, monkeypatch):
 
     compiled: list[tuple[object, bool]] = []
     monkeypatch.setattr(pipelines, "compile_denoiser", lambda pipe, _device, qmm: compiled.append((pipe, qmm)))
+    fused: list[object] = []
+    monkeypatch.setattr(pipelines, "enable_fused_matmul", lambda pipe, _device: fused.append(pipe))
+    monkeypatch.setattr(engine, "_fused_matmul", lambda _device: False)
     settings.save(settings.SystemSettings(cpu_offload="model", quant_matmul=True))
-    assert load(params) is third  # quant matmul alone is ignored without torch.compile
+    assert load(params) is third  # without fused kernels, quant matmul alone is ignored
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: False)
     assert load(params) is third and compiled == []  # no Triton: compile settings are ignored
+    monkeypatch.setattr(engine, "_fused_matmul", lambda _device: True)
+    matmul = load(params)
+    assert matmul is not third and (fused, compiled) == ([matmul], [])
     monkeypatch.setattr(engine, "_triton_available", lambda _s=None: True)
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True))
     fourth = load(params)
-    assert fourth is not third
+    assert fourth is not matmul and fused == [matmul]
     assert compiled == [(fourth, False)]
     assert load(params) is fourth
     settings.save(settings.SystemSettings(cpu_offload="model", torch_compile=True, quant_matmul=True))

@@ -8,11 +8,14 @@ from types import SimpleNamespace
 import pytest
 import torch
 from accelerate import cpu_offload_with_hook
+from diffusers import Krea2Transformer2DModel
+from diffusers.models.attention_processor import Attention
+from diffusers.models.transformers.transformer_cosmos import CosmosAttnProcessor2_0
 from safetensors import SafetensorError
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
 
-from better_diffusion_ui import architectures, settings
+from better_diffusion_ui import architectures, kitchen, settings
 from better_diffusion_ui.pipelines import loading, runtime
 from better_diffusion_ui.pipelines.loading import (
     instantiate_and_load,
@@ -35,6 +38,7 @@ from better_diffusion_ui.pipelines.runtime import (
     prepare_async_scheduler,
     side_stream,
 )
+from better_diffusion_ui.vendor.pipeline_moss_image import _TextBlock
 
 
 @pytest.mark.parametrize("fast", [True, False])
@@ -431,6 +435,48 @@ def test_quant_matmul_only_on_compiled_streamed_blocks() -> None:
     with torch._dynamo.config.patch(recompile_limit=torch._dynamo.config.recompile_limit):
         compile_denoiser(SimpleNamespace(pipe=SimpleNamespace(transformer=model)), "cpu", True)
     assert model[0][0].quant_matmul and not model[1].quant_matmul  # model[1] runs eager under offload
+
+
+@pytest.mark.parametrize("arch", ["anima", "krea2", "moss"])
+def test_fused_qk_norm_and_rope_match_the_plain_path(monkeypatch, arch) -> None:
+    torch.manual_seed(0)
+    x, angles = torch.randn(2, 12, 32), torch.randn(12, 4)
+    if arch == "anima":
+        attn = Attention(32, heads=4, dim_head=8, qk_norm="rms_norm", processor=CosmosAttnProcessor2_0())
+        rope = torch.cat((angles, angles), -1)
+        run = lambda: attn(x, image_rotary_emb=(rope.cos(), rope.sin()))
+    elif arch == "krea2":
+        attn = Krea2Transformer2DModel(
+            in_channels=32,
+            num_layers=1,
+            attention_head_dim=16,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            intermediate_size=32,
+            timestep_embed_dim=8,
+            text_hidden_dim=16,
+            num_text_layers=3,
+            text_num_attention_heads=2,
+            text_num_key_value_heads=2,
+            text_intermediate_size=32,
+            num_layerwise_text_blocks=1,
+            num_refiner_text_blocks=1,
+            axes_dims_rope=(4, 6, 6),
+        )
+        text, ids = torch.randn(2, 5, 3, 16), torch.randint(0, 8, (17, 3))
+        mask = torch.arange(5) < torch.tensor([[5], [3]])
+        run = lambda: attn(x, text, torch.tensor([0.7, 0.7]), ids, mask).sample
+    else:
+        attn = _TextBlock(32, 64, 4)
+        run = lambda: attn([x], [torch.cat((angles.sin(), angles.cos()), -1)[None]])[0]
+    for name, p in attn.named_parameters():
+        if "norm" in name:
+            torch.nn.init.uniform_(p, 0.5, 2)
+    with torch.no_grad():
+        monkeypatch.setattr(kitchen, "accelerates", lambda *_: False)
+        expected = run()
+        monkeypatch.setattr(kitchen, "accelerates", lambda *_: True)  # comfy-kitchen has CPU versions of its kernels
+        torch.testing.assert_close(run(), expected, rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

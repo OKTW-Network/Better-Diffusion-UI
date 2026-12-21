@@ -7,14 +7,15 @@ from collections.abc import Callable
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 from diffusers import FlowMatchEulerDiscreteScheduler, Krea2Pipeline, Krea2Transformer2DModel
 from diffusers.loaders.single_file_utils import convert_krea2_transformer_checkpoint_to_diffusers
-from diffusers.models.transformers.transformer_krea2 import Krea2RotaryPosEmbed
+from diffusers.models.transformers.transformer_krea2 import Krea2AttnProcessor, Krea2RotaryPosEmbed
 from diffusers.pipelines.krea2.pipeline_krea2 import calculate_shift
 from PIL import Image
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
 
-from .. import schemas
+from .. import kitchen, schemas
 from ..models import GenerateParams
 from . import loading, lora, quant, runtime
 from . import offload as offload_mod
@@ -53,6 +54,33 @@ def _rope_forward(self: Krea2RotaryPosEmbed, ids: torch.Tensor) -> tuple[torch.T
 
 
 Krea2RotaryPosEmbed.forward = _rope_forward
+
+_orig_attention = Krea2AttnProcessor.__call__
+
+
+def _attention(
+    self: Krea2AttnProcessor,
+    attn: Any,
+    hidden_states: torch.Tensor,
+    attention_mask: torch.Tensor | None = None,
+    image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """diffusers' attention, with the QK norm and rotary embedding in one kernel where it exists."""
+    if image_rotary_emb is None or not kitchen.accelerates("rms_rope", hidden_states.device):
+        return _orig_attention(self, attn, hidden_states, attention_mask, image_rotary_emb)
+    q, k, v = (
+        proj(hidden_states).unflatten(-1, (-1, attn.head_dim)).transpose(1, 2)
+        for proj in (attn.to_q, attn.to_k, attn.to_v)
+    )
+    cos, sin = (freqs[:, ::2] for freqs in image_rotary_emb)
+    q, k = kitchen.rms_rope(q, k, cos, sin, attn.norm_q.weight + 1, attn.norm_k.weight + 1, attn.norm_q.eps, "rms_rope")
+    groups = attn.num_heads // attn.num_kv_heads
+    k, v = k.repeat_interleave(groups, dim=1), v.repeat_interleave(groups, dim=1)
+    out = F.scaled_dot_product_attention(q, k, v, attn_mask=attention_mask).transpose(1, 2).flatten(2)
+    return attn.to_out[0](out * torch.sigmoid(attn.to_gate(hidden_states)))
+
+
+Krea2AttnProcessor.__call__ = _attention
 
 
 def shift_for(arch: str, width: int, height: int) -> float:

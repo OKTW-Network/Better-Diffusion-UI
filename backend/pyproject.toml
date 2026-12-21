@@ -17,6 +17,7 @@ dependencies = [
     "torchsde>=0.2.6",
     "segno>=1.6",
     "peft>=0.22.0",
+    "comfy-kitchen>=0.2.44",
 ]
 
 [project.optional-dependencies]

@@ -118,8 +118,9 @@ const zhTW: Locale = {
   performance: '效能',
   torchCompileDesc: '將模型編譯成最佳化的 GPU 程式碼以加快生成。每種尺寸的第一張圖會因編譯而較慢',
   tritonUnavailable: '。無法使用：未安裝 Triton 或不支援此 GPU',
+  quantMatmul: '加速量化模型',
   quantMatmulDesc:
-    '以 INT8/FP8 運算執行量化模型，不還原成 bf16 權重。速度更快，但圖片會略有不同。FP8 需使用 NVIDIA RTX 40 系列以上或 AMD RDNA4，且須啟用 torch.compile',
+    '直接以低精度運算加快量化模型的生成，但圖片細節會略有不同。W4A4、FP8 模型與 Intel GPU 須同時啟用 torch.compile，FP8 另需 NVIDIA RTX 40 系列以上或 AMD RDNA4。對 MXFP8 與 NVFP4 模型無效',
   fuseLora: '融合 LoRA',
   fuseLoraDesc: '載入時將 LoRA 合併進模型權重，因此不會增加每步的生成時間。調整 LoRA 強度會重新載入模型',
   tunableOpDesc:

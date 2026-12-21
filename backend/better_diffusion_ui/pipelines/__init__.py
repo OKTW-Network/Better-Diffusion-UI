@@ -7,7 +7,7 @@ from collections.abc import Callable
 from .. import schemas
 from . import anima, anima_3_8b, krea2, loading, lora, moss_image, offload, runtime, sdxl
 from .loading import LoadSpec
-from .offload import compile_denoiser, set_vae_tiling
+from .offload import compile_denoiser, enable_fused_matmul, set_vae_tiling
 from .runtime import PipelineRunner
 
 _LOADERS: dict[schemas.ArchitectureId, Callable[[LoadSpec], PipelineRunner]] = {
@@ -32,6 +32,7 @@ __all__ = [
     "LoadSpec",
     "PipelineRunner",
     "compile_denoiser",
+    "enable_fused_matmul",
     "load_pipeline",
     "loading",
     "lora",

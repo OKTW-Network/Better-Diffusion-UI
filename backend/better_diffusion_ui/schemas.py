@@ -130,7 +130,8 @@ class DeviceInfo(BaseModel):
     gpu: str | None
     device_index: int | None = Field(description="GPU in use, after resolving the automatic choice")
     gpus: list[GpuInfo]
-    triton: bool = Field(description="Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it")
+    triton: bool = Field(description="Triton usable on this GPU; torch.compile needs it")
+    fused_matmul: bool = Field(description="INT8 matmul works on this GPU without torch.compile")
 
 
 class HealthInfo(DeviceInfo):

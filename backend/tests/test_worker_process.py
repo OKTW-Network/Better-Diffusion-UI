@@ -18,7 +18,15 @@ from better_diffusion_ui.schemas import DeviceInfo, GpuInfo
 def _info(index, triton=True):
     gpus = [GpuInfo(index=i, name=f"gpu{i}", memory=8 << 30, integrated=False) for i in range(2)]
     return DeviceInfo(
-        torch="2", cuda=None, hip=None, xpu=None, gpu=f"gpu{index}", device_index=index, gpus=gpus, triton=triton
+        torch="2",
+        cuda=None,
+        hip=None,
+        xpu=None,
+        gpu=f"gpu{index}",
+        device_index=index,
+        gpus=gpus,
+        triton=triton,
+        fused_matmul=False,
     )
 
 

@@ -251,6 +251,13 @@ def set_vae_tiling(vae: Any, tile: int | None) -> None:
         vae.enable_tiling(tile, tile, tile * 3 // 4, tile * 3 // 4)
 
 
+def enable_fused_matmul(pipe: PipelineRunner, device: str) -> None:
+    """Run the UNet/transformer's quantized layers as INT8 matmuls wherever that is faster without torch.compile."""
+    for name in ("unet", "transformer"):
+        if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
+            quant.enable_quant_matmul(mod, device, compiled=False)
+
+
 def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> None:
     """torch.compile the UNet/transformer in place, so offload hooks and runner references stay valid.
 
@@ -264,10 +271,10 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
         loading.check_cancelled()
         if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
             blocks = [block for block in mod.modules() if block in _STREAMED]
-            if quant_matmul:  # compiled layers only: eager, quantizing activations costs more than the matmul saves
+            if quant_matmul:
                 for region in blocks or [mod]:
                     loading.check_cancelled()
-                    quant.enable_quant_matmul(region, device)
+                    quant.enable_quant_matmul(region, device, compiled=True)
             if blocks:  # static parameter shapes: one graph per block width, SDXL's resnets alone need 14
                 torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 64)
             for block in blocks:

@@ -118,8 +118,9 @@ const en = {
   torchCompileDesc:
     'Compile the model into optimized GPU code for faster generation. The first image at each size is slower while it compiles',
   tritonUnavailable: '. Unavailable: Triton is not installed or does not support this GPU',
+  quantMatmul: 'Faster Quantized Models',
   quantMatmulDesc:
-    'Run quantized models with INT8 / FP8 math instead of restoring bf16 weights. Faster, with slightly different images. FP8 needs RTX 40 or newer on NVIDIA, RDNA4 on AMD. Requires torch.compile',
+    'Speed up quantized models by computing directly in low precision, with slightly different image details. W4A4 and FP8 models, and all models on Intel GPUs, also need torch.compile. FP8 also needs NVIDIA RTX 40 or newer, or AMD RDNA4. No effect on MXFP8 and NVFP4 models',
   fuseLora: 'Fuse LoRA',
   fuseLoraDesc:
     'Merge LoRAs into the model weights when it loads, so they add no time per step. Changing a LoRA strength reloads the model',

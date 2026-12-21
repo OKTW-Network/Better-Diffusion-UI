@@ -46,7 +46,7 @@ Intentional version pins (do not blindly bump):
 
 - `torch`, `torchvision`, and Triton are not in `uv.lock`; `install_torch.py` installs them per GPU vendor, one vendor per venv. **`uv sync` and `uv remove` delete them**: use `uv sync --inexact` or re-run `install_torch.py`. `uv run` and `uv add` are safe.
 - `triton-windows` (NVIDIA / AMD) and `triton-xpu` (Intel) share the `triton/` package directory and cannot coexist.
-- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` hides the real error; the result gates `torch.compile` and INT8 / FP8 Matmul. GTX 16 / RTX 20 are supported GPUs outside Triton's official support, so `torch.compile` may fail there.
+- Triton may be missing or broken. `engine._triton_available()` compiles a test kernel at startup, because torch's `has_triton()` hides the real error; the result gates `torch.compile`, which `quant_matmul` needs for W4A4, FP8, and everything on Intel; INT8 and W3–W6A8 on NVIDIA / AMD also run without it, on comfy-kitchen's kernels. GTX 16 / RTX 20 are supported GPUs outside Triton's official support, so `torch.compile` may fail there.
 - **Process isolation**: generation runs in a spawned child process (`worker_process.py`) because GPU work can hold the GIL for seconds. The server process must never import `torch` (`engine`, `pipelines`); pure-Python modules shared with the child live in `schemas`, `models`, and `tunable_log`.
 
 ## Frontend–Backend Contracts

@@ -128,7 +128,15 @@ def test_job_endpoints_run_on_event_loop(monkeypatch, fixed_token):
 
 def test_health_includes_backend_version(monkeypatch, fixed_token):
     info = schemas.DeviceInfo(
-        torch="2.15.0", cuda=None, hip=None, xpu=None, gpu="Test GPU", device_index=0, gpus=[], triton=False
+        torch="2.15.0",
+        cuda=None,
+        hip=None,
+        xpu=None,
+        gpu="Test GPU",
+        device_index=0,
+        gpus=[],
+        triton=False,
+        fused_matmul=False,
     )
     monkeypatch.setattr(worker_process, "device_info", lambda: info)
     res = _client().get("/api/health")

@@ -105,7 +105,7 @@ def test_lora_wraps_quantized_linear_without_touching_its_storage() -> None:
     expected = x @ qw.dequantize().T + 0.5 * delta
     assert model[0].qweight is qweight
     torch.testing.assert_close(model[0](x), expected)
-    quant.enable_quant_matmul(model, "cpu")
+    quant.enable_quant_matmul(model, "cpu", compiled=True)
     assert model[0].quant_matmul  # INT8 matmul never reads the weight, so LoRA must still apply
     assert (model[0](x) - expected).norm() / expected.norm() < 0.02
 

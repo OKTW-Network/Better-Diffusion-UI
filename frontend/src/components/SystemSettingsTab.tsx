@@ -115,6 +115,7 @@ export function SystemSettingsTab({
   const gpuName = deviceInfo?.gpu
   const noTriton = deviceInfo?.triton === false
   const torchCompile = systemSettings.torch_compile && !noTriton
+  const canQuantMatmul = torchCompile || deviceInfo?.fused_matmul !== false
   let backendLabel = '—'
   if (deviceInfo?.cuda) {
     backendLabel = `CUDA ${deviceInfo.cuda}`
@@ -258,9 +259,9 @@ export function SystemSettingsTab({
 
       <SwitchSetting
         id={`${id}-quant-matmul`}
-        label="INT8 / FP8 Matmul"
-        checked={torchCompile && systemSettings.quant_matmul}
-        disabled={settingsDisabled || !torchCompile}
+        label={t('quantMatmul')}
+        checked={canQuantMatmul && systemSettings.quant_matmul}
+        disabled={settingsDisabled || !canQuantMatmul}
         onCheckedChange={(checked) =>
           saveSettings({ ...systemSettings, quant_matmul: checked })
         }

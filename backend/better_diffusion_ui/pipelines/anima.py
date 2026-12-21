@@ -7,11 +7,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 from accelerate import cpu_offload, cpu_offload_with_hook
 from diffusers import CosmosTransformer3DModel
 from diffusers.guiders import ClassifierFreeGuidance
 from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
 from diffusers.models import AnimaTextConditioner, embeddings
+from diffusers.models.transformers.transformer_cosmos import CosmosAttnProcessor2_0
 from diffusers.modular_pipelines import PipelineState
 from diffusers.modular_pipelines.anima import AnimaAutoBlocks
 from diffusers.modular_pipelines.anima.before_denoise import AnimaTextConditioningStep
@@ -19,7 +21,7 @@ from diffusers.modular_pipelines.anima.encoders import AnimaTextEncoderStep
 from PIL import Image
 from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
-from .. import architectures, prompt_syntax, schemas
+from .. import architectures, kitchen, prompt_syntax, schemas
 from ..models import GenerateParams
 from . import loading, lora, runtime
 from . import offload as offload_mod
@@ -60,6 +62,38 @@ def _apply_rotary_emb(x: torch.Tensor, freqs_cis: Any, **kwargs: Any) -> torch.T
 
 
 embeddings.apply_rotary_emb = _apply_rotary_emb  # CosmosTransformer3DModel imports it on every attention call
+
+_orig_cosmos_attention = CosmosAttnProcessor2_0.__call__
+
+
+def _cosmos_attention(
+    self: CosmosAttnProcessor2_0,
+    attn: Any,
+    hidden_states: torch.Tensor,
+    encoder_hidden_states: torch.Tensor | None = None,
+    attention_mask: torch.Tensor | None = None,
+    image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """diffusers' attention, with the QK norm and rotary embedding of self-attention in one kernel where it exists."""
+    op = "rms_rope_split_half"
+    if (
+        encoder_hidden_states is not None
+        or image_rotary_emb is None
+        or not kitchen.accelerates(op, hidden_states.device)
+    ):
+        return _orig_cosmos_attention(
+            self, attn, hidden_states, encoder_hidden_states, attention_mask, image_rotary_emb
+        )
+    q, k, v = (
+        proj(hidden_states).unflatten(2, (attn.heads, -1)).transpose(1, 2) for proj in (attn.to_q, attn.to_k, attn.to_v)
+    )
+    cos, sin = (freqs.chunk(2, dim=-1)[0] for freqs in image_rotary_emb)
+    q, k = kitchen.rms_rope(q, k, cos, sin, attn.norm_q.weight, attn.norm_k.weight, attn.norm_q.eps, op)
+    out = F.scaled_dot_product_attention(q, k, v, attn_mask=attention_mask)
+    return attn.to_out[0](out.transpose(1, 2).flatten(2))
+
+
+CosmosAttnProcessor2_0.__call__ = _cosmos_attention
 
 
 def split_diffusion_state_dict(

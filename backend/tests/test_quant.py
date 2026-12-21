@@ -4,11 +4,12 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from better_diffusion_ui import kitchen
 from better_diffusion_ui.pipelines import quant
 from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_safetensors
 from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
 
-N, K, ROT = 32, 64, 16
+N, K, ROT = 32, 256, 16
 
 
 def _hadamard(size: int) -> torch.Tensor:
@@ -80,7 +81,9 @@ class _Model(torch.nn.Module):
             setattr(self, name, torch.nn.Linear(K, N))
 
 
-def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path) -> None:
+@pytest.mark.parametrize("rotation", [16, 256])
+def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path, monkeypatch, rotation) -> None:
+    monkeypatch.setitem(globals(), "ROT", rotation)
     torch.manual_seed(0)
     dense = {
         f"{n}.{p}": torch.randn(N, K) if p == "weight" else torch.randn(N) for n in _LAYERS for p in ("weight", "bias")
@@ -118,16 +121,43 @@ def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path) -> None:
         w = dense[f"{name}.weight"]
         assert (layer.weight - w).norm() / w.norm() < tol, name
         torch.testing.assert_close(layer(x), x @ layer.weight.T + dense[f"{name}.bias"])
+        plain = layer.weight
+        with monkeypatch.context() as m:
+            m.setattr(torch.compiler, "is_compiling", lambda: True)  # torch.compile uses other decoders
+            torch.testing.assert_close(layer.weight, plain)
 
     rows = torch.randn(2, 16, K)  # 32 rows: above _int_mm's minimum
     expected = {name: getattr(model, name)(rows) for name in _LAYERS}
-    enable_quant_matmul(model, "cpu")
+    enable_quant_matmul(model, "cpu", compiled=True)
     for name in _LAYERS:
         layer = getattr(model, name)
         assert layer.quant_matmul, name
         y = layer(rows)
         tol = 0.05 if name == "fp8" else 0.02  # e4m3 activations keep 3 mantissa bits vs int8's 7
         assert y.shape == expected[name].shape and (y - expected[name]).norm() / expected[name].norm() < tol, name
+        layer.quant_matmul = False
+
+    monkeypatch.setattr(kitchen, "accelerates", lambda *_: True)  # comfy-kitchen has CPU versions of its kernels
+    enable_quant_matmul(model, "cpu", compiled=False)
+    fused = {n for n in _LAYERS if getattr(model, n).quant_matmul}
+    assert fused == ({"int8", "w3", "w4", "w5", "w6"} if rotation == 256 else {"int8"})
+    for name in fused:
+        y = getattr(model, name)(rows)
+        assert y.shape == expected[name].shape and (y - expected[name]).norm() / expected[name].norm() < 0.02, name
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA or AMD GPU")
+def test_fused_int8_matmul_gives_the_same_output_every_time() -> None:
+    weight = {"weight": torch.randint(-127, 128, (16384, 3072), dtype=torch.int8), "weight_scale": torch.tensor(0.001)}
+    layer = QuantLinear(quant.QuantWeight("l", {"format": "int8_tensorwise"}, weight), torch.bfloat16, None).to("cuda")
+    enable_quant_matmul(layer, "cuda", compiled=False)
+    if not layer.quant_matmul:
+        pytest.skip("no fused kernel for this GPU")
+    x = torch.randn(4608, 3072, device="cuda", dtype=torch.bfloat16)
+    with torch.inference_mode():
+        expected = layer(x)
+        changed = torch.stack([(layer(x) != expected).any() for _ in range(500)])
+    assert not changed.any()
 
 
 def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path, monkeypatch) -> None:
@@ -163,7 +193,7 @@ def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path, monkeyp
         raise RuntimeError("no FP8 on this GPU")
 
     monkeypatch.setattr(quant, "_fp8_mm", no_fp8)
-    enable_quant_matmul(model, "cpu")
+    enable_quant_matmul(model, "cpu", compiled=True)
     assert not model.int8.quant_matmul and not model.fp8.quant_matmul  # zero point and missing FP8 keep the dense path
 
 
@@ -219,7 +249,7 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
         assert isinstance(layer, QuantLinear)
         assert (layer.weight - w).norm() / w.norm() < tol, name
     monkeypatch.setattr(quant, "_fp8_mm", lambda *_: None)
-    enable_quant_matmul(model, "cpu")
+    enable_quant_matmul(model, "cpu", compiled=True)
     for name in formats:  # the FP8 / INT8 paths ignore block scales and pre_quant_scale
         assert not getattr(model, name).quant_matmul, name
 
@@ -256,7 +286,7 @@ def test_asymmetric_w4a8_correction_is_applied(tmp_path) -> None:
 
     x = torch.randn(32, K)
     expected = model["a"](x)
-    enable_quant_matmul(model, "cpu")
+    enable_quant_matmul(model, "cpu", compiled=True)
     assert (model["a"](x) - expected).norm() / expected.norm() < 0.02
 
     parts = load()["a.weight"].chunk(2, dim=0)

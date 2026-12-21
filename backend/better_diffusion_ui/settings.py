@@ -20,7 +20,7 @@ class SystemSettings(BaseModel):
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
     torch_compile: bool = False
-    quant_matmul: bool = Field(False, description="INT8 / FP8 matmul for quantized layers; needs torch_compile")
+    quant_matmul: bool = Field(False, description="INT8 / FP8 matmul for quantized layers")
     lora_fuse: bool = Field(
         False, description="add LoRAs into the model weights at load: no per-step cost, but a strength change reloads"
     )

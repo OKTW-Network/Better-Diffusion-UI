@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 from torch._dynamo.callback import callback_handler
 
-from . import DATA, architectures, hf_downloads, models, pipelines, preview, schemas, settings, tunable_log
+from . import DATA, architectures, hf_downloads, kitchen, models, pipelines, preview, schemas, settings, tunable_log
 from .models import GenerateParams
 from .schemas import DeviceInfo, GpuInfo
 
@@ -137,7 +137,12 @@ def device_info(s: settings.SystemSettings) -> DeviceInfo:
         device_index=index,
         gpus=found,
         triton=_triton_available(s),
+        fused_matmul=_fused_matmul(_device(s)),
     )
+
+
+def _fused_matmul(device: str) -> bool:
+    return torch.accelerator.is_available() and kitchen.accelerates("int8_linear", torch.device(device))
 
 
 def _triton_available(s: settings.SystemSettings) -> bool:
@@ -165,7 +170,7 @@ def _triton_works(device: str) -> bool:
                 return True
         log.warning("Triton test kernel returned a wrong result on %s", device)
     except Exception:
-        log.warning("Triton test failed on %s; torch.compile and INT8/FP8 matmul are disabled", device, exc_info=True)
+        log.warning("Triton test failed on %s; torch.compile is disabled", device, exc_info=True)
     return False
 
 
@@ -186,7 +191,7 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
     loras = [(models.resolve_lora(p.architecture, lora.file), lora.weight if s.lora_fuse else None) for lora in p.loras]
     offload = s.cpu_offload
     compile_ = s.torch_compile and _triton_available(s)
-    quant_matmul = compile_ and s.quant_matmul
+    quant_matmul = s.quant_matmul and (compile_ or _fused_matmul(device))
     cache_key = LoadKey(
         architecture=p.architecture,
         paths=tuple(sorted((k, str(v)) for k, v in paths.items())),
@@ -239,6 +244,8 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
             p.architecture, pipelines.LoadSpec(paths, tokenizer_dir, dtype, vae_dtype, device, offload, loras)
         )
         pipelines.loading.check_cancelled()
+        if quant_matmul:
+            pipelines.enable_fused_matmul(pipe, device)
         if compile_:
             pipelines.compile_denoiser(pipe, device, quant_matmul)
         pipelines.loading.check_cancelled()

@@ -795,9 +795,14 @@ export interface components {
             gpus: components["schemas"]["GpuInfo"][];
             /**
              * Triton
-             * @description Triton usable on this GPU; torch.compile and INT8/FP8 matmul need it
+             * @description Triton usable on this GPU; torch.compile needs it
              */
             triton: boolean;
+            /**
+             * Fused Matmul
+             * @description INT8 matmul works on this GPU without torch.compile
+             */
+            fused_matmul: boolean;
             /** Version */
             version: string;
         };
@@ -1164,7 +1169,7 @@ export interface components {
             torch_compile: boolean;
             /**
              * Quant Matmul
-             * @description INT8 / FP8 matmul for quantized layers; needs torch_compile
+             * @description INT8 / FP8 matmul for quantized layers
              * @default false
              */
             quant_matmul: boolean;
