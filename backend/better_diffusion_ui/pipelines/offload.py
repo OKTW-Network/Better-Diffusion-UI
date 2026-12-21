@@ -136,9 +136,8 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
     i - 2, bounding VRAM to three blocks (two when the copies are slower than compute) where leaf_level lets the
     CPU queue copies of most of the model ahead. The CPU waits for each copy; having the compute stream wait on the
     copy stream instead measured no faster. One copy stream, since the caching
-    allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream right
-    before it runs, holding one block, from unpinned RAM: pinning would lock the whole model in RAM. The same wait
-    still applies, since XPU holds a pinned copy of every queued block until the GPU has run it.
+    allocator reuses memory only per stream. Without prefetch, each block is copied in on the compute stream once the
+    GPU has finished the one before, holding one block, from unpinned RAM: pinning would lock the whole model in RAM.
     """
     if not blocks:
         return
@@ -175,6 +174,11 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
         for tensor, cpu in offloaded[index].items():
             tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
         loaded.discard(index)
+        if not prefetch:
+            # The next block is copied into the memory this one just freed. An event is not enough here: on ROCm, a copy
+            # queued right after one can run before earlier kernels
+            backend.synchronize(device)
+            return
         if finished:  # synchronize() spins a CPU core (even blocking events on HIP Windows)
             wait_event(finished.pop(), poll=1e-4)
         event = torch.Event(device)

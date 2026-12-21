@@ -362,8 +362,20 @@ def test_pin_packed_frees_the_loaded_file_behind_a_view_buffer() -> None:
 def test_stream_blocks_matches_resident_model_on_every_forward(prefetch: bool) -> None:
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
-    model = torch.nn.Sequential(*[torch.nn.Linear(8, 8) for _ in range(4)])
-    x = torch.randn(2, 8, device=device)
+    busy = torch.randn(4096, 4096, device=device)
+
+    class _SlowBlock(torch.nn.Module):  # still queued when the next block's weight is copied in
+        def __init__(self) -> None:
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.randn(1024, 1024))
+
+        def forward(self, y: torch.Tensor) -> torch.Tensor:
+            for _ in range(5):
+                _ = busy @ busy
+            return y * self.weight
+
+    model = torch.nn.Sequential(*[_SlowBlock() for _ in range(4)])
+    x = torch.randn(1024, 1024, device=device)
     with torch.inference_mode():
         expected = copy.deepcopy(model).to(device)(x)
         stream_blocks(list(model), device, prefetch)
@@ -563,7 +575,6 @@ def test_reset_streamed_blocks_restores_cpu_weights_after_error(monkeypatch) -> 
             return self.linear(x)
 
     monkeypatch.setattr(torch.Tensor, "record_stream", lambda self, _stream: None)
-    monkeypatch.setattr(torch, "Event", lambda _device: SimpleNamespace(record=lambda: None))
     block = _BoomBlock()
     orig_ptr = block.linear.weight.untyped_storage().data_ptr()
     orig_values = block.linear.weight.detach().clone()
