@@ -47,7 +47,7 @@ interface SystemSettingsTabProps {
 const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   compute_dtype: 'auto',
   vae_dtype: 'auto',
-  cpu_offload: 'off',
+  cpu_offload: 'model',
   vae_tiling: true,
   vae_tile_size: 512,
   torch_compile: false,

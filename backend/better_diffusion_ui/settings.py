@@ -16,7 +16,7 @@ class SystemSettings(BaseModel):
     device_index: int | None = Field(None, ge=0, description="GPU to run on; null picks the largest discrete GPU")
     compute_dtype: schemas.Precision = Field("auto", description="diffusion model and text encoders")
     vae_dtype: schemas.Precision = "auto"
-    cpu_offload: schemas.CpuOffloadMode = "off"
+    cpu_offload: schemas.CpuOffloadMode = "model"
     vae_tiling: bool = True
     vae_tile_size: int = Field(512, ge=256, le=2048, multiple_of=64, description="pixels")
     torch_compile: bool = False

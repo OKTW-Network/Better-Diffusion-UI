@@ -1142,7 +1142,7 @@ export interface components {
             vae_dtype: "auto" | "bf16" | "fp16" | "fp32";
             /**
              * Cpu Offload
-             * @default off
+             * @default model
              * @enum {string}
              */
             cpu_offload: "off" | "model" | "group" | "sequential";

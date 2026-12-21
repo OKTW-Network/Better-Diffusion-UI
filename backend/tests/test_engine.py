@@ -112,9 +112,9 @@ def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", settings_path)
 
-    assert settings.load() == settings.SystemSettings(cpu_offload="off")
+    assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
-    wanted = settings.SystemSettings(cpu_offload="model", vae_tiling=False, vae_tile_size=256)
+    wanted = settings.SystemSettings(cpu_offload="off", vae_tiling=False, vae_tile_size=256)
     saved = settings.save(wanted)
     assert saved == wanted
     assert settings_path.is_file()
@@ -122,10 +122,10 @@ def test_system_settings_persistence(tmp_path, monkeypatch):
     assert settings.load() == wanted
 
     settings_path.write_text("{broken json", encoding="utf-8")
-    assert settings.load() == settings.SystemSettings(cpu_offload="off")
+    assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
     settings_path.write_text('{"cpu_offload": "auto"}', encoding="utf-8")
-    assert settings.load() == settings.SystemSettings(cpu_offload="off")
+    assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
     settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
     assert settings.load().vae_tile_size == 512  # old settings files get the new default
