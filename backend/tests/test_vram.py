@@ -103,17 +103,17 @@ def test_offload_modes_hold_different_weights(model_root):
     components = _moss(model_root, dit)
     held = {
         m: _estimate("moss_image", components, PLAIN.model_copy(update={"cpu_offload": m})).generating
-        for m in ("model", "group", "sequential")
+        for m in ("model", "streaming", "sequential")
     }
-    assert held["model"] - held["group"] == 2 * 7_000_000  # three of ten blocks and the head stay
-    assert held["group"] - held["sequential"] == 2 * 2_500_000
+    assert held["model"] - held["streaming"] == 2 * 7_000_000  # three of ten blocks and the head stay
+    assert held["streaming"] - held["sequential"] == 2 * 2_500_000
 
 
 def test_offload_keeps_every_weight_in_ram(model_root):
     components = _sdxl(model_root)
     ram = lambda mode, **p: _estimate("sdxl", components, PLAIN.model_copy(update={"cpu_offload": mode}), **p).ram
     assert ram("off") == 0
-    assert ram("model") == ram("group") == ram("sequential") == 2 * 10_000_000  # model_ema is never loaded
+    assert ram("model") == ram("streaming") == ram("sequential") == 2 * 10_000_000  # model_ema is never loaded
     _save(model_root / "sdxl/lora/a.safetensors", {"lora_unet_x.lora_down.weight": ("BF16", 8, 1000)})
     assert ram("model", loras=["a.safetensors"]) - ram("model") == 2 * 8_000
 

@@ -61,7 +61,7 @@ const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
 const CPU_OFFLOAD_OPTIONS = [
   { value: 'off', label: 'offloadOff', description: 'offloadOffDesc' },
   { value: 'model', label: 'offloadModel', description: 'offloadModelDesc' },
-  { value: 'group', label: 'offloadGroup', description: 'offloadGroupDesc' },
+  { value: 'streaming', label: 'offloadStreaming', description: 'offloadStreamingDesc' },
   { value: 'sequential', label: 'offloadSequential', description: 'offloadSequentialDesc' },
 ] as const satisfies ReadonlyArray<{ value: CpuOffloadMode; label: string; description: string }>
 

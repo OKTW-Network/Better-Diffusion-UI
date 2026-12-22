@@ -700,7 +700,7 @@ def _build_pipeline(
     # Top-level blocks are too uneven to stream whole (up_blocks.0 is 2.3 GB), so each resnet and transformer block
     # (at most ~100 MB) is streamed and the rest is left to per-layer offload
     streamed: list[torch.nn.Module] = []
-    blocks = [*unet.down_blocks, unet.mid_block, *unet.up_blocks] if offload in ("group", "sequential") else []
+    blocks = [*unet.down_blocks, unet.mid_block, *unet.up_blocks] if offload in ("streaming", "sequential") else []
     for block in blocks:
         attentions = getattr(block, "attentions", None) or ()
         for i, resnet in enumerate(block.resnets):

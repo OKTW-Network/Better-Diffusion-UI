@@ -191,7 +191,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
     )
     # streamed, since per-layer offload would reload them for every guidance branch
     streamed = (
-        [*transformer.text_embedder.blocks, *transformer.layers] if spec.offload in ("group", "sequential") else ()
+        [*transformer.text_embedder.blocks, *transformer.layers] if spec.offload in ("streaming", "sequential") else ()
     )
     offload_mod.apply_diffusion_pipeline_offload(pipe, spec.device, spec.offload, streamed)
 

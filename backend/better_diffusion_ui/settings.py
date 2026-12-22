@@ -1,9 +1,10 @@
 """Server-side system settings persisted in data/settings.json."""
 
+import json
 import os
 import threading
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import DATA, schemas
 
@@ -36,14 +37,20 @@ def pin(s: SystemSettings) -> None:
 
 
 def load() -> SystemSettings:
-    """Load persisted system settings from disk, returning defaults if missing or invalid."""
+    """Load persisted system settings from disk, with defaults for a missing file and for each invalid setting."""
     if _pinned is not None:
         return _pinned
     with _lock:
         if not SETTINGS_PATH.is_file():
             return SystemSettings()
         try:
-            return SystemSettings.model_validate_json(SETTINGS_PATH.read_text(encoding="utf-8"))
+            text = SETTINGS_PATH.read_text(encoding="utf-8")
+            return SystemSettings.model_validate_json(text)
+        except ValidationError as e:
+            invalid = {err["loc"][0] for err in e.errors() if err["loc"]}
+            if not invalid:  # not a JSON object at all
+                return SystemSettings()
+            return SystemSettings.model_validate({k: v for k, v in json.loads(text).items() if k not in invalid})
         except (OSError, ValueError):
             return SystemSettings()
 

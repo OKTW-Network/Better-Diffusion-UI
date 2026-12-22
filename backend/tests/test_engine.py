@@ -139,8 +139,8 @@ def test_system_settings_persistence(tmp_path, monkeypatch):
     settings_path.write_text("{broken json", encoding="utf-8")
     assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
-    settings_path.write_text('{"cpu_offload": "auto"}', encoding="utf-8")
-    assert settings.load() == settings.SystemSettings(cpu_offload="model")
+    settings_path.write_text('{"cpu_offload": "auto", "vae_tile_size": 1, "vae_tiling": false}', encoding="utf-8")
+    assert settings.load() == settings.SystemSettings(vae_tiling=False)  # only the invalid ones are reset
 
     settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
     assert settings.load().vae_tile_size == 512  # old settings files get the new default
@@ -163,12 +163,12 @@ def test_set_vae_tiling():
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_group_offload_fp16_vae_upcast():
+def test_streaming_offload_fp16_vae_upcast():
     from diffusers import AutoencoderKL
 
     device = torch.accelerator.current_accelerator()
     vae = AutoencoderKL(block_out_channels=(32, 32), norm_num_groups=32).to(torch.float16)
-    offload.apply_group_offload(SimpleNamespace(components={"vae": vae}), device)
+    offload.apply_streaming_offload(SimpleNamespace(components={"vae": vae}), device)
     vae.to(dtype=torch.float32)  # StableDiffusionXLPipeline.upcast_vae on fp16-only GPUs
     with torch.inference_mode():
         vae.decode(torch.randn(1, 4, 8, 8, device=device))

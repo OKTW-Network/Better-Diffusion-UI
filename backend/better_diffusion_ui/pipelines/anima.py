@@ -180,9 +180,9 @@ def _apply_offload(
             hooks.append(prev_hook)
         loading.check_cancelled()
         return hooks
-    if offload == "group":
-        offload_mod.apply_group_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
-        offload_mod.apply_group_offload(SimpleNamespace(components=extra), exec_device)
+    if offload == "streaming":
+        offload_mod.apply_streaming_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
+        offload_mod.apply_streaming_offload(SimpleNamespace(components=extra), exec_device)
         loading.check_cancelled()
         return []
 

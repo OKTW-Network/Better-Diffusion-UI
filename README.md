@@ -62,7 +62,7 @@
 
 以生成 `1024×1024` 圖片為基準的預估值，實際用量會依解析度、系統佔用與是否使用量化模型而有差異（高解析度生圖請保持開啟預設的 **VAE 分塊**）。設定側欄的 GPU 名稱下方也會依目前的模型、解析度與設定顯示預估 VRAM，將游標移到長條上或點擊可看各階段的明細，以及 CPU Offload 會佔用的 RAM。
 
-| 模型架構 | 模型大小（約） | 建議 VRAM（`Off` ／ `Model` ／ `Group`） | 建議系統記憶體（RAM） |
+| 模型架構 | 模型大小（約） | 建議 VRAM（`Off` ／ `Model` ／ `Streaming`） | 建議系統記憶體（RAM） |
 | :--- | :--- | :--- | :--- |
 | **SDXL** | 約 6.5 GB | 10–12 GB ／ 6–8 GB ／ 4–6 GB | 16 GB+ |
 | **Anima** | 原版（2B）約 5.2 GB<br>2.9B 約 6.8 GB | 原版：8 GB ／ 6 GB ／ 4–6 GB<br>2.9B：10–12 GB ／ 8 GB ／ 4–6 GB | 16 GB+ |
@@ -77,9 +77,9 @@
 | 硬體等級 | 建議模式 | 說明 |
 | :--- | :--- | :--- |
 | **高階**<br>（24–32 GB+ VRAM） | **`Off`**（Full GPU）<br>超大原版模型用 **`Model`** | 模型全放 VRAM，速度最快。執行 MOSS-Image 或 Krea 2 原版 BF16 時，若 VRAM 不足改用 `Model`，速度幾乎沒有影響。 |
-| **中高階**<br>（12–16 GB VRAM、32 GB+ RAM） | 輕量模型用 **`Off`**<br>中大型模型用 **`Model`**<br>超大模型用 **`Group`** | SDXL 與 Anima 可直接全放 VRAM，Anima 3.8B 與量化版 MOSS-Image／Krea 2 適合用 `Model`（一次只載入單一元件），原版大模型改用 `Group`。 |
-| **主流**<br>（8 GB VRAM、16–32 GB RAM） | 輕量模型用 **`Model`**<br>中大型模型用 **`Group`** | SDXL 與 Anima 用 `Model` 速度接近全放 VRAM，中大型模型則改用 `Group` 分批非同步預載。使用 `Group` 建議配 32 GB 以上 RAM，若僅 16 GB 請搭配量化模型或改用 `Sequential`。 |
-| **入門／記憶體吃緊**<br>（4–6 GB VRAM，或 16 GB RAM 跑大模型） | **`Group`**（RAM 充足）<br>**`Sequential`**（RAM 不足） | `Sequential` 所需 VRAM 最低，也不會把整個模型鎖定在實體記憶體，適合 VRAM 與系統記憶體都吃緊的環境，但速度最慢。 |
+| **中高階**<br>（12–16 GB VRAM、32 GB+ RAM） | 輕量模型用 **`Off`**<br>中大型模型用 **`Model`**<br>超大模型用 **`Streaming`** | SDXL 與 Anima 可直接全放 VRAM，Anima 3.8B 與量化版 MOSS-Image／Krea 2 適合用 `Model`（一次只載入單一元件），原版大模型改用 `Streaming`。 |
+| **主流**<br>（8 GB VRAM、16–32 GB RAM） | 輕量模型用 **`Model`**<br>中大型模型用 **`Streaming`** | SDXL 與 Anima 用 `Model` 速度接近全放 VRAM，中大型模型則改用 `Streaming` 非同步預取各層。使用 `Streaming` 建議配 32 GB 以上 RAM，若僅 16 GB 請搭配量化模型或改用 `Sequential`。 |
+| **入門／記憶體吃緊**<br>（4–6 GB VRAM，或 16 GB RAM 跑大模型） | **`Streaming`**（RAM 充足）<br>**`Sequential`**（RAM 不足） | `Sequential` 所需 VRAM 最低，也不會把整個模型鎖定在實體記憶體，適合 VRAM 與系統記憶體都吃緊的環境，但速度最慢。 |
 | **APU／內顯**<br>（如 AMD RDNA 3 / 3.5 APU、Intel Core Ultra） | 優先 **`Off`** 或 **`Model`** | 內顯與 CPU 共用系統記憶體，只要可用 VRAM 足夠，優先選擇 `Off` 或 `Model`，避免在同一份記憶體間重複搬移資料。 |
 
 > [!TIP]

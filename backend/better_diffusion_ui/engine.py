@@ -178,7 +178,7 @@ def free_memory() -> None:
     gc.collect()
     if torch.accelerator.is_available():
         torch.accelerator.empty_cache()
-        torch.accelerator.empty_host_cache()  # group offload's pinned RAM, shown as shared GPU memory
+        torch.accelerator.empty_host_cache()  # streaming offload's pinned RAM, shown as shared GPU memory
 
 
 def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings):

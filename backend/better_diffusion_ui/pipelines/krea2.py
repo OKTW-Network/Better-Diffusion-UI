@@ -218,6 +218,6 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
     offload_mod.move_and_load_loras(
         pipe, spec.device, spec.offload, spec.loras, lambda sd: adapt_lora_state_dict(sd, module_paths)
     )
-    streamed = transformer.transformer_blocks if spec.offload in ("group", "sequential") else ()
+    streamed = transformer.transformer_blocks if spec.offload in ("streaming", "sequential") else ()
     offload_mod.apply_diffusion_pipeline_offload(pipe, spec.device, spec.offload, streamed)
     return Krea2Runner(pipe, spec.device)

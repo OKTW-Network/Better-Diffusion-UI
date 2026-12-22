@@ -96,7 +96,7 @@ def pin_packed(tensors: Iterable[torch.Tensor], chunk: int = 1 << 28) -> None:
         remaining -= n + 511
 
 
-def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torch.nn.Module] = ()) -> None:
+def apply_streaming_offload(pipe: Any, device: torch.device, streamed: Sequence[torch.nn.Module] = ()) -> None:
     """Per-layer offload from pinned RAM, prefetching the next layer on a side stream while this one runs.
 
     `streamed` (in execution order) goes through stream_blocks instead: leaf_level lets the CPU queue copies of
@@ -108,7 +108,7 @@ def apply_group_offload(pipe: Any, device: torch.device, streamed: Sequence[torc
             if not isinstance(mod, torch.nn.Module):
                 continue
             if name == "vae" and mod.dtype == torch.float16 and getattr(mod.config, "force_upcast", False):
-                mod.to(device)  # SDXL upcasts it via .to(dtype), but group offload would onload its stale fp16 copy
+                mod.to(device)  # SDXL upcasts it via .to(dtype), but the hooks would onload its stale fp16 copy
                 continue
             pin_packed([*mod.parameters(), *mod.buffers()])  # diffusers' pin_memory() then keeps these as they are
             if name.startswith("text_encoder") and isinstance(getattr(mod, "layers", None), torch.nn.ModuleList):
@@ -210,7 +210,7 @@ def apply_diffusion_pipeline_offload(
 ) -> None:
     """Configure CPU offload or move a standard DiffusionPipeline onto the execution device.
 
-    Under sequential or group offload, `streamed` (in execution order) goes through stream_blocks instead.
+    Under sequential or streaming offload, `streamed` (in execution order) goes through stream_blocks instead.
     """
     if offload != "off":
         loading.report_phase("setting_up_offload")
@@ -220,8 +220,8 @@ def apply_diffusion_pipeline_offload(
         with detached_modules(pipe.components.values(), streamed):
             pipe.enable_sequential_cpu_offload(device=device)
         stream_blocks(streamed, torch.device(device), prefetch=False)
-    elif offload == "group":
-        apply_group_offload(pipe, torch.device(device), streamed)
+    elif offload == "streaming":
+        apply_streaming_offload(pipe, torch.device(device), streamed)
     else:
         pipe.to(device)
     loading.check_cancelled()

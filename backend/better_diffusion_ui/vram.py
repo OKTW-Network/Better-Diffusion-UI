@@ -25,7 +25,7 @@ from .schemas import ModuleWeights, Size
 _FLOAT = ("F64", "F32", "F16", "BF16")
 _FP8 = ("F8_E4M3", "F8_E5M2")
 _MAX_HEADER = 100_000_000  # the format's own limit
-# The innermost repeated block of a tensor name: what group and sequential offload move at once
+# The innermost repeated block of a tensor name: what streaming and sequential offload move at once
 _BLOCK_RE = re.compile(
     r"^(?:.*\.)?(?:(?:transformer_blocks|blocks|layers|resblocks|resnets)\.\d+"
     r"|(?:input_blocks|output_blocks)\.\d+\.0|middle_block\.\d+)(?=\.)"
@@ -41,7 +41,7 @@ _STAGES = {
     "generating": ("denoiser",),
     "finishing": ("vae",),
 }
-_GROUP_BLOCKS = 3  # stream_blocks holds at most three
+_STREAMING_BLOCKS = 3  # stream_blocks holds at most three
 
 # Activation bytes at 2 bytes per value, counted by running each architecture's modules on the meta device and tracking
 # the live tensors. The denoiser's do not depend on its depth, only on pixels: (per pixel, per pixel and extra guidance
@@ -196,8 +196,8 @@ def _branches(p: VramRequest) -> int:
 
 def _resident(m: ModuleWeights, offload: schemas.CpuOffloadMode, width: int) -> int:
     """Weight bytes a running module holds on the GPU."""
-    if offload == "group":  # what is outside the blocks stays for the whole call, e.g. an LLM's token embedding
-        return min(m.total.bytes(width), m.rest.bytes(width) + _GROUP_BLOCKS * m.block.bytes(width))
+    if offload == "streaming":  # what is outside the blocks stays for the whole call, e.g. an LLM's token embedding
+        return min(m.total.bytes(width), m.rest.bytes(width) + _STREAMING_BLOCKS * m.block.bytes(width))
     if offload == "sequential":
         return max(m.block.bytes(width), m.leaf.bytes(width))
     return m.total.bytes(width)

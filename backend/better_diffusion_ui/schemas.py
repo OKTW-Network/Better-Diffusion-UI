@@ -57,7 +57,7 @@ class JobReporter(Protocol):
 
 
 ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
-CpuOffloadMode = Literal["off", "model", "group", "sequential"]
+CpuOffloadMode = Literal["off", "model", "streaming", "sequential"]
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
 
 

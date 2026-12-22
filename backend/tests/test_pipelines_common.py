@@ -25,7 +25,7 @@ from better_diffusion_ui.pipelines.loading import (
     vae_image_channels,
 )
 from better_diffusion_ui.pipelines.offload import (
-    apply_group_offload,
+    apply_streaming_offload,
     compile_denoiser,
     pin_packed,
     reset_streamed_blocks,
@@ -306,10 +306,10 @@ class _TextEncoder(torch.nn.Module):
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_group_offload_onloads_text_encoder_weights_read_without_calling_module() -> None:
+def test_streaming_offload_onloads_text_encoder_weights_read_without_calling_module() -> None:
     device = torch.accelerator.current_accelerator()
     encoder = _TextEncoder()
-    apply_group_offload(SimpleNamespace(components={"text_encoder": encoder}), device)
+    apply_streaming_offload(SimpleNamespace(components={"text_encoder": encoder}), device)
     with torch.inference_mode():
         assert encoder(torch.ones(1, 4, 5, device=device)).device.type == device.type
 
@@ -492,7 +492,7 @@ def test_fused_qk_norm_and_rope_match_the_plain_path(monkeypatch, arch) -> None:
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_group_offload_leaves_streamed_blocks_to_stream_blocks_in_order() -> None:
+def test_streaming_offload_leaves_streamed_blocks_to_stream_blocks_in_order() -> None:
     device = torch.accelerator.current_accelerator()
     torch.manual_seed(0)
     inner = torch.nn.Sequential(*[torch.nn.Linear(8, 8) for _ in range(3)])
@@ -501,7 +501,7 @@ def test_group_offload_leaves_streamed_blocks_to_stream_blocks_in_order() -> Non
     x = torch.randn(2, 8, device=device)
     with torch.inference_mode():
         expected = copy.deepcopy(model).to(device)(x)
-        apply_group_offload(SimpleNamespace(components={"transformer": model}), device, blocks)
+        apply_streaming_offload(SimpleNamespace(components={"transformer": model}), device, blocks)
         assert list(inner) == blocks
         assert not any(hasattr(b, "_diffusers_hook") for b in blocks)
         torch.testing.assert_close(model(x), expected)
