@@ -301,17 +301,7 @@ export function ModelSection({
               value={prediction}
               items={predictionOptions}
               className={highlightClass(highlightedField, 'options')}
-              description={
-                <>
-                  {t('predictionDesc')}
-                  {t('vPredUnsupported', {
-                    list: [
-                      ...(activeArch?.v_pred_unsupported_samplers ?? []),
-                      ...(activeArch?.v_pred_unsupported_schedules ?? []),
-                    ].join(' / '),
-                  })}
-                </>
-              }
+              description={t('predictionDesc')}
               onValueChange={(v) => onChange('prediction', v as SamplingOptions['prediction'])}
             />
           )}
