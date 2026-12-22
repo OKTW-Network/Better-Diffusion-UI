@@ -89,20 +89,33 @@ export function scaleLockedDimensions(
   return { width: clampDimension(height * r, multiple), height }
 }
 
-interface SizePreset {
+export type Orientation = 'portrait' | 'landscape'
+
+export interface SizePreset {
   label: string
   w: number
   h: number
   ratio: number
 }
 
+const RATIO_SPECS = [
+  [1, 1, 1024, 1024],
+  [3, 4, 896, 1152],
+  [2, 3, 832, 1216],
+  [9, 16, 768, 1344],
+] as const
+
+export function sizePresetsForOrientation(orientation: Orientation): SizePreset[] {
+  return RATIO_SPECS.map(([a, b, short, long]) =>
+    orientation === 'landscape'
+      ? { label: `${b}:${a}`, w: long, h: short, ratio: b / a }
+      : { label: `${a}:${b}`, w: short, h: long, ratio: a / b },
+  )
+}
+
 export const SIZE_PRESETS: readonly SizePreset[] = [
-  { label: '1:1', w: 1024, h: 1024, ratio: 1 },
-  { label: '2:3', w: 832, h: 1216, ratio: 2 / 3 },
-  { label: '3:2', w: 1216, h: 832, ratio: 3 / 2 },
-  { label: '3:4', w: 896, h: 1152, ratio: 3 / 4 },
-  { label: '9:16', w: 768, h: 1344, ratio: 9 / 16 },
-  { label: '16:9', w: 1344, h: 768, ratio: 16 / 9 },
+  ...sizePresetsForOrientation('portrait'),
+  ...sizePresetsForOrientation('landscape').filter((p) => p.w !== p.h),
 ]
 
 export function matchesSizePreset(

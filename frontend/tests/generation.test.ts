@@ -11,6 +11,7 @@ import {
   resolveAspectRatio,
   scaleLockedDimensions,
   setModelComponent,
+  sizePresetsForOrientation,
   type GenerationSettings,
 } from '../src/lib/generation.ts'
 import type { Job } from '../src/api/client.ts'
@@ -156,6 +157,22 @@ describe('dimension aspect ratio locking', () => {
 
       assert.equal(resolveAspectRatio(992, 1280, multiple), 992 / 1280)
     }
+  })
+
+  it('derives reciprocal presets for portrait and landscape orientations', () => {
+    const portrait = sizePresetsForOrientation('portrait')
+    const landscape = sizePresetsForOrientation('landscape')
+    assert.equal(portrait.length, 4)
+    assert.equal(landscape.length, 4)
+    for (let i = 0; i < portrait.length; i++) {
+      assert.equal(landscape[i].w, portrait[i].h)
+      assert.equal(landscape[i].h, portrait[i].w)
+      assert.equal(landscape[i].ratio, 1 / portrait[i].ratio)
+    }
+    const preset43 = landscape.find((p) => p.label === '4:3')!
+    assert.deepEqual(preset43, { label: '4:3', w: 1152, h: 896, ratio: 4 / 3 })
+    assert.equal(matchesSizePreset(preset43, 1152, 896), true)
+    assert.equal(resolveAspectRatio(1152, 896), 4 / 3)
   })
 })
 

@@ -1,5 +1,5 @@
-import { ArrowLeftRight, Lock, LockOpen } from 'lucide-react'
-import { useId } from 'react'
+import { ArrowLeftRight, Link2, Unlink2 } from 'lucide-react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ArchitectureInfo } from '@/api/client'
 import { GroupHeading } from '@/components/settings/SettingsControls'
@@ -9,7 +9,7 @@ import { NumberField } from '@/components/ui/number-field'
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
-  SIZE_PRESETS,
+  sizePresetsForOrientation,
   clampDimension,
   lockedDimensionBounds,
   matchesSizePreset,
@@ -18,6 +18,7 @@ import {
   resolveAspectRatio,
   scaleLockedDimensions,
   type GenerationSettings,
+  type Orientation,
 } from '@/lib/generation'
 import { cn, highlightClass } from '@/lib/utils'
 
@@ -75,6 +76,12 @@ function AspectRatioIcon({
   )
 }
 
+function orientationFor(width: number, height: number, fallback: Orientation): Orientation {
+  if (width > height) return 'landscape'
+  if (height > width) return 'portrait'
+  return fallback
+}
+
 interface DimensionsSectionProps {
   params: GenerationSettings
   activeArch: ArchitectureInfo | undefined
@@ -98,11 +105,28 @@ export function DimensionsSection({
   const id = useId()
   const dimMultiple = activeArch?.dimension_multiple ?? 8
   const dimBounds = lockedRatio !== null ? lockedDimensionBounds(lockedRatio, dimMultiple) : null
+  const megapixels = ((params.width * params.height) / 1_000_000).toFixed(2)
+  const [preferredOrientation, setPreferredOrientation] = useState<Orientation>('portrait')
+  const orientation = orientationFor(params.width, params.height, preferredOrientation)
+  const orientationPresets = sizePresetsForOrientation(orientation)
   const activePreset =
-    SIZE_PRESETS.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ?? null
+    orientationPresets.find((p) => matchesSizePreset(p, params.width, params.height, dimMultiple)) ??
+    null
+
+  const handleOrientationChange = (next: Orientation) => {
+    setPreferredOrientation(next)
+    if (
+      (next === 'landscape' && params.width < params.height) ||
+      (next === 'portrait' && params.width > params.height)
+    ) {
+      onSizeChange(params.height, params.width)
+      if (lockedRatio !== null) onLockedRatioChange(1 / lockedRatio)
+    }
+  }
 
   const handleDimensionChange = (axis: 'width' | 'height', value: number | null) => {
     if (value === null) return
+    if (params.width !== params.height) setPreferredOrientation(orientation)
     if (lockedRatio !== null) {
       const next = scaleLockedDimensions(axis, value, lockedRatio, dimMultiple)
       onSizeChange(next.width, next.height)
@@ -112,6 +136,7 @@ export function DimensionsSection({
   }
 
   const handleDimensionCommit = (axis: 'width' | 'height', value: number | null) => {
+    if (params.width !== params.height) setPreferredOrientation(orientation)
     if (lockedRatio !== null) {
       const next = scaleLockedDimensions(axis, value ?? NaN, lockedRatio, dimMultiple)
       onSizeChange(next.width, next.height)
@@ -124,30 +149,45 @@ export function DimensionsSection({
     <>
       <GroupHeading>{t('image')}</GroupHeading>
       <section className={cn('grid gap-2.5', highlightClass(highlightedField, 'size'))}>
-        <div className="grid gap-0.5">
+        <div className="grid gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <Label className="text-xs text-muted-foreground">{t('dimensions')}</Label>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {params.width} × {params.height}
-              </span>
-              <Toggle
-                variant="default"
-                size="sm"
-                pressed={lockedRatio !== null}
-                onPressedChange={(pressed) => {
-                  onLockedRatioChange(
-                    pressed ? resolveAspectRatio(params.width, params.height, dimMultiple) : null,
-                  )
-                }}
-                title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
-                aria-label={t('lockAspectRatio')}
-                className="size-9 min-w-0 rounded-[min(var(--radius-md),10px)] border border-transparent p-0 text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:text-foreground"
-              >
-                {lockedRatio !== null ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
-              </Toggle>
-            </div>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{megapixels} MP</span>
           </div>
+
+          <ToggleGroup
+            aria-label={t('orientation')}
+            variant="outline"
+            size="sm"
+            spacing={1.5}
+            value={[orientation]}
+            onValueChange={(v) => {
+              const next = v[0] as Orientation | undefined
+              if (next) handleOrientationChange(next)
+            }}
+            className="grid w-full grid-cols-2"
+          >
+            {(
+              [
+                ['portrait', t('portrait'), 2, 3],
+                ['landscape', t('landscape'), 3, 2],
+              ] as const
+            ).map(([value, label, w, h]) => (
+              <ToggleGroupItem
+                key={value}
+                value={value}
+                className="group/preset h-9 gap-1.5 text-xs aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold desktop:h-7"
+              >
+                <AspectRatioIcon
+                  width={w}
+                  height={h}
+                  active={orientation === value}
+                  className="size-4 text-muted-foreground transition-colors group-hover/preset:text-foreground group-aria-pressed/preset:text-foreground"
+                />
+                <span>{label}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
 
           <ToggleGroup
             aria-label={t('sizePresets')}
@@ -157,22 +197,24 @@ export function DimensionsSection({
             value={activePreset ? [activePreset.label] : []}
             onValueChange={(v) => {
               const preset =
-                SIZE_PRESETS.find((p) => p.label === v[0]) ?? (v.length === 0 ? activePreset : null)
+                orientationPresets.find((p) => p.label === v[0]) ??
+                (v.length === 0 ? activePreset : null)
               if (preset) {
+                setPreferredOrientation(orientation)
                 onSizeChange(preset.w, preset.h)
-                if (lockedRatio !== null) onLockedRatioChange(preset.ratio)
+                onLockedRatioChange(preset.ratio)
               }
             }}
-            className="grid w-full grid-cols-3"
+            className="grid w-full grid-cols-4"
           >
-            {SIZE_PRESETS.map((preset) => {
+            {orientationPresets.map((preset) => {
               const active = activePreset?.label === preset.label
               return (
                 <ToggleGroupItem
                   key={preset.label}
                   value={preset.label}
                   title={`${preset.w} × ${preset.h}`}
-                  className="group/preset h-auto flex-col gap-1 py-1.5 text-[11px] leading-none tabular-nums aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold"
+                  className="group/preset h-auto flex-col gap-1 px-1 py-1.5 text-[11px] leading-none tabular-nums aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold"
                 >
                   <AspectRatioIcon
                     width={preset.w}
@@ -209,14 +251,17 @@ export function DimensionsSection({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             onClick={() => {
+              setPreferredOrientation(
+                orientationFor(params.height, params.width, preferredOrientation),
+              )
               onSizeChange(params.height, params.width)
               if (lockedRatio !== null) onLockedRatioChange(1 / lockedRatio)
             }}
             title={t('swapSize')}
             aria-label={t('swapSize')}
-            className="size-9 shrink-0 desktop:mb-0.5 desktop:size-7"
+            className="size-9 shrink-0 text-muted-foreground desktop:size-8"
           >
             <ArrowLeftRight />
           </Button>
@@ -238,6 +283,22 @@ export function DimensionsSection({
               className="tabular-nums"
             />
           </div>
+
+          <Toggle
+            variant="default"
+            size="default"
+            pressed={lockedRatio !== null}
+            onPressedChange={(pressed) => {
+              onLockedRatioChange(
+                pressed ? resolveAspectRatio(params.width, params.height, dimMultiple) : null,
+              )
+            }}
+            title={lockedRatio !== null ? t('unlockAspectRatio') : t('lockAspectRatio')}
+            aria-label={t('lockAspectRatio')}
+            className="size-9 min-w-0 shrink-0 border border-transparent p-0 text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:text-foreground desktop:size-8"
+          >
+            {lockedRatio !== null ? <Link2 /> : <Unlink2 />}
+          </Toggle>
         </div>
       </section>
     </>
