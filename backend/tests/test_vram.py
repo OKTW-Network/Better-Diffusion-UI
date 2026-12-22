@@ -109,6 +109,15 @@ def test_offload_modes_hold_different_weights(model_root):
     assert held["group"] - held["sequential"] == 2 * 2_500_000
 
 
+def test_offload_keeps_every_weight_in_ram(model_root):
+    components = _sdxl(model_root)
+    ram = lambda mode, **p: _estimate("sdxl", components, PLAIN.model_copy(update={"cpu_offload": mode}), **p).ram
+    assert ram("off") == 0
+    assert ram("model") == ram("group") == ram("sequential") == 2 * 10_000_000  # model_ema is never loaded
+    _save(model_root / "sdxl/lora/a.safetensors", {"lora_unet_x.lora_down.weight": ("BF16", 8, 1000)})
+    assert ram("model", loras=["a.safetensors"]) - ram("model") == 2 * 8_000
+
+
 @pytest.mark.parametrize(
     ("arch", "params", "grows"),
     [

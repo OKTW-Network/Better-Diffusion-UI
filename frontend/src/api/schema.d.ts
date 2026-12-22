@@ -1243,7 +1243,7 @@ export interface components {
         };
         /**
          * VramEstimate
-         * @description Peak bytes of each job stage; the generation needs the largest.
+         * @description Peak VRAM bytes of each job stage; the generation needs the largest.
          */
         VramEstimate: {
             /** Encoding */
@@ -1252,6 +1252,16 @@ export interface components {
             generating: number;
             /** Finishing */
             finishing: number;
+            /**
+             * Ram
+             * @description bytes of weights CPU offload keeps in system RAM; 0 when it is off
+             */
+            ram: number;
+            /**
+             * Ram Total
+             * @description bytes of system RAM installed
+             */
+            ram_total: number;
         };
         /**
          * VramRequest

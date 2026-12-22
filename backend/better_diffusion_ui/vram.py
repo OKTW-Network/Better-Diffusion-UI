@@ -1,4 +1,4 @@
-"""Peak VRAM a generation needs, from safetensors headers and the architecture, before anything is loaded.
+"""Peak VRAM and offloaded RAM a generation needs, from safetensors headers and the architecture, before anything is loaded.
 
 Counts the tensors alive at once, so it is the same for every GPU vendor; driver, allocator and kernel workspace
 overhead come on top. Pure Python: the server process must not import torch.
@@ -15,6 +15,7 @@ from math import prod
 from pathlib import Path
 from typing import Any
 
+import psutil
 from pydantic import BaseModel, Field
 
 from . import models, schemas, settings
@@ -91,11 +92,13 @@ class VramRequest(BaseModel):
 
 
 class VramEstimate(BaseModel):
-    """Peak bytes of each job stage; the generation needs the largest."""
+    """Peak VRAM bytes of each job stage; the generation needs the largest."""
 
     encoding: int
     generating: int
     finishing: int
+    ram: int = Field(description="bytes of weights CPU offload keeps in system RAM; 0 when it is off")
+    ram_total: int = Field(description="bytes of system RAM installed")
 
 
 def _module(arch: str, slot: str, key: str) -> str | None:
@@ -231,15 +234,16 @@ def estimate(p: VramRequest, s: settings.SystemSettings) -> VramEstimate:
         "generating": int((per_pixel + per_branch * (_branches(p) - 1)) * pixels + fixed) * compute // 2,
         "finishing": _DECODE_PER_PIXEL[arch] * min(tile, p.width) * min(tile, p.height) * vae // 2,
     }
+    everything = sum(m.total.bytes(width(name)) for name, m in weights.items())
+    # shortcut: with fast_safetensors off, model and sequential offload leave unconverted weights in the file cache, which
+    # the OS can reclaim; subtract those if users pick that setting to save RAM
+    ram = 0 if s.cpu_offload == "off" else everything
     peaks = {}
     for stage, names in _STAGES.items():
         active = [name for name in names if name in weights]
         resident = [_resident(weights[name], s.cpu_offload, width(name)) for name in active]
-        if s.cpu_offload == "off":
-            held = sum(m.total.bytes(width(name)) for name, m in weights.items())
-        else:
-            held = max(resident, default=0)
+        held = everything if s.cpu_offload == "off" else max(resident, default=0)
         # A quantized layer is rebuilt in fp32 and scaled, two dense copies, unless it multiplies as INT8 / FP8
         rebuilt = max((weights[n].quant_layer for n in active if not (n == "denoiser" and s.quant_matmul)), default=0)
         peaks[stage] = held + activations[stage] + 8 * rebuilt
-    return VramEstimate(**peaks)
+    return VramEstimate(**peaks, ram=ram, ram_total=psutil.virtual_memory().total)

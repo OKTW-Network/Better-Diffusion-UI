@@ -75,13 +75,16 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
   const message = level.message && t(level.message)
   const TriggerIcon = total ? level.Icon : Gpu
   const usage = total ? `${formatBytes(peak)} / ${formatBytes(total)}` : formatBytes(peak)
-  const usageBar = (used: number, className: string) => (
+  const usageBar = (used: number, className: string, capacity = total) => (
     <Progress
       aria-hidden
-      value={Math.min(100, (used / (total || peak)) * 100)}
-      className={cn(levelOf(used, total).bar, className)}
+      value={Math.min(100, (used / (capacity || peak)) * 100)}
+      className={cn(levelOf(used, capacity).bar, className)}
     />
   )
+  const { ram, ram_total: ramTotal } = estimate
+  const ramLevel = levelOf(ram, ramTotal)
+  const ramMessage = ramLevel.message ? 'ramShort' : 'ramHeld'
   return (
     <Popover>
       <PopoverTrigger
@@ -101,7 +104,7 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
           <span className="ml-auto tabular-nums">≈ {usage}</span>
         )}
       </PopoverTrigger>
-      <PopoverContent side="left" align="start" sideOffset={18}className="gap-3 p-3.5 tabular-nums">
+      <PopoverContent side="left" align="start" sideOffset={18} className="gap-3 p-3.5 tabular-nums">
         <div>
           <PopoverTitle className="text-xs text-muted-foreground">{t('vramEstimate')}</PopoverTitle>
           <p className="mt-1 flex items-baseline gap-1.5">
@@ -131,6 +134,24 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
             </div>
           ))}
         </dl>
+        <div className="grid gap-1.5 border-t pt-3 text-xs">
+          <p className="flex items-baseline justify-between gap-3">
+            <span className="text-muted-foreground">{t('ramEstimate')}</span>
+            {ram > 0 && (
+              <span>
+                <span className="font-semibold">{formatBytes(ram)}</span>
+                <span className="text-muted-foreground"> / {formatBytes(ramTotal)}</span>
+              </span>
+            )}
+          </p>
+          {ram > 0 && usageBar(ram, '', ramTotal)}
+          <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+            {ramLevel.message && (
+              <ramLevel.Icon aria-hidden className={cn('mt-px size-3.5 shrink-0', ramLevel.icon)} />
+            )}
+            {t(ram === 0 ? 'ramUnused' : ramMessage)}
+          </p>
+        </div>
         <PopoverDescription className="text-[11px] leading-relaxed text-balance">
           {t('vramNote')}
         </PopoverDescription>
