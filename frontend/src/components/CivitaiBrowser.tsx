@@ -53,7 +53,8 @@ function FilterSelect({
   return (
     <Select value={value} items={items} onValueChange={(v) => onChange(v ?? '')}>
       <SelectTrigger aria-label={label} className="w-auto min-w-32">
-        <SelectValue />
+        <span className="text-muted-foreground">{label}</span>
+        <SelectValue className="text-foreground" />
       </SelectTrigger>
       <SelectContent>
         {items.map((item) => (
@@ -196,7 +197,7 @@ export function CivitaiBrowser({ open, onOpenChange, library }: CivitaiBrowserPr
           )}
           <div className={cn('flex min-h-0 flex-1 flex-col', selected && 'invisible')}>
             <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-              <div className="relative min-w-48 flex-1">
+              <div className="relative min-w-48 flex-1 max-md:basis-full">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
@@ -385,7 +386,7 @@ function ModelView({
                   key={file.id}
                   className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card px-3 py-2"
                 >
-                  <div className="grid min-w-0 flex-1">
+                  <div className="grid min-w-40 flex-1">
                     <span className="truncate font-mono text-xs" title={file.name}>
                       {file.name}
                     </span>
