@@ -6,6 +6,7 @@ import { GenerationSettingsTab } from '@/components/GenerationSettingsTab'
 import { SystemSettingsTab } from '@/components/SystemSettingsTab'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { VramEstimate } from '@/components/VramEstimate'
 import type { GenerationSettings } from '@/lib/generation'
 import { cn } from '@/lib/utils'
 
@@ -58,6 +59,7 @@ export function SettingsSidebar({
   className,
 }: SettingsSidebarProps) {
   const { t } = useTranslation()
+  const gpu = deviceInfo?.gpus.find((g) => g.index === deviceInfo.device_index)
   let statusDotClass = 'bg-amber-500'
   let statusLabel = t('connecting')
   if (serverOffline) {
@@ -76,8 +78,8 @@ export function SettingsSidebar({
         className,
       )}
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <div className="min-w-0">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b px-4 py-3">
+        <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-1.5">
             <h1 className="truncate text-sm font-semibold">Better Diffusion UI</h1>
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -116,6 +118,7 @@ export function SettingsSidebar({
             </Button>
           )}
         </div>
+        {!serverOffline && gpu &&<VramEstimate params={params} total={gpu.memory} />}
       </header>
 
       <Tabs

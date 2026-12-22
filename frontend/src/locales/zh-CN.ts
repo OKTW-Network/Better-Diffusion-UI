@@ -149,6 +149,11 @@ const zhCN: Locale = {
 
   connecting: '连接中…',
   noGpu: '无 GPU',
+  vramEstimate: '预估显存峰值',
+  vramUnknown: '读取不到显卡容量，无法判断是否足够',
+  vramNear: '接近显卡容量，可能不足',
+  vramOver: '超过显卡容量，生成可能失败或变慢',
+  vramNote: '根据当前设置推算，不含驱动程序与系统占用。',
   lightMode: '切换为浅色模式',
   darkMode: '切换为深色模式',
   toggleTheme: '切换主题',

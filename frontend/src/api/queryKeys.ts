@@ -10,5 +10,7 @@ export const CIVITAI_STATUS_KEY = ['civitai-status'] as const
 export const DANBOORU_KEY = ['danbooru-tags'] as const
 
 export const civitaiSearchKey = (query: unknown) => ['civitai-search', query] as const
+/** Below MODELS_KEY, so whatever refreshes the model list refreshes the estimate too. */
+export const vramEstimateKey = (...inputs: unknown[]) => [...MODELS_KEY, 'vram', ...inputs] as const
 export const modelHeaderKey = (entry: Pick<ModelEntry, 'folder' | 'name'>) =>
   ['model-header', `${entry.folder}/${entry.name}`] as const

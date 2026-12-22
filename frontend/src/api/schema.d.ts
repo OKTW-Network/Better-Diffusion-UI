@@ -91,6 +91,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vram-estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate Vram
+         * @description Memory a generation with the saved settings would need; null while a component is missing or unreadable.
+         */
+        post: operations["estimate_vram_api_vram_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/library": {
         parameters: {
             query?: never;
@@ -1221,6 +1241,48 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * VramEstimate
+         * @description Peak bytes of each job stage; the generation needs the largest.
+         */
+        VramEstimate: {
+            /** Encoding */
+            encoding: number;
+            /** Generating */
+            generating: number;
+            /** Finishing */
+            finishing: number;
+        };
+        /**
+         * VramRequest
+         * @description The parts of GenerateParams that change memory use; no prompt, which may still be empty.
+         */
+        VramRequest: {
+            /**
+             * Architecture
+             * @enum {string}
+             */
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            /** Components */
+            components?: {
+                [key: string]: string;
+            };
+            /**
+             * Loras
+             * @description file names
+             */
+            loras?: string[];
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Cfg */
+            cfg: number;
+            /** Slg Layers */
+            slg_layers?: number[] | null;
+            /** Slg Scale */
+            slg_scale?: number | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -1377,6 +1439,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    estimate_vram_api_vram_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VramRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VramEstimate"] | null;
+                };
             };
             /** @description Validation Error */
             422: {

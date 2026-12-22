@@ -7,7 +7,9 @@ from .schemas import (
     ArchitectureInfo,
     ComponentSlot,
     DefaultWeightSource,
+    ModuleWeights,
     SamplingOptions,
+    Size,
     TokenizerSource,
 )
 
@@ -137,16 +139,33 @@ TOKENIZER_SOURCES: dict[str, tuple[TokenizerSource, ...]] = {
     ),
 }
 
+_SDXL_UNET = {"denoiser": ModuleWeights(Size(2567463684), Size(46260484), Size(49164800), Size(29492480))}
+_SDXL_CLIP_L = {"text_encoder": ModuleWeights(Size(123060480), Size(38006016), Size(7087872), Size(37945344))}
+_SDXL_CLIP_G = {"text_encoder_2": ModuleWeights(Size(694659840), Size(64981760), Size(19677440), Size(63242240))}
+_SDXL_VAE = {"vae": ModuleWeights(Size(83653864), Size(83653864), Size(0), Size(2359808))}
+_ANIMA_2B = {
+    "denoiser": ModuleWeights(Size(1956405248), Size(18622464), Size(69206528), Size(16777216)),
+    "conditioner": ModuleWeights(Size(134663680), Size(33949696), Size(16785664), Size(32899072)),
+}
+_MOSS_BF16 = {"denoiser": ModuleWeights(Size(5082308624), Size(99130384), Size(113284352), Size(56641536))}
+_MOSS_8BIT = {
+    "denoiser": ModuleWeights(
+        Size(327301136, 4757673984), Size(99130384), Size(113284352), Size(56641536), quant_layer=50331648
+    )
+}
+
 _ANIMA_TEXT_ENCODER = DefaultWeightSource(
     filename="qwen_3_06b_base.safetensors",
     repo_id="circlestone-labs/Anima",
     repo_file="split_files/text_encoders/qwen_3_06b_base.safetensors",
+    weights={"text_encoder": ModuleWeights(Size(596049920), Size(155583488), Size(15730944), Size(155582464))},
 )
 # same weights as qwen_image_vae.safetensors in Anima / Krea 2 repos, which the loader also reads
 _QWEN_IMAGE_VAE = DefaultWeightSource(
     filename="qwen_image_vae.safetensors",
     repo_id="Qwen/Qwen-Image",
     repo_file="vae/diffusion_pytorch_model.safetensors",
+    weights={"vae": ModuleWeights(Size(126892531), Size(41699251), Size(7964160), Size(3981696))},
     revision="75e0b4be04f60ec59a75f475837eced720f823b6",
 )
 # Krea 2's text encoder is the unmodified Qwen3-VL-4B-Instruct
@@ -154,6 +173,7 @@ _QWEN3_VL_4B = DefaultWeightSource(
     filename="qwen3_vl_4b_instruct_bf16",
     repo_id="Qwen/Qwen3-VL-4B-Instruct",
     repo_file="model.safetensors.index.json",
+    weights={"text_encoder": ModuleWeights(Size(4022468096), Size(388958720), Size(100930816), Size(388956160))},
     revision=QWEN3_VL_4B_REVISION,
 )
 DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSource, ...]] = {
@@ -162,6 +182,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sd_xl_base_1.0.safetensors",
             repo_id="stabilityai/stable-diffusion-xl-base-1.0",
             repo_file="sd_xl_base_1.0.safetensors",
+            weights=_SDXL_UNET | _SDXL_CLIP_L | _SDXL_CLIP_G | _SDXL_VAE,
         ),
     ),
     ("sdxl", "vae"): (
@@ -169,6 +190,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sdxl_vae.safetensors",
             repo_id="madebyollin/sdxl-vae-fp16-fix",
             repo_file="sdxl_vae.safetensors",
+            weights=_SDXL_VAE,
         ),
     ),
     ("sdxl_split", "diffusion_model"): (
@@ -176,6 +198,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sdxl_base_1.0_unet_fp16.safetensors",
             repo_id="stabilityai/stable-diffusion-xl-base-1.0",
             repo_file="unet/diffusion_pytorch_model.fp16.safetensors",
+            weights=_SDXL_UNET,
         ),
     ),
     ("sdxl_split", "text_encoder"): (
@@ -183,6 +206,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sdxl_clip_l_fp16.safetensors",
             repo_id="stabilityai/stable-diffusion-xl-base-1.0",
             repo_file="text_encoder/model.fp16.safetensors",
+            weights=_SDXL_CLIP_L,
         ),
     ),
     ("sdxl_split", "text_encoder_2"): (
@@ -190,6 +214,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sdxl_clip_g_fp16.safetensors",
             repo_id="stabilityai/stable-diffusion-xl-base-1.0",
             repo_file="text_encoder_2/model.fp16.safetensors",
+            weights=_SDXL_CLIP_G,
         ),
     ),
     ("sdxl_split", "vae"): (
@@ -197,6 +222,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="sdxl_vae.safetensors",
             repo_id="madebyollin/sdxl-vae-fp16-fix",
             repo_file="sdxl_vae.safetensors",
+            weights=_SDXL_VAE,
         ),
     ),
     ("anima", "diffusion_model"): (
@@ -204,21 +230,25 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="anima-aesthetic-v1.1.safetensors",
             repo_id="circlestone-labs/Anima",
             repo_file="split_files/diffusion_models/anima-aesthetic-v1.1.safetensors",
+            weights=_ANIMA_2B,
         ),
         DefaultWeightSource(
             filename="anima-turbo-v1.2.safetensors",
             repo_id="circlestone-labs/Anima",
             repo_file="split_files/diffusion_models/anima-turbo-v1.2.safetensors",
+            weights=_ANIMA_2B,
         ),
         DefaultWeightSource(
             filename="anima-turbo-v1.2b.safetensors",
             repo_id="circlestone-labs/Anima",
             repo_file="split_files/diffusion_models/anima-turbo-v1.2b.safetensors",
+            weights=_ANIMA_2B,
         ),
         DefaultWeightSource(
             filename="anima-base-v1.0.safetensors",
             repo_id="circlestone-labs/Anima",
             repo_file="split_files/diffusion_models/anima-base-v1.0.safetensors",
+            weights=_ANIMA_2B,
         ),
     ),
     ("anima", "text_encoder"): (_ANIMA_TEXT_ENCODER,),
@@ -228,6 +258,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="Anima-3.8B-v1.1.safetensors",
             repo_id="lylogummy/Anima-3.8B",
             repo_file="difussion_models/Anima-3.8B-v1.1.safetensors",
+            weights={"denoiser": ModuleWeights(Size(4404529475), Size(132449091), Size(95437824), Size(32899072))},
             revision=ANIMA_3_8B_REVISION,
         ),
     ),
@@ -237,6 +268,15 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="qwen35_4b.safetensors",
             repo_id="lylogummy/Anima-3.8B",
             repo_file="text_encoders/qwen35_4b.safetensors",
+            weights={
+                "text_encoder_2": ModuleWeights(
+                    Size(640328704, 3498311680),
+                    Size(639372288),
+                    Size(38080, 112885760),
+                    Size(635699200),
+                    quant_layer=23592960,
+                )
+            },
             revision=ANIMA_3_8B_REVISION,
         ),
     ),
@@ -246,17 +286,20 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="moss_image_sft_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
+            weights=_MOSS_BF16,
         ),
         DefaultWeightSource(
             filename="moss_image_base_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-Base",
             repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
+            weights=_MOSS_BF16,
         ),
         *(
             DefaultWeightSource(
                 filename=f"MOSS-Image-{variant}-{scheme}.safetensors",
                 repo_id=f"unsloth/MOSS-Image-{variant}-FP8",
                 repo_file=f"MOSS-Image-{variant}-{scheme}.safetensors",
+                weights=_MOSS_8BIT,
                 revision=UNSLOTH_MOSS_REVISIONS[variant],
             )
             for variant in ("SFT", "Base")
@@ -268,12 +311,24 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="qwen3.5_9b_bf16",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="text_encoder/model.safetensors.index.json",
+            weights={
+                "text_encoder": ModuleWeights(Size(7936684544), Size(1017122816), Size(218407104), Size(1017118720))
+            },
         ),
         # Base and SFT share a byte-identical text encoder, so Unsloth publishes it once
         DefaultWeightSource(
             filename="MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors",
             repo_id="unsloth/MOSS-Image-SFT-FP8",
             repo_file="MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors",
+            weights={
+                "text_encoder": ModuleWeights(
+                    Size(2636116480, 5301609472),
+                    Size(1017122816),
+                    Size(67440832, 150995160),
+                    Size(1017118720),
+                    quant_layer=50331648,
+                )
+            },
             revision=UNSLOTH_MOSS_REVISIONS["SFT"],
         ),
     ),
@@ -282,6 +337,7 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             filename="flux2-vae_small.safetensors",
             repo_id="OpenMOSS-Team/MOSS-Image-SFT",
             repo_file="vae/diffusion_pytorch_model.safetensors",
+            weights={"vae": ModuleWeights(Size(62373347), Size(8147011), Size(4721664), Size(2359808))},
         ),
     ),
     ("krea2", "text_encoder"): (_QWEN3_VL_4B,),

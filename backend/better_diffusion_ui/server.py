@@ -22,6 +22,7 @@ from . import (
     static,
     store,
     tags,
+    vram,
     worker_process,
 )
 
@@ -100,6 +101,15 @@ def shutdown_server(request: Request) -> None:
 @app.get("/api/models")
 def list_models() -> schemas.ModelsCatalog:
     return models.catalog()
+
+
+@app.post("/api/vram-estimate")
+def estimate_vram(body: vram.VramRequest) -> vram.VramEstimate | None:
+    """Memory a generation with the saved settings would need; null while a component is missing or unreadable."""
+    try:
+        return vram.estimate(body, settings.load())
+    except (OSError, ValueError, KeyError, TypeError):  # the last two: a header that is JSON but not safetensors
+        return None
 
 
 def _changed_entry(folder: str, target: Path) -> library.ModelEntry:

@@ -153,6 +153,11 @@ const en = {
 
   connecting: 'Connecting…',
   noGpu: 'No GPU',
+  vramEstimate: 'Estimated peak VRAM',
+  vramUnknown: 'The GPU’s capacity could not be read, so it is unknown whether this fits',
+  vramNear: 'Close to the GPU’s capacity; it may not fit',
+  vramOver: 'More than the GPU has; generation may fail or slow down',
+  vramNote: 'Based on the current model and settings. Driver and system usage is not included.',
   lightMode: 'Switch to light mode',
   darkMode: 'Switch to dark mode',
   toggleTheme: 'Toggle theme',

@@ -23,6 +23,8 @@ export type CivitaiModel = components['schemas']['CivitaiModel']
 export type ModelDownload = components['schemas']['Download']
 export type IdentifyResult = components['schemas']['IdentifyResult']
 export type DownloadRequest = components['schemas']['DownloadRequest']
+export type VramRequest = components['schemas']['VramRequest']
+export type VramEstimate = components['schemas']['VramEstimate']
 
 export const SAMPLING_OPTION_KEYS = [
   'shift',
@@ -65,7 +67,8 @@ export const updateSettings = (s: SystemSettings) => api<SystemSettings>('/setti
 export const collectGarbage = () => api<void>('/gc', { method: 'POST' })
 export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')
-export const getDanbooruTags = () => api<TagList>('/tags/danbooru')
+export const estimateVram = (r: VramRequest) => api<VramEstimate | null>('/vram-estimate', jsonInit('POST', r))
+export const getDanbooruTags =() => api<TagList>('/tags/danbooru')
 export const refreshDanbooruTags = () => api<TagList>('/tags/danbooru', { method: 'POST' })
 export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })

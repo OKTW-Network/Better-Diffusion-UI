@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, NonNegativeInt, PlainSerializer, WithJsonSchema
 
@@ -61,11 +61,30 @@ CpuOffloadMode = Literal["off", "model", "group", "sequential"]
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
 
 
+class Size(NamedTuple):
+    dense: int  # values stored in whatever dtype the model runs in
+    stored: int = 0  # bytes of quantized tensors, kept as they are
+
+    def bytes(self, width: int) -> int:
+        return self.dense * width + self.stored
+
+
+class ModuleWeights(NamedTuple):
+    """What the VRAM estimate needs to know about one module (denoiser, text encoder, VAE...)."""
+
+    total: Size
+    rest: Size  # outside the repeated blocks
+    block: Size  # the largest block
+    leaf: Size  # the largest layer
+    quant_layer: int = 0  # values in the largest INT8 / FP8 layer
+
+
 @dataclass(frozen=True)
 class DefaultWeightSource:
     filename: str
     repo_id: str
     repo_file: str
+    weights: dict[str, ModuleWeights]  # vram.summarize() of the file, for estimates before it is downloaded
     revision: str | None = None
 
 

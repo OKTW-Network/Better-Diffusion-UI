@@ -151,6 +151,11 @@ const ja: Locale = {
 
   connecting: '接続中…',
   noGpu: 'GPU なし',
+  vramEstimate: '推定ピーク VRAM',
+  vramUnknown: 'GPU の容量を取得できないため、足りるかどうか判断できません',
+  vramNear: 'GPU の容量に近く、不足する可能性があります',
+  vramOver: 'GPU の容量を超えています。生成に失敗するか、遅くなる可能性があります',
+  vramNote: '現在のモデルと設定からの推定値です。ドライバーやシステムの使用量は含みません。',
   lightMode: 'ライトモードに切り替え',
   darkMode: 'ダークモードに切り替え',
   toggleTheme: 'テーマを切り替え',

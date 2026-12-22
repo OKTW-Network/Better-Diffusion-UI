@@ -84,7 +84,6 @@ export default function App() {
   const catalog = useQuery({ queryKey: MODELS_KEY, queryFn: getModels })
   const images = useQuery({ queryKey: IMAGES_KEY, queryFn: getImages, staleTime: Infinity })
   const identifyAll = useIdentifyAll()
-  const { refetch: refetchModels } = catalog
 
   useEffect(() => {
     if (health.error?.message.startsWith('401')) location.reload()
@@ -346,7 +345,7 @@ export default function App() {
       </Suspense>
     ) : null
 
-  const handleRefreshModels = () => void refetchModels()
+  const handleRefreshModels = () => void qc.invalidateQueries({ queryKey: MODELS_KEY })
 
   const navSidebar = (
     <NavSidebar

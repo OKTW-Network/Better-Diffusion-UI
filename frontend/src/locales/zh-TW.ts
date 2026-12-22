@@ -149,6 +149,11 @@ const zhTW: Locale = {
 
   connecting: '連線中…',
   noGpu: '無 GPU',
+  vramEstimate: '預估 VRAM 峰值',
+  vramUnknown: '讀不到顯示卡容量，無法判斷是否足夠',
+  vramNear: '接近顯示卡容量，可能不足',
+  vramOver: '超過顯示卡容量，生成可能失敗或變慢',
+  vramNote: '依目前設定推算，不含驅動程式與系統佔用。',
   lightMode: '切換為淺色模式',
   darkMode: '切換為深色模式',
   toggleTheme: '切換主題',
