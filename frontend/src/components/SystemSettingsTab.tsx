@@ -83,7 +83,8 @@ export function SystemSettingsTab({
   // /api/events keeps settings fresh; no refetch on window focus
   const settingsQuery = useQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings, staleTime: Infinity })
   const settingsMutation = useMutation({
-    mutationFn: updateSettings,
+    mutationFn: ({ next }: { next: SystemSettings; field: keyof SystemSettings }) =>
+      updateSettings(next),
     onSuccess: (saved) => {
       qc.setQueryData(SETTINGS_KEY, saved)
       void qc.invalidateQueries({ queryKey: HEALTH_KEY }) // the GPU in use follows device_index
@@ -101,15 +102,18 @@ export function SystemSettingsTab({
 
   const systemSettings: SystemSettings =
     settingsMutation.isPending && settingsMutation.variables
-      ? settingsMutation.variables
+      ? settingsMutation.variables.next
       : (settingsQuery.data ?? DEFAULT_SYSTEM_SETTINGS)
   const settingsDisabled =
     settingsQuery.isLoading || settingsQuery.isError || settingsMutation.isPending
-  let settingsError: string | null = null
-  if (settingsMutation.isError) settingsError = String(settingsMutation.error)
-  else if (settingsQuery.isError) settingsError = String(settingsQuery.error)
 
-  const saveSettings = (next: SystemSettings) => settingsMutation.mutate(next)
+  const saveSetting = <K extends keyof SystemSettings>(field: K, value: SystemSettings[K]) =>
+    settingsMutation.mutate({ next: { ...systemSettings, [field]: value }, field })
+
+  const mutationError = settingsMutation.isError ? String(settingsMutation.error) : null
+  const failedField = settingsMutation.isError ? settingsMutation.variables?.field : null
+  const fieldError = (field: keyof SystemSettings) => (failedField === field ? mutationError : null)
+  const vaeTilingError = fieldError('vae_tiling') ?? fieldError('vae_tile_size')
 
   const backendVersion = deviceInfo?.version
   const gpuName = deviceInfo?.gpu
@@ -150,6 +154,14 @@ export function SystemSettingsTab({
 
   return (
     <>
+      {settingsQuery.isError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[11px] break-words text-destructive"
+        >
+          {String(settingsQuery.error)}
+        </p>
+      )}
       <GroupHeading>{t('interface')}</GroupHeading>
       <SelectSetting
         id={`${id}-language`}
@@ -171,12 +183,8 @@ export function SystemSettingsTab({
         items={gpuOptions}
         disabled={settingsDisabled || !deviceInfo?.gpus.length}
         description={t('gpuAutoDesc')}
-        onValueChange={(v) =>
-          saveSettings({
-            ...systemSettings,
-            device_index: v === 'auto' ? null : Number(v),
-          })
-        }
+        error={fieldError('device_index')}
+        onValueChange={(v) => saveSetting('device_index', v === 'auto' ? null : Number(v))}
       />
 
       {PRECISION_SETTINGS.map(({ key, label, description }) => (
@@ -188,7 +196,8 @@ export function SystemSettingsTab({
           items={precisionItems}
           disabled={settingsDisabled}
           description={t(description)}
-          onValueChange={(v) => saveSettings({ ...systemSettings, [key]: v })}
+          error={fieldError(key)}
+          onValueChange={(v) => saveSetting(key, v)}
         />
       ))}
 
@@ -200,7 +209,8 @@ export function SystemSettingsTab({
         items={offloadItems}
         disabled={settingsDisabled}
         description={activeOffload.description}
-        onValueChange={(v) => saveSettings({ ...systemSettings, cpu_offload: v })}
+        error={fieldError('cpu_offload')}
+        onValueChange={(v) => saveSetting('cpu_offload', v)}
       />
 
       <section className="grid gap-1.5">
@@ -213,9 +223,7 @@ export function SystemSettingsTab({
             aria-label={t('enableVaeTiling')}
             checked={systemSettings.vae_tiling}
             disabled={settingsDisabled}
-            onCheckedChange={(checked) =>
-              saveSettings({ ...systemSettings, vae_tiling: checked })
-            }
+            onCheckedChange={(checked) => saveSetting('vae_tiling', checked)}
           />
         </div>
         <NumberField
@@ -230,7 +238,7 @@ export function SystemSettingsTab({
           onValueCommitted={(v) => {
             const next = clampDimension(v ?? NaN, 64)
             if (next !== systemSettings.vae_tile_size) {
-              saveSettings({ ...systemSettings, vae_tile_size: next })
+              saveSetting('vae_tile_size', next)
             }
           }}
           className="tabular-nums"
@@ -238,6 +246,11 @@ export function SystemSettingsTab({
         <p className="text-[11px] text-muted-foreground">
           {t('vaeTilingDesc')}
         </p>
+        {vaeTilingError && (
+          <p role="alert" className="text-[11px] break-words text-destructive">
+            {vaeTilingError}
+          </p>
+        )}
       </section>
 
       <GroupHeading>{t('performance')}</GroupHeading>
@@ -246,15 +259,14 @@ export function SystemSettingsTab({
         label="torch.compile"
         checked={torchCompile}
         disabled={settingsDisabled || noTriton}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, torch_compile: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('torch_compile', checked)}
         description={
           <>
             {t('torchCompileDesc')}
             {noTriton && t('tritonUnavailable')}
           </>
         }
+        error={fieldError('torch_compile')}
       />
 
       <SwitchSetting
@@ -262,10 +274,9 @@ export function SystemSettingsTab({
         label={t('quantMatmul')}
         checked={canQuantMatmul && systemSettings.quant_matmul}
         disabled={settingsDisabled || !canQuantMatmul}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, quant_matmul: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('quant_matmul', checked)}
         description={t('quantMatmulDesc')}
+        error={fieldError('quant_matmul')}
       />
 
       <SwitchSetting
@@ -273,10 +284,9 @@ export function SystemSettingsTab({
         label={t('fuseLora')}
         checked={systemSettings.lora_fuse}
         disabled={settingsDisabled}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, lora_fuse: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('lora_fuse', checked)}
         description={t('fuseLoraDesc')}
+        error={fieldError('lora_fuse')}
       />
 
       <SwitchSetting
@@ -284,10 +294,9 @@ export function SystemSettingsTab({
         label="TunableOp"
         checked={systemSettings.tunable_op}
         disabled={settingsDisabled}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, tunable_op: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('tunable_op', checked)}
         description={t('tunableOpDesc')}
+        error={fieldError('tunable_op')}
       />
 
       <SwitchSetting
@@ -295,10 +304,9 @@ export function SystemSettingsTab({
         label={t('fastLoading')}
         checked={systemSettings.fast_safetensors}
         disabled={settingsDisabled}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, fast_safetensors: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('fast_safetensors', checked)}
         description={t('fastLoadingDesc')}
+        error={fieldError('fast_safetensors')}
       />
 
       <GroupHeading>{t('reproducibility')}</GroupHeading>
@@ -307,13 +315,10 @@ export function SystemSettingsTab({
         label={t('cpuRandom')}
         checked={systemSettings.cpu_rng}
         disabled={settingsDisabled}
-        onCheckedChange={(checked) =>
-          saveSettings({ ...systemSettings, cpu_rng: checked })
-        }
+        onCheckedChange={(checked) => saveSetting('cpu_rng', checked)}
         description={t('cpuRandomDesc')}
-      >
-        {settingsError && <p className="text-[11px] text-destructive">{settingsError}</p>}
-      </SwitchSetting>
+        error={fieldError('cpu_rng')}
+      />
 
       <GroupHeading>{t('system')}</GroupHeading>
       <section className="grid gap-1.5">
@@ -393,7 +398,7 @@ export function SystemSettingsTab({
           <p className="text-[11px] text-muted-foreground">{t('serverStopped')}</p>
         )}
         {(gcMutation.error ?? shutdownMutation.error) && (
-          <p className="text-[11px] text-destructive">
+          <p role="alert" className="text-[11px] break-words text-destructive">
             {String(gcMutation.error ?? shutdownMutation.error)}
           </p>
         )}

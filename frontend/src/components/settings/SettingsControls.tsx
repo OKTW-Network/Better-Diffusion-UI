@@ -17,7 +17,7 @@ import { cn, sliderFirst } from '@/lib/utils'
 
 export function GroupHeading({ children }: { children: ReactNode }) {
   return (
-    <h2 className="-mb-2 border-t pt-4 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase first:border-t-0 first:pt-0">
+    <h2 className="-mb-2 border-t pt-4 text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase first-of-type:border-t-0 first-of-type:pt-0">
       {children}
     </h2>
   )
@@ -87,16 +87,16 @@ export function SwitchSetting({
   checked,
   disabled,
   description,
+  error,
   onCheckedChange,
-  children,
 }: {
   id: string
   label: string
   checked: boolean
   disabled: boolean
   description: ReactNode
+  error?: string | null
   onCheckedChange: (checked: boolean) => void
-  children?: ReactNode
 }) {
   return (
     <section className="grid gap-1.5">
@@ -112,7 +112,11 @@ export function SwitchSetting({
         />
       </div>
       <p className="text-[11px] text-muted-foreground">{description}</p>
-      {children}
+      {error && (
+        <p role="alert" className="text-[11px] break-words text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   )
 }
@@ -124,6 +128,7 @@ export function SelectSetting<T extends string>({
   items,
   disabled = false,
   description,
+  error,
   className,
   onValueChange,
 }: {
@@ -133,6 +138,7 @@ export function SelectSetting<T extends string>({
   items: ReadonlyArray<{ value: T; label: string }>
   disabled?: boolean
   description?: ReactNode
+  error?: string | null
   className?: string
   onValueChange: (v: T) => void
 }) {
@@ -161,6 +167,11 @@ export function SelectSetting<T extends string>({
         </SelectContent>
       </Select>
       {description && <p className="text-[11px] text-muted-foreground">{description}</p>}
+      {error && (
+        <p role="alert" className="text-[11px] break-words text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   )
 }
