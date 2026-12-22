@@ -26,6 +26,7 @@ import { cn, formatBytes } from '@/lib/utils'
 const SFW_MAX_LEVEL = 2
 const NSFW_KEY = 'better-diffusion-ui:civitai-nsfw'
 const SORTS = [
+  { value: 'Hot', label: 'sortHot' },
   { value: 'Highest Rated', label: 'sortHighestRated' },
   { value: 'Most Downloaded', label: 'sortMostDownloaded' },
   { value: 'Newest', label: 'sortNewest' },

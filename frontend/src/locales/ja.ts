@@ -285,6 +285,7 @@ const ja: Locale = {
   searchCivitai: 'Civitai を検索、またはモデルの URL／ID を貼り付け…',
   modelType: 'モデルの種類',
   sortBy: '並び順',
+  sortHot: '人気急上昇',
   sortHighestRated: '評価順',
   sortMostDownloaded: 'ダウンロード数順',
   sortNewest: '新着順',

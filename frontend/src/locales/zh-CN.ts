@@ -283,6 +283,7 @@ const zhCN: Locale = {
   searchCivitai: '搜索 Civitai，或粘贴模型网址／ID…',
   modelType: '模型类型',
   sortBy: '排序',
+  sortHot: '热门',
   sortHighestRated: '评分最高',
   sortMostDownloaded: '下载最多',
   sortNewest: '最新',

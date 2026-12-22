@@ -289,6 +289,7 @@ const en = {
   searchCivitai: 'Search Civitai, or paste a model URL / ID…',
   modelType: 'Model type',
   sortBy: 'Sort by',
+  sortHot: 'Hot',
   sortHighestRated: 'Highest rated',
   sortMostDownloaded: 'Most downloaded',
   sortNewest: 'Newest',
