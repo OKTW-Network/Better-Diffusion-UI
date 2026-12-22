@@ -69,7 +69,7 @@ def _gpus() -> tuple[GpuInfo, ...]:
                     i,
                     p.name,
                 )
-        integrated = bool(getattr(p, "is_integrated", False))
+        integrated = bool(getattr(p, "is_integrated_gpu" if accel is torch.xpu else "is_integrated", False))
         out.append(GpuInfo(index=i, name=p.name, memory=p.total_memory, integrated=integrated))
     return tuple(out)
 

@@ -80,6 +80,21 @@ def test_device_index_prefers_largest_discrete_gpu(monkeypatch, wanted, expected
     assert engine._device_index(settings.SystemSettings(device_index=wanted)) == expected
 
 
+@pytest.mark.parametrize(("backend", "field"), [("cuda", "is_integrated"), ("xpu", "is_integrated_gpu")])
+def test_integrated_gpu_is_recognized(monkeypatch, backend, field):
+    # each backend reports only its own field
+    props = [SimpleNamespace(name="gpu", total_memory=8 << 30, major=8, **{field: flag}) for flag in (True, False)]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: backend == "cuda")
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda **_: True)
+    monkeypatch.setattr(torch.xpu, "is_available", lambda: backend == "xpu")
+    monkeypatch.setattr(torch.accelerator, "device_index", lambda _idx: contextlib.nullcontext())
+    accel = getattr(torch, backend)
+    monkeypatch.setattr(accel, "device_count", lambda: 2)
+    monkeypatch.setattr(accel, "get_device_properties", props.__getitem__)
+
+    assert [g.integrated for g in engine._gpus.__wrapped__()] == [True, False]
+
+
 @pytest.mark.parametrize(
     ("backend", "major", "runs_bf16", "warning", "auto"),
     [
