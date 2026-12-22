@@ -315,9 +315,7 @@ def test_streaming_offload_onloads_text_encoder_weights_read_without_calling_mod
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")
-def test_model_offload_puts_mmap_weights_back(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    settings.save(settings.SystemSettings(fast_safetensors=False))
+def test_model_offload_puts_cpu_weights_back() -> None:
     device = torch.device(torch.accelerator.current_accelerator().type, 0)
     models = [torch.nn.Linear(4, 4), torch.nn.Linear(4, 4)]
     loaded = [m.weight.data_ptr() for m in models]

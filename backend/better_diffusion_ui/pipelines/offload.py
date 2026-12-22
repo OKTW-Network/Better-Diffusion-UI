@@ -14,7 +14,7 @@ import torch
 from accelerate.hooks import CpuOffload
 from diffusers.hooks import apply_group_offloading
 
-from .. import schemas, settings
+from .. import schemas
 from . import loading, lora, quant
 from .runtime import PipelineRunner, wait_event
 
@@ -22,14 +22,14 @@ _STREAMED: weakref.WeakSet[torch.nn.Module] = weakref.WeakSet()  # blocks offloa
 _STREAM_RESETTERS: weakref.WeakKeyDictionary[torch.nn.Module, Callable[[], None]] = weakref.WeakKeyDictionary()
 
 
-class _MmapOffload(CpuOffload):
-    """Model offload that puts mmap-loaded weights back instead of copying them from the GPU into private RAM."""
+class _KeepWeightsOffload(CpuOffload):
+    """Model offload that puts the original CPU weights back instead of copying them from the GPU into new RAM."""
 
     cpu_weights: dict[torch.nn.Parameter, torch.Tensor] | None = None
 
     @torch.compiler.disable
     def pre_forward(self, module: torch.nn.Module, *args: Any, **kwargs: Any) -> Any:
-        if self.cpu_weights is None and not settings.load().fast_safetensors:
+        if self.cpu_weights is None:
             self.cpu_weights = {p: p.data for p in module.parameters() if p.device.type == "cpu"}
         return super().pre_forward(module, *args, **kwargs)
 
@@ -44,7 +44,7 @@ class _MmapOffload(CpuOffload):
         return self.init_hook(module)  # diffusers removes the hooks before it moves the pipeline to the CPU
 
 
-accelerate.big_modeling.CpuOffload = _MmapOffload  # what cpu_offload_with_hook creates, for diffusers too
+accelerate.big_modeling.CpuOffload = _KeepWeightsOffload  # what cpu_offload_with_hook creates, for diffusers too
 
 
 @contextmanager
