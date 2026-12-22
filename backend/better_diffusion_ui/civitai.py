@@ -33,6 +33,11 @@ BASE_MODELS: dict[str, tuple[schemas.ArchitectureId, ...]] = {
     "Krea 2": ("krea2",),
     "MOSS Image": ("moss_image",),
 }
+# search filter option -> Civitai baseModels it covers
+BASE_MODEL_FILTERS: dict[str, list[str]] = {
+    "SDXL": [b for b, archs in BASE_MODELS.items() if "sdxl" in archs],
+    **{b: [b] for b, archs in BASE_MODELS.items() if "sdxl" not in archs},
+}
 LORA_TYPES = ("LORA", "LoCon", "DoRA")
 MODEL_TYPES = ("Checkpoint", *LORA_TYPES, "VAE")
 _SLOT_KEYS = {"Checkpoint": ("checkpoint", "diffusion_model"), "VAE": ("vae",)}
@@ -156,7 +161,7 @@ class CivitaiStatus(BaseModel):
 
 
 def status() -> CivitaiStatus:
-    return CivitaiStatus(has_key=api_key() is not None, base_models=list(BASE_MODELS), types=list(MODEL_TYPES))
+    return CivitaiStatus(has_key=api_key() is not None, base_models=list(BASE_MODEL_FILTERS), types=list(MODEL_TYPES))
 
 
 def parse_version(v: dict, model_type: str) -> CivitaiVersion:
@@ -236,7 +241,7 @@ def search(
     if query.strip():
         params.append(("query", query.strip()))
     params += [("types", t) for t in types or MODEL_TYPES]
-    params += [("baseModels", b) for b in base_models or BASE_MODELS]
+    params += [("baseModels", b) for f in base_models or BASE_MODEL_FILTERS for b in BASE_MODEL_FILTERS.get(f, [f])]
     if cursor:
         params.append(("cursor", cursor))
     data = get_json("/models", params) or {}

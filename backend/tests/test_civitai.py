@@ -56,6 +56,14 @@ def test_api_key_is_private_and_blank_removes_it(model_root):
     assert civitai.api_key() is None and not civitai.KEY_PATH.exists()
 
 
+def test_base_model_filters_send_only_names_civitai_knows(model_root, monkeypatch):
+    sent = []
+    monkeypatch.setattr(civitai, "get_json", lambda path, params: sent.extend(params))
+    for option in civitai.status().base_models:
+        civitai.search(base_models=[option])
+    assert sorted(v for k, v in sent if k == "baseModels") == sorted(civitai.BASE_MODELS)
+
+
 def test_search_opens_model_by_url_or_id_and_falls_back_to_text(monkeypatch):
     assert civitai.model_ref("https://civitai.com/models/123/some-name?modelVersionId=456") == (123, 456)
     assert civitai.model_ref(" 123 ") == (123, None)
