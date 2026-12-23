@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 interface ProfileApplyDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  profile: Profile | null
+  profile: Pick<Profile, 'name' | 'generation' | 'system'> | null
   selectedFields: ReadonlySet<ProfileFieldKey>
   genParams: GenerationSettings
   prompt: string
@@ -87,7 +87,11 @@ export function ProfileApplyDialog({
         if (!isPending) onOpenChange(next)
       }}
     >
-      <DialogContent className="max-w-xl" showCloseButton={!isPending}>
+      {/* The diff is already gone while closing, so skip the exit animation */}
+      <DialogContent
+        className="max-w-xl data-closed:animate-none data-closed:opacity-0"
+        showCloseButton={!isPending}
+      >
         <DialogHeader>
           <DialogTitle>{t('profileApplyTitle', { name: profile?.name ?? '' })}</DialogTitle>
           <DialogDescription>{t('profileApplyDesc')}</DialogDescription>

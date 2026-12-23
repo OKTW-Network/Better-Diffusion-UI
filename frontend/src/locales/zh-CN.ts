@@ -254,10 +254,6 @@ const zhCN: Locale = {
   deleteModel: '删除模型',
   deleteModelTitle: '要删除模型吗？',
   deleteModelDesc: '这将从磁盘永久删除 {{name}} 及其元数据和封面，且无法恢复。',
-  switchArchTitle: '要切换模型架构吗？',
-  switchArchDesc:
-    '「{{name}}」适用于「{{target}}」，与当前的模型架构（「{{current}}」）不同。确定要切换到「{{target}}」并应用吗？',
-  switchArchConfirm: '切换并应用',
   folder: '文件夹',
   fileSize: '大小',
   baseModel: '基础模型',

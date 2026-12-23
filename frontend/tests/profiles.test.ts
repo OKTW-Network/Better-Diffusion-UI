@@ -9,6 +9,7 @@ import {
   computeProfileDiff,
   draftArchIsKnown,
   groupCheckState,
+  libraryModelProfile,
   mergeProfileDraft,
   missingFilesForField,
   savedFieldsOf,
@@ -718,4 +719,47 @@ describe('savedFieldsOf and computeProfileDiff', () => {
       ['base_model', 'prediction'],
     )
   })
+})
+
+it('applies a library model without losing unrelated settings', () => {
+  const current: GenerationSettings = {
+    ...BASE_GEN,
+    components: { checkpoint: 'base.safetensors', vae: 'my-vae.safetensors' },
+    prediction: 'v_prediction',
+  }
+  const apply = (folder: string, name: string, arch: ArchitectureInfo, prompt = '') => {
+    const meta = { default_prompt: 'masterpiece', preferred_weight: 0.6, notes: '', cover_nsfw: false }
+    const profile = libraryModelProfile({ folder, name, size: 1, meta }, arch, current, prompt, CATALOG)
+    return applyProfileToGeneration(
+      { genParams: current, prompt, negativePrompt: '', lockedRatio: null, showNegative: false },
+      profile,
+      savedFieldsOf(profile),
+      CATALOG,
+    )
+  }
+
+  const checkpoint = apply('sdxl/checkpoint', 'new.safetensors', SDXL)
+  assert.deepEqual(checkpoint.genParams.components, { checkpoint: 'new.safetensors', vae: 'my-vae.safetensors' })
+  assert.deepEqual(checkpoint.genParams.loras, current.loras)
+  assert.equal(checkpoint.genParams.prediction, null)
+  assert.equal(checkpoint.prompt, 'masterpiece')
+  assert.equal(apply('sdxl/checkpoint', 'new.safetensors', SDXL, 'a cat').prompt, 'a cat')
+
+  const lora = apply('sdxl/lora', 'style.safetensors', SDXL)
+  assert.deepEqual(lora.genParams, {
+    ...current,
+    loras: [
+      { file: 'detail.safetensors', weight: 0.8 },
+      { file: 'style.safetensors', weight: 0.6 },
+    ],
+  })
+  assert.equal(lora.prompt, '')
+  assert.deepEqual(apply('sdxl/lora', 'detail.safetensors', SDXL).genParams.loras, [
+    { file: 'detail.safetensors', weight: 0.6 },
+  ])
+
+  const otherArchLora = apply('anima/lora', 'line.safetensors', ANIMA)
+  assert.equal(otherArchLora.genParams.architecture, 'anima')
+  assert.deepEqual(otherArchLora.genParams.components, { diffusion_model: 'anima.safetensors' })
+  assert.deepEqual(otherArchLora.genParams.loras, [{ file: 'line.safetensors', weight: 0.6 }])
 })

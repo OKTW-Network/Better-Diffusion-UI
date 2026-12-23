@@ -3,6 +3,7 @@ import type { Locale } from '../locales/en.ts'
 import {
   SAMPLING_OPTION_KEYS,
   type ArchitectureInfo,
+  type ModelEntry,
   type ModelsCatalog,
   type Profile,
   type ProfileGeneration,
@@ -23,6 +24,7 @@ import {
   switchArchitecture,
   type GenerationSettings,
 } from './generation.ts'
+import { stripSafetensorsExt } from './utils.ts'
 
 export type ProfileGroupId = 'model' | 'lora' | 'prompt' | 'dimensions' | 'sampling' | 'system'
 
@@ -544,6 +546,34 @@ export function applyProfileToGeneration(
     lockedRatio: nextLockedRatio,
     showNegative: nextShowNegative,
   }
+}
+
+/** A library model as a profile: a LoRA, or a component whose default prompt fills an empty prompt. */
+export function libraryModelProfile(
+  entry: ModelEntry,
+  arch: ArchitectureInfo,
+  genParams: GenerationSettings,
+  prompt: string,
+  catalog: ModelsCatalog | undefined,
+): Pick<Profile, 'name' | 'generation' | 'system'> {
+  const curArch = catalog?.architectures.find((a) => a.id === genParams.architecture)
+  const switching = arch.id !== genParams.architecture
+  const base = switching ? switchArchitecture(genParams, arch, curArch, catalog) : genParams
+  const generation: ProfileGeneration = {}
+  if (arch.lora_folder === entry.folder) {
+    if (switching) Object.assign(generation, { architecture: arch.id, components: base.components })
+    generation.loras = [
+      ...(base.loras ?? []).filter((l) => l.file !== entry.name),
+      { file: entry.name, weight: entry.meta.preferred_weight ?? 1 },
+    ]
+  } else {
+    const slot = arch.slots.find((s) => s.folder === entry.folder)
+    generation.architecture = arch.id
+    generation.components = { ...base.components, ...(slot ? { [slot.key]: entry.name } : {}) }
+    const defaultPrompt = (entry.meta.default_prompt || entry.meta.trigger_words?.join(', ') || '').trim()
+    if (defaultPrompt && !prompt.trim()) generation.prompt = defaultPrompt
+  }
+  return { name: stripSafetensorsExt(entry.name), generation, system: {} }
 }
 
 export function applyProfileToSystem(

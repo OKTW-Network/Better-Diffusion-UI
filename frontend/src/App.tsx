@@ -39,13 +39,16 @@ import { useGenerationParams } from '@/hooks/useGenerationParams'
 import { entryKey, useIdentifyAll } from '@/hooks/useModelActions'
 import { useTimedFlag } from '@/hooks/useTimedFlag'
 import { ignoresNegativePrompt, matchHistorySampler } from '@/lib/generation'
-import { FIELD_SPEC_BY_KEY, type ProfileFieldKey } from '@/lib/profiles'
+import { FIELD_SPEC_BY_KEY, libraryModelProfile, savedFieldsOf, type ProfileFieldKey } from '@/lib/profiles'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { stripSafetensorsExt, type HighlightTarget } from '@/lib/utils'
+import type { HighlightTarget } from '@/lib/utils'
 
 const ModelLibrary = lazy(() =>
   import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
+)
+const ProfileApplyDialog = lazy(() =>
+  import('@/components/profiles/ProfileApplyDialog').then((m) => ({ default: m.ProfileApplyDialog })),
 )
 const ProfilePanel = lazy(() =>
   import('@/components/profiles/ProfilePanel').then((m) => ({ default: m.ProfilePanel })),
@@ -114,7 +117,6 @@ export default function App() {
     applySize: editSize,
     applyAll: editAll,
     applyProfile: editProfile,
-    applyLibraryModel: editLibraryModel,
     forgetModel,
     insertIntoPrompt: insertPrompt,
     commitForSubmit,
@@ -122,10 +124,7 @@ export default function App() {
   const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
-  const [pendingArchSwitch, setPendingArchSwitch] = useState<{
-    entry: ModelEntry
-    targetArch: ArchitectureInfo
-  } | null>(null)
+  const [pendingModel, setPendingModel] = useState<{ entry: ModelEntry; arch: ArchitectureInfo } | null>(null)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [applied, showApplied] = useTimedFlag<{
     key: string | null
@@ -208,7 +207,7 @@ export default function App() {
 
   // Keyboard shortcuts while inspecting history
   useEffect(() => {
-    if (!selectedHistory || pendingDeleteId !== null || pendingArchSwitch !== null || mobilePanel !== 'none') return
+    if (!selectedHistory || pendingDeleteId !== null || pendingModel !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]')) return
@@ -230,7 +229,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedHistory, pendingDeleteId, pendingArchSwitch, mobilePanel, navigateHistory])
+  }, [selectedHistory, pendingDeleteId, pendingModel, mobilePanel, navigateHistory])
 
   function triggerFeedback(
     key: string,
@@ -348,25 +347,26 @@ export default function App() {
     else setActiveImage(null)
   }
 
-  function commitLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
-    editLibraryModel(e, arch)
+  const pendingModelProfile =
+    pendingModel && libraryModelProfile(pendingModel.entry, pendingModel.arch, genParams, prompt, catalog.data)
+  const pendingModelFields = pendingModelProfile ? savedFieldsOf(pendingModelProfile) : new Set<ProfileFieldKey>()
+
+  function confirmLibraryModel() {
+    if (!pendingModel || !pendingModelProfile) return
+    editProfile(pendingModelProfile, pendingModelFields)
     triggerFeedback('model', {
-      modelKey: entryKey(e),
-      toastField: stripSafetensorsExt(e.name),
+      modelKey: entryKey(pendingModel.entry),
+      toastField: pendingModelProfile.name,
     })
+    setPendingModel(null)
   }
 
-  function applyLibraryModel(e: ModelEntry) {
+  function requestLibraryModel(e: ModelEntry) {
     const archs = catalog.data?.architectures ?? []
     const arch = [activeArch, ...archs].find(
       (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
     )
-    if (!arch) return
-    if (arch.id !== genParams.architecture) {
-      setPendingArchSwitch({ entry: e, targetArch: arch })
-      return
-    }
-    commitLibraryModel(e, arch)
+    if (arch) setPendingModel({ entry: e, arch })
   }
 
   function handleModelDeleted(e: ModelEntry) {
@@ -381,7 +381,7 @@ export default function App() {
           }
         : prev,
     )
-    setPendingArchSwitch((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
+    setPendingModel((cur) => (cur && entryKey(cur.entry) === entryKey(e) ? null : cur))
     forgetModel(e)
   }
 
@@ -398,10 +398,28 @@ export default function App() {
           identifyAll={identifyAll}
           currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
           appliedModelKey={recentlyAppliedModel}
-          onUse={applyLibraryModel}
+          onUse={requestLibraryModel}
           onDeleted={handleModelDeleted}
           onInsertPrompt={insertIntoPrompt}
         />
+        {settingsQuery.data && (
+          <ProfileApplyDialog
+            open={pendingModel !== null}
+            onOpenChange={(open) => {
+              if (!open) setPendingModel(null)
+            }}
+            profile={pendingModelProfile}
+            selectedFields={pendingModelFields}
+            genParams={genParams}
+            prompt={prompt}
+            negativePrompt={negativePrompt}
+            systemSettings={settingsQuery.data}
+            catalog={catalog.data}
+            isPending={false}
+            error={null}
+            onConfirm={confirmLibraryModel}
+          />
+        )}
       </Suspense>
     ) : null
 
@@ -633,40 +651,6 @@ export default function App() {
               }}
             >
               {deleteImageMutation.isPending ? t('deleting') : t('delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={pendingArchSwitch !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingArchSwitch(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('switchArchTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingArchSwitch &&
-                t('switchArchDesc', {
-                  name: stripSafetensorsExt(pendingArchSwitch.entry.name),
-                  target: pendingArchSwitch.targetArch.label,
-                  current: activeArch?.label ?? genParams.architecture,
-                })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (pendingArchSwitch) {
-                  commitLibraryModel(pendingArchSwitch.entry, pendingArchSwitch.targetArch)
-                  setPendingArchSwitch(null)
-                }
-              }}
-            >
-              {t('switchArchConfirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

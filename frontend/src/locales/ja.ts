@@ -256,10 +256,6 @@ const ja: Locale = {
   deleteModel: 'モデルを削除',
   deleteModelTitle: 'モデルを削除しますか？',
   deleteModelDesc: '{{name}} とそのメタデータ・カバーをディスクから完全に削除します。この操作は元に戻せません。',
-  switchArchTitle: 'モデルアーキテクチャを切り替えますか？',
-  switchArchDesc:
-    '「{{name}}」は「{{target}}」向けで、現在のモデルアーキテクチャ（「{{current}}」）と異なります。「{{target}}」に切り替えて適用しますか？',
-  switchArchConfirm: '切り替えて適用',
   folder: 'フォルダー',
   fileSize: 'サイズ',
   baseModel: 'ベースモデル',

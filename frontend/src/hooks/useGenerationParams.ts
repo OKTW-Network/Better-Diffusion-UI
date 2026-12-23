@@ -142,20 +142,6 @@ export function useGenerationParams(
     setShowNegative(next.showNegative)
   }
 
-  /** Add a library model: a LoRA, or a component whose default prompt fills an empty prompt. */
-  function applyLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
-    if (arch.id !== genParams.architecture) changeArchitecture(arch)
-    if (arch.lora_folder === e.folder) {
-      const lora = { file: e.name, weight: e.meta.preferred_weight ?? 1 }
-      setGenParams((p) => ({ ...p, loras: [...(p.loras ?? []).filter((l) => l.file !== e.name), lora] }))
-      return
-    }
-    const slot = arch.slots.find((s) => s.folder === e.folder)
-    if (slot) setComponent(slot.key, e.name)
-    const defaultPrompt = (e.meta.default_prompt || e.meta.trigger_words?.join(', ') || '').trim()
-    if (defaultPrompt) setPrompt((cur) => (cur.trim() ? cur : defaultPrompt))
-  }
-
   function forgetModel(e: ModelEntry) {
     setGenParams((p) => {
       const arch = archById(p.architecture)
@@ -210,7 +196,6 @@ export function useGenerationParams(
     applySize,
     applyAll,
     applyProfile,
-    applyLibraryModel,
     forgetModel,
     insertIntoPrompt,
     commitForSubmit,

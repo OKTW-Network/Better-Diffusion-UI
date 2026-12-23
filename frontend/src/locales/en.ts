@@ -260,10 +260,6 @@ const en = {
   deleteModelTitle: 'Delete model?',
   deleteModelDesc:
     'This will permanently delete {{name}} along with its metadata and cover from disk. This action cannot be undone.',
-  switchArchTitle: 'Switch model architecture?',
-  switchArchDesc:
-    '{{name}} is for {{target}}, which differs from the current architecture ({{current}}). Switch to {{target}} and apply it?',
-  switchArchConfirm: 'Switch & Apply',
   folder: 'Folder',
   fileSize: 'Size',
   baseModel: 'Base model',
