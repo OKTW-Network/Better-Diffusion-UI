@@ -12,7 +12,8 @@ It includes code adapted from the projects below, which remain under their own l
 | [madebyollin/taesd](https://github.com/madebyollin/taesd) | `backend/better_diffusion_ui/preview.py` (TAESD decoder layout) | MIT | Copyright (c) 2023 Ollin Boer Bohan |
 | [madebyollin/taehv](https://github.com/madebyollin/taehv) | `backend/better_diffusion_ui/preview.py` (TAEHV decoder layout) | MIT | Copyright (c) 2025 Ollin Boer Bohan |
 | [Comfy-Org/comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) | `backend/better_diffusion_ui/pipelines/quant.py` (Hadamard weight rotation, modified) | Apache-2.0 | Copyright (c) 2025 Comfy Org |
-| [huggingface/diffusers](https://github.com/huggingface/diffusers) | `backend/better_diffusion_ui/pipelines/anima.py` (rotary embedding and attention, modified), `backend/better_diffusion_ui/pipelines/krea2.py` (attention, modified) | Apache-2.0 | Copyright 2026 The HuggingFace Team |
+| [huggingface/diffusers](https://github.com/huggingface/diffusers) | `backend/better_diffusion_ui/pipelines/anima.py` (rotary embedding and attention, modified), `backend/better_diffusion_ui/pipelines/krea2.py` (attention, modified), `backend/better_diffusion_ui/pipelines/gguf_blocks.py` (GGUF block decoding, modified) | Apache-2.0 | Copyright 2026 The HuggingFace Team |
+| [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | `backend/better_diffusion_ui/pipelines/gguf_blocks.py` (GGUF block decoding, modified), `backend/better_diffusion_ui/pipelines/loading.py` (inverse of the Qwen3.5 conversion) | MIT | Copyright (c) 2023 Georgi Gerganov |
 | [GumGum10/comfyui-anima-3-8B](https://github.com/GumGum10/comfyui-anima-3-8B) | `backend/better_diffusion_ui/pipelines/anima_3_8b.py` (Semantic Connector v2, modified) | MIT | Copyright (c) 2026 GumGum10 contributors |
 | [OpenMOSS-Team/MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT) | `backend/better_diffusion_ui/vendor/pipeline_moss_image.py` (MOSS-Image modeling and pipeline, modified) | Apache-2.0 | OpenMOSS Team (no copyright line given upstream) |
 
@@ -37,7 +38,7 @@ The Apache License 2.0 text is in `LICENSE`.
 
 ## MIT License
 
-Applies to ER-SDE-Solver, k-diffusion, taesd, taehv, comfyui-anima-3-8B and uv, each under the copyright line listed above.
+Applies to ER-SDE-Solver, k-diffusion, taesd, taehv, comfyui-anima-3-8B, llama.cpp and uv, each under the copyright line listed above.
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

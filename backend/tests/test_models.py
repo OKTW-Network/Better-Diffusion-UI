@@ -499,7 +499,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     assert (phase, args["name"]) == ("downloading", "Diffusion Model")
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
-    loaded = loading.load_safetensors(paths["diffusion_model"])
+    loaded = loading.load_weights(paths["diffusion_model"])
     expected = {k: v for shard in shards for k, v in shard.items()}
     assert loaded.keys() == expected.keys()
     assert all(torch.equal(loaded[k], v) for k, v in expected.items())
@@ -507,7 +507,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     (shard_folder / "diffusion_pytorch_model-00003-of-00003.safetensors").unlink()
     assert models.catalog().files["moss_image/transformer"] == []
     with pytest.raises(FileNotFoundError, match="missing"):
-        loading.load_safetensors(shard_folder)
+        loading.load_weights(shard_folder)
     calls.clear()
     hf_downloads.ensure_components(
         "moss_image", {"diffusion_model": sft, "text_encoder": "te.safetensors", "vae": "vae.safetensors"}

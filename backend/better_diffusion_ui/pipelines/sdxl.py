@@ -714,13 +714,13 @@ def _build_pipeline(
 def load(spec: loading.LoadSpec) -> SDXLRunner:
     """Load an SDXL single-file checkpoint (with optional separate VAE) into an SDXLRunner."""
     paths = spec.paths
-    ckpt = loading.load_safetensors(paths["checkpoint"])
+    ckpt = loading.load_weights(paths["checkpoint"])
     model_dtype = _denoiser_dtype(ckpt, spec.dtype)
     v_pred = "v_pred" in ckpt  # marker key in v-prediction checkpoints such as NoobAI-XL V-Pred
     unet = _load_unet(ckpt, model_dtype)
     clip_l = _load_clip_l(ckpt, CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype)
     clip_g = _load_clip_g(ckpt, CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype)
-    vae = _load_vae(loading.load_safetensors(paths["vae"]) if "vae" in paths else ckpt, spec.vae_dtype)
+    vae = _load_vae(loading.load_weights(paths["vae"]) if "vae" in paths else ckpt, spec.vae_dtype)
     del ckpt  # its unused and dtype-cast weights would otherwise stay in RAM through offload
     return _build_pipeline(unet, clip_l, clip_g, vae, spec, v_pred)
 
@@ -728,16 +728,16 @@ def load(spec: loading.LoadSpec) -> SDXLRunner:
 def load_split(spec: loading.LoadSpec) -> SDXLRunner:
     """Load split SDXL component safetensors (UNet, CLIP-L, CLIP-G, VAE) into an SDXLRunner."""
     paths = spec.paths
-    unet_sd = loading.load_safetensors(paths["diffusion_model"])
+    unet_sd = loading.load_weights(paths["diffusion_model"])
     model_dtype = _denoiser_dtype(unet_sd, spec.dtype)
     v_pred = "v_pred" in unet_sd
     unet = _load_unet(unet_sd, model_dtype)
     del unet_sd
     return _build_pipeline(
         unet,
-        _load_clip_l(loading.load_safetensors(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
-        _load_clip_g(loading.load_safetensors(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
-        _load_vae(loading.load_safetensors(paths["vae"]), spec.vae_dtype),
+        _load_clip_l(loading.load_weights(paths["text_encoder"]), CLIPTextConfig(**_CLIP_L_CONFIG), model_dtype),
+        _load_clip_g(loading.load_weights(paths["text_encoder_2"]), CLIPTextConfig(**_CLIP_G_CONFIG), model_dtype),
+        _load_vae(loading.load_weights(paths["vae"]), spec.vae_dtype),
         spec,
         v_pred,
     )

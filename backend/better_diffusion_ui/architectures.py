@@ -504,6 +504,12 @@ SLOT_FOLDERS = sorted(
     {slot.folder for arch in ARCHITECTURES.values() for slot in arch.slots}
     | {arch.lora_folder for arch in ARCHITECTURES.values()}
 )
+GGUF_FOLDERS = {
+    slot.folder
+    for arch in ARCHITECTURES.values()
+    for slot in arch.slots
+    if slot.key.startswith(("diffusion_model", "text_encoder"))
+} - {"sdxl/text_encoder", "sdxl/text_encoder_2"}
 
 
 def find_default_source(

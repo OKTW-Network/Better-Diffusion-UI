@@ -6,7 +6,7 @@ from safetensors.torch import save_file
 
 from better_diffusion_ui import kitchen
 from better_diffusion_ui.pipelines import quant
-from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_safetensors
+from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_weights
 from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
 
 N, K, ROT = 32, 256, 16
@@ -111,7 +111,7 @@ def test_comfy_quant_layers_load_quantized_and_match_dense(tmp_path, monkeypatch
     sd |= {f"w4a4.{k}": v for k, v in _w4a4(dense["w4a4.weight"]).items()}
     save_file(sd, tmp_path / "q.safetensors")
 
-    model = instantiate_and_load(_Model, load_safetensors(tmp_path / "q.safetensors"), torch.float32, "test")
+    model = instantiate_and_load(_Model, load_weights(tmp_path / "q.safetensors"), torch.float32, "test")
 
     x = torch.randn(3, K)
     tols = {"fp8": 0.07, "int8": 0.02, "w3": 0.4, "w4": 0.2, "w5": 0.1, "w6": 0.05, "w4a4": 0.2}
@@ -182,7 +182,7 @@ def test_unsloth_torchao_layers_load_quantized_and_match_dense(tmp_path, monkeyp
     }
     save_file(sd, tmp_path / "u.safetensors", metadata=metadata)
 
-    model = instantiate_and_load(_Model, load_safetensors(tmp_path / "u.safetensors"), torch.float32, "test")
+    model = instantiate_and_load(_Model, load_weights(tmp_path / "u.safetensors"), torch.float32, "test")
 
     for name, w, tol in (("int8", w_int8, 0.02), ("fp8", w_fp8, 0.07)):
         layer = getattr(model, name)
@@ -242,7 +242,7 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
             super().__init__()
             self.mx, self.nv = torch.nn.Linear(K, N), torch.nn.Linear(K, N)
 
-    model = instantiate_and_load(Model, load_safetensors(tmp_path / "b.safetensors"), torch.float32, "test")
+    model = instantiate_and_load(Model, load_weights(tmp_path / "b.safetensors"), torch.float32, "test")
 
     for name, w, tol in (("mx", w_mx, 0.04), ("nv", w_nv, 0.12), ("fp8", w_fp8, 0.07)):
         layer = getattr(model, name)
@@ -255,7 +255,7 @@ def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeyp
 
     save_file(sd | {"nv.pre_quant_scale": pre_scale[:-1].clone()}, tmp_path / "b.safetensors", metadata=metadata)
     with pytest.raises(ValueError, match="pre_quant_scale"):
-        load_safetensors(tmp_path / "b.safetensors")
+        load_weights(tmp_path / "b.safetensors")
 
 
 def test_asymmetric_w4a8_correction_is_applied(tmp_path) -> None:
@@ -277,7 +277,7 @@ def test_asymmetric_w4a8_correction_is_applied(tmp_path) -> None:
     dense = _rotate(wr.view(N, K))
 
     def load():
-        return load_safetensors(tmp_path / "a.safetensors")
+        return load_weights(tmp_path / "a.safetensors")
 
     model = instantiate_and_load(
         lambda: torch.nn.ModuleDict({"a": torch.nn.Linear(K, N, bias=False)}), load(), torch.float32, "test"
@@ -302,7 +302,7 @@ def test_scaled_weights_without_a_known_marker_are_rejected(tmp_path) -> None:
     save_file(sd, tmp_path / "ct.safetensors")
 
     with pytest.raises(ValueError, match="a.weight_scale"):
-        load_safetensors(tmp_path / "ct.safetensors")
+        load_weights(tmp_path / "ct.safetensors")
 
 
 def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
@@ -310,7 +310,7 @@ def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
     save_file(
         {f"qkv.{k}": v for k, v in _grouped(torch.randn(N, K), 4, "asym_w4a8_int8").items()}, tmp_path / "q.safetensors"
     )
-    qw = load_safetensors(tmp_path / "q.safetensors")["qkv.weight"]
+    qw = load_weights(tmp_path / "q.safetensors")["qkv.weight"]
 
     parts = qw.chunk(2, dim=0)
 

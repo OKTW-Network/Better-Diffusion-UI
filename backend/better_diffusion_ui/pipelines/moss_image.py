@@ -146,7 +146,7 @@ class MOSSImageRunner:
 
 def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:
     """Load the FLUX.2 VAE; its state dict is freed on return instead of staying in RAM through the rest of load."""
-    sd = loading.load_safetensors(path)
+    sd = loading.load_weights(path)
     return loading.instantiate_and_load(
         lambda: AutoencoderKLFlux2(
             decoder_block_out_channels=_VAE_DECODER_BLOCK_OUT_CHANNELS, **loading.vae_image_channels(sd)
@@ -161,7 +161,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
     """Load MOSS-Image component safetensors into a MOSSImageRunner."""
     transformer = loading.instantiate_and_load(
         MOSSImageTransformer,
-        adapt_transformer_state_dict(loading.load_safetensors(spec.paths["diffusion_model"])),
+        adapt_transformer_state_dict(loading.load_weights(spec.paths["diffusion_model"])),
         spec.dtype,
         "MOSS-Image Transformer",
     )
@@ -170,7 +170,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
     text_encoder = loading.instantiate_and_load(
         lambda: Qwen3_5TextModel(Qwen3_5TextConfig(**_TEXT_ENCODER_CONFIG)),
         lambda m: loading.adapt_llm_text_encoder_state_dict(
-            loading.load_safetensors(spec.paths["text_encoder"]), set(m.state_dict())
+            loading.load_weights(spec.paths["text_encoder"]), set(m.state_dict())
         ),
         spec.dtype,
         "MOSS-Image Text Encoder",

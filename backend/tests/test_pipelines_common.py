@@ -19,7 +19,7 @@ from better_diffusion_ui import architectures, kitchen, settings
 from better_diffusion_ui.pipelines import loading, runtime
 from better_diffusion_ui.pipelines.loading import (
     instantiate_and_load,
-    load_safetensors,
+    load_weights,
     report_load,
     report_phase,
     vae_image_channels,
@@ -42,7 +42,7 @@ from better_diffusion_ui.vendor.pipeline_moss_image import _TextBlock
 
 
 @pytest.mark.parametrize("fast", [True, False])
-def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast) -> None:
+def test_load_weights_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings.save(settings.SystemSettings(fast_safetensors=fast))
     monkeypatch.setattr(loading, "_READ_PIECE", 8)  # tensors split across reads, reads batched across tensors
@@ -59,7 +59,7 @@ def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, 
         metadata={"_quantization_metadata": '{"layers": {"x": {"format": "float8_e4m3fn"}}}'},
     )
 
-    loaded = load_safetensors(tmp_path / "m-00001-of-00002.safetensors")
+    loaded = load_weights(tmp_path / "m-00001-of-00002.safetensors")
 
     assert loaded.keys() == {*plain, "x.weight"}
     assert all(loaded[k].dtype == v.dtype and torch.equal(loaded[k], v) for k, v in plain.items())
@@ -67,7 +67,7 @@ def test_load_safetensors_reads_every_shard_and_metadata(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("fast", [True, False])
-def test_load_safetensors_reads_e8m0_and_fp4(tmp_path, monkeypatch, fast) -> None:
+def test_load_weights_reads_e8m0_and_fp4(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings.save(settings.SystemSettings(fast_safetensors=fast))
     header = (  # save_file can write neither
@@ -77,7 +77,7 @@ def test_load_safetensors_reads_e8m0_and_fp4(tmp_path, monkeypatch, fast) -> Non
     path = tmp_path / "m.safetensors"
     path.write_bytes(len(header).to_bytes(8, "little") + header + bytes([127, 130, 0x21, 0x43, 0x65, 0x87]))
 
-    loaded = load_safetensors(path)
+    loaded = load_weights(path)
 
     assert loaded["s"].dtype == torch.float8_e8m0fnu and loaded["s"].view(torch.uint8).tolist() == [127, 130]
     assert loaded["q"].dtype == torch.float4_e2m1fn_x2 and loaded["q"].shape == (2, 2)
@@ -102,7 +102,7 @@ def test_read_pieces_checks_cancellation_between_pieces(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("fast", [True, False])
-def test_load_safetensors_cancels_while_reading(tmp_path, monkeypatch, fast) -> None:
+def test_load_weights_cancels_while_reading(tmp_path, monkeypatch, fast) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings.save(settings.SystemSettings(fast_safetensors=fast))
     path = tmp_path / "m.safetensors"
@@ -159,12 +159,12 @@ def test_load_safetensors_cancels_while_reading(tmp_path, monkeypatch, fast) -> 
         report_load([path], lambda phase, /, **args: None, None, cancelled=lambda: cancelled),
         pytest.raises(InterruptedError, match="cancelled"),
     ):
-        load_safetensors(path)
+        load_weights(path)
     assert reads and cancelled
 
 
 @pytest.mark.parametrize("broken", ["lfs pointer", "truncated"])
-def test_load_safetensors_rejects_a_broken_file(tmp_path, monkeypatch, broken) -> None:
+def test_load_weights_rejects_a_broken_file(tmp_path, monkeypatch, broken) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     path = tmp_path / "m.safetensors"
     save_file({"a": torch.arange(64)}, path)
@@ -174,10 +174,10 @@ def test_load_safetensors_rejects_a_broken_file(tmp_path, monkeypatch, broken) -
         path.write_bytes(path.read_bytes()[:-8])
 
     with pytest.raises(SafetensorError):
-        load_safetensors(path)
+        load_weights(path)
 
 
-def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatch) -> None:
+def test_load_weights_stops_reading_after_a_failed_read(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(loading, "_READ_THREADS", 1)
     monkeypatch.setattr(loading, "_READ_PIECE", 64)
@@ -193,7 +193,7 @@ def test_load_safetensors_stops_reading_after_a_failed_read(tmp_path, monkeypatc
 
     monkeypatch.setattr(loading, "_read_pieces", fail)
     with pytest.raises(OSError, match="drive disconnected"):
-        load_safetensors(tmp_path / "m.safetensors")
+        load_weights(tmp_path / "m.safetensors")
     assert len(reads) < 4  # of 64 batches
 
 
@@ -213,9 +213,9 @@ def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, mon
         labels={paths[0]: "UNet", paths[1]: "VAE"},
         name="SDXL",
     ):
-        load_safetensors(paths[0])
+        load_weights(paths[0])
         report_phase("converting_weights", name="UNet")
-        load_safetensors(paths[1])
+        load_weights(paths[1])
         report_phase("moving_to_gpu")
 
     assert [e if isinstance(e, tuple) or e is None else round(e, 1) for e in events] == [
@@ -506,7 +506,7 @@ def test_streaming_offload_leaves_streamed_blocks_to_stream_blocks_in_order() ->
 
 
 @pytest.mark.parametrize("fast", [True, False])
-def test_load_safetensors_merges_sharded_quant_metadata(tmp_path, monkeypatch, fast) -> None:
+def test_load_weights_merges_sharded_quant_metadata(tmp_path, monkeypatch, fast) -> None:
     import json
 
     monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
@@ -552,7 +552,7 @@ def test_load_safetensors_merges_sharded_quant_metadata(tmp_path, monkeypatch, f
         },
     )
 
-    loaded = load_safetensors(tmp_path / "m-00001-of-00002.safetensors")
+    loaded = load_weights(tmp_path / "m-00001-of-00002.safetensors")
     for key in ("a.weight", "b.weight", "p.weight", "q.weight"):
         assert isinstance(loaded[key], QuantWeight), key
     assert loaded["a.weight"].conf.get("convrot") is True

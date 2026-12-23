@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import Field, model_validator
 
 from . import MODELS, lnk
-from .architectures import ARCHITECTURES, SLOT_FOLDERS, find_default_source
+from .architectures import ARCHITECTURES, GGUF_FOLDERS, SLOT_FOLDERS, find_default_source
 from .schemas import ArchitectureId, LoraRef, ModelsCatalog, SamplingOptions, Seed
 
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
@@ -121,8 +121,13 @@ def shard_paths(path: Path) -> list[Path]:
     return [path.with_name(f"{prefix}-{k:05d}-of-{count:05d}{path.suffix}") for k in range(1, count + 1)]
 
 
+def is_weight_file(folder: str, name: str) -> bool:
+    """Return whether a component folder loads files with this name's extension."""
+    return name.lower().endswith((".safetensors", ".gguf") if folder in GGUF_FOLDERS else ".safetensors")
+
+
 def component_ready(path: Path) -> bool:
-    """Return whether path is a .safetensors file or a shard set with every shard in place."""
+    """Return whether path is a weight file or a shard set with every shard in place."""
     return all(p.is_file() for p in shard_paths(path))
 
 
@@ -167,7 +172,7 @@ def model_files(folder: str) -> dict[str, Path]:
             continue
         shard = _SHARD_RE.match(p.name)
         try:
-            if p.is_file() and (p.suffix.lower() != ".safetensors" or (shard and int(shard.group(2)) != 1)):
+            if p.is_file() and (not is_weight_file(folder, p.name) or (shard and int(shard.group(2)) != 1)):
                 continue
             ready = component_ready(p)
         except OSError:  # one unreadable folder must not hide every other model
@@ -179,7 +184,7 @@ def model_files(folder: str) -> dict[str, Path]:
 
 
 def catalog() -> ModelsCatalog:
-    """Ensure model folders exist and return architectures and discovered .safetensors files."""
+    """Ensure model folders exist and return architectures and discovered model files."""
     ensure_model_dirs()
     return ModelsCatalog(
         models_dir=str(MODELS),
@@ -189,7 +194,7 @@ def catalog() -> ModelsCatalog:
 
 
 def validate_component_relpath(relpath: str) -> str:
-    """Validate a .safetensors file or shard folder name directly inside a component folder."""
+    """Validate a model file or shard folder name directly inside a component folder."""
     name = relpath.strip()
     if not name:
         raise ValueError("component filename cannot be empty")
@@ -246,12 +251,13 @@ def resolve_components(
             continue
         clean = validate_component_relpath(raw)
         target = follow(model_path(slot.folder, clean))
-        if target.is_file() and not clean.lower().endswith(".safetensors"):
-            raise ValueError(f"only .safetensors files are supported: {clean}")
+        if target.is_file() and not is_weight_file(slot.folder, clean):
+            supported = ".safetensors and .gguf" if slot.folder in GGUF_FOLDERS else ".safetensors"
+            raise ValueError(f"only {supported} files are supported: {clean}")
         if component_ready(target) or (
             allow_missing_defaults and find_default_source(architecture, slot.key, clean) is not None
         ):
             resolved[slot.key] = target
         else:
-            raise FileNotFoundError(f"safetensors file not found in {slot.folder}: {clean}")
+            raise FileNotFoundError(f"model file not found in {slot.folder}: {clean}")
     return resolved

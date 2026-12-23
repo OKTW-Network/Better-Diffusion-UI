@@ -1,4 +1,4 @@
-"""Quantized safetensors (`comfy_quant`, Unsloth/torchao): grouping, dequantization, and QuantLinear.
+"""Quantized safetensors (`comfy_quant`, Unsloth/torchao) and GGUF: grouping, dequantization, and QuantLinear.
 
 comfy-kitchen decodes the packed formats and runs INT8 / W3-W6A8 layers in one kernel on NVIDIA and AMD. The regular
 Hadamard rotation is modified from its eager backend (Apache-2.0, Copyright (c) 2025 Comfy Org; see
@@ -17,15 +17,17 @@ import torch.nn.functional as F
 from comfy_kitchen.backends import eager
 from comfy_kitchen.backends.eager.svdquant import _unpack_int4_row_major
 from comfy_kitchen.backends.eager.w4a8_int8 import _dequant_int4_grouped_to_int8
+from gguf import GGML_QUANT_SIZES
 from torch.utils._pytree import tree_map
 
 from .. import kitchen
+from . import gguf_blocks
 
 _FP8 = {"float8_e4m3fn": torch.float8_e4m3fn, "float8_e5m2": torch.float8_e5m2}
 _GROUPED_BITS = {"w3a8_int8": 3, "asym_w4a8_int8": 4, "w5a8_int8": 5, "w6a8_int8": 6}
 # Elements per block scale along K
 _BLOCK_SCALED = {"mxfp8": 32, "nvfp4": 16}
-_SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS, *_BLOCK_SCALED)
+_SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS, *_BLOCK_SCALED, "gguf")
 _TENSOR_KEYS = (
     "weight",
     "weight_scale",
@@ -36,6 +38,7 @@ _TENSOR_KEYS = (
     "weight_scale_2",
     "weight_correction",
     "pre_quant_scale",
+    "weight_columns",
 )
 _SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale")
 # Per-output-row tensors that a row split (fused qkv chunk) must slice; scalars and codebooks are shared
@@ -112,11 +115,23 @@ def _int8_grid(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor]) -> to
     return q
 
 
+def _gguf_shape(conf: dict[str, Any], q: torch.Tensor) -> tuple[int, ...]:
+    """Shape of a GGUF tensor stored as [..., bytes of whole blocks]."""
+    block, block_bytes = GGML_QUANT_SIZES[conf["kind"]]
+    return conf["reshaped"] or (*q.shape[:-1], q.shape[-1] // block_bytes * block)
+
+
 def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype: torch.dtype) -> torch.Tensor:
     """Rebuild the dense [N, K] weight of one quantized layer."""
     kernels = eager if torch.compiler.is_compiling() else ck  # torch.compile can trace only the PyTorch versions
     q, scale, rotation = t["weight"], t.get("weight_scale"), _rotation(fmt, conf)
-    if fmt in _GROUPED_BITS:
+    if fmt == "gguf":
+        blocks = q.reshape(-1, GGML_QUANT_SIZES[conf["kind"]][1])
+        codebook = (t["weight_codebook"],) if "weight_codebook" in t else ()
+        w = gguf_blocks.DECODERS[conf["kind"]](blocks, *codebook).reshape(_gguf_shape(conf, q))
+        if (columns := t.get("weight_columns")) is not None:
+            w = w[:, columns]
+    elif fmt in _GROUPED_BITS:
         w = kernels.dequantize_w4a8_int8_weight(**_grouped_args(conf, t), output_dtype=dtype)
     elif fmt == "convrot_w4a4" and not torch.compiler.is_compiling():  # its PyTorch version rotates in slower fp32
         w = ck.dequantize_convrot_w4a4_weight(q, scale.float().view(-1), rotation, output_dtype=dtype)
@@ -163,8 +178,10 @@ class QuantWeight:
         if (zero_point := self.tensors.get("weight_zero_point")) is not None and not zero_point.any():
             del self.tensors["weight_zero_point"]
 
-    def _logical_shape(self) -> tuple[int, int]:
+    def _logical_shape(self) -> tuple[int, ...]:
         q = self.tensors["weight"]
+        if self.format == "gguf":
+            return _gguf_shape(self.conf, q)
         if q.dim() != 2:
             raise ValueError(f"quantized weight of {self.layer} must be 2D, got {tuple(q.shape)}")
         n, cols = q.shape
@@ -211,7 +228,8 @@ class QuantWeight:
 
     def chunk(self, chunks: int, dim: int = 0) -> tuple[Any, ...]:
         """Split output rows (fused qkv) without dequantizing."""
-        if dim != 0 or self.format in _BLOCK_SCALED:  # tiled scales split only at 128-row boundaries
+        # tiled scales split only at 128-row boundaries, and reshaped GGUF rows are not whole blocks
+        if dim != 0 or self.format in _BLOCK_SCALED or self.conf.get("reshaped"):
             return self.dequantize().chunk(chunks, dim)
         parts = [dict(self.tensors) for _ in range(chunks)]
         for key in _ROW_KEYS:
@@ -382,7 +400,7 @@ def enable_quant_matmul(module: torch.nn.Module, device: str, compiled: bool) ->
     for layer in module.modules():
         if (
             not isinstance(layer, QuantLinear)
-            or layer.format in _BLOCK_SCALED
+            or layer.format in ("gguf", *_BLOCK_SCALED)
             or hasattr(layer, "weight_correction")
             or hasattr(layer, "pre_quant_scale")
             or layer.in_features % 16

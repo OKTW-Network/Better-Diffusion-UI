@@ -57,7 +57,7 @@ const ja: Locale = {
   nChanged: '{{n}} 件変更',
   modelArchitecture: 'モデルアーキテクチャ',
   refreshModels: 'モデルフォルダーを再読み込み',
-  selectSafetensors: '.safetensors を選択…',
+  selectModel: 'モデルを選択…',
   builtInNone: '組み込み／なし',
   local: 'ローカル',
   autoDownload: '自動ダウンロード',

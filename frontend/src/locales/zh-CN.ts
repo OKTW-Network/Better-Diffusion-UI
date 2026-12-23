@@ -57,7 +57,7 @@ const zhCN: Locale = {
   nChanged: '已更改 {{n}} 项',
   modelArchitecture: '模型架构',
   refreshModels: '刷新模型文件夹',
-  selectSafetensors: '选择 .safetensors…',
+  selectModel: '选择模型…',
   builtInNone: '内置／无',
   local: '本地',
   autoDownload: '自动下载',

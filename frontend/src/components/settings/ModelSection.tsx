@@ -286,7 +286,7 @@ export function ModelSection({
             const isMissingCustom =
               Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
             const labelOf = (v: string) => {
-              if (v === '') return slot.required ? t('selectSafetensors') : t('builtInNone')
+              if (v === '') return slot.required ? t('selectModel') : t('builtInNone')
               if (isMissingCustom && v === selected) return t('missing', { file: selected })
               return v
             }

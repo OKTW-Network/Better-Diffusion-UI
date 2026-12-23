@@ -1,4 +1,4 @@
-"""Shared safetensors loading, progress reporting, model instantiation, and state-dict adapters."""
+"""Shared safetensors and GGUF loading, progress reporting, model instantiation, and state-dict adapters."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ import torch
 from accelerate import init_empty_weights
 from diffusers import AutoencoderKLQwenImage
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
+from gguf import GGMLQuantizationType
 from safetensors import safe_open
 from safetensors.torch import _getdtype
 from transformers import Qwen2Tokenizer
 
-from .. import models, schemas, settings
-from . import quant
+from .. import gguf_header, models, schemas, settings
+from . import gguf_blocks, quant
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def _merge_metadata(dst: dict[str, str], src: dict[str, str] | None) -> None:
 
 
 class _LoadReport:
-    """Progress of load_safetensors over every weight file of a model, with the work around the reads as phases."""
+    """Progress of load_weights over every weight file of a model, with the work around the reads as phases."""
 
     def __init__(
         self,
@@ -128,6 +129,11 @@ _READ_THREADS = 16
 _READ_PIECE = 32 << 20
 # dtypes safe_open reads that safetensors' Python table lacks
 _EXTRA_DTYPES = {"F8_E8M0": torch.float8_e8m0fnu, "F4": torch.float4_e2m1fn_x2}
+_GGUF_DTYPES = {
+    GGMLQuantizationType.F32: torch.float32,
+    GGMLQuantizationType.F16: torch.float16,
+    GGMLQuantizationType.BF16: torch.bfloat16,
+}
 
 
 def _read_pieces(path: str, pieces: list[tuple[int, memoryview]], cancelled: Callable[[], bool] | None = None) -> int:
@@ -144,12 +150,104 @@ def _read_pieces(path: str, pieces: list[tuple[int, memoryview]], cancelled: Cal
     return sum(view.nbytes for _, view in pieces)
 
 
-def load_safetensors(path: Path) -> dict[str, Any]:
-    """Load one .safetensors file or all shards onto CPU; quantized layers become QuantWeight values."""
+def _read_all(files: Iterable[tuple[str, list[tuple[int, memoryview]]]]) -> None:
+    """Fill the (file offset, buffer) pairs of each file with parallel reads."""
+    batches = []
+    for path, buffers in files:
+        pieces = [(at + i, view[i : i + _READ_PIECE]) for at, view in buffers for i in range(0, len(view), _READ_PIECE)]
+        pieces.sort(key=lambda piece: piece[0])
+        batch: list[tuple[int, memoryview]] = []
+        size = 0
+        for piece in pieces:
+            batch.append(piece)
+            size += piece[1].nbytes
+            if size >= _READ_PIECE:
+                batches.append((path, batch))
+                batch, size = [], 0
+        if batch:
+            batches.append((path, batch))
+    report = _load_report.get()
+    cancelled = report.cancelled if report else None
+    pool = ThreadPoolExecutor(_READ_THREADS)
+    try:
+        futures = [pool.submit(_read_pieces, path, batch, cancelled) for path, batch in batches]
+        for read in as_completed(futures):
+            check_cancelled()
+            size = read.result()
+            if report:
+                report.read(size)
+    finally:
+        pool.shutdown(cancel_futures=True)  # a failed read skips the queued rest of the model
+
+
+def _undo_qwen35_conversion(sd: dict[str, torch.Tensor], fields: dict[str, Any]) -> torch.Tensor:
+    """Undo llama.cpp's changes to Qwen3.5's values and row order; returns the column order out_proj still needs.
+
+    Its conversion/qwen.py interleaves the V heads of the K heads, adds 1 to the norms, and stores A_log as -exp(A_log).
+    """
+    k_heads, head_dim = fields["qwen35.ssm.group_count"], fields["qwen35.ssm.state_size"]
+    v_heads = fields["qwen35.ssm.inner_size"] // head_dim
+    heads = torch.arange(v_heads).view(-1, k_heads).T.flatten()
+    rows = (heads[:, None] * head_dim + torch.arange(head_dim)).flatten()
+    for key, tensor in sd.items():
+        module, _, name = key.rpartition("linear_attn.")
+        if not module:
+            if key.endswith("norm.weight"):
+                sd[key] = tensor - 1
+        elif name in ("in_proj_qkv.weight", "conv1d.weight"):
+            qk = len(tensor) - len(rows)
+            tensor = torch.cat((tensor[:qk], tensor[qk:][rows]))
+            sd[key] = tensor.unsqueeze(1) if name == "conv1d.weight" else tensor
+        elif name == "in_proj_z.weight":
+            sd[key] = tensor[rows]
+        elif name in ("in_proj_a.weight", "in_proj_b.weight", "dt_bias"):
+            sd[key] = tensor[heads]
+        elif name == "A_log":
+            sd[key] = (-tensor[heads]).log()
+    return rows
+
+
+def _load_gguf(path: Path) -> dict[str, Any]:
+    """Load a .gguf file onto CPU; quantized weights become QuantWeight values."""
+    fields, tensors = gguf_header.read(path)
+    for t in tensors:
+        if t.kind not in _GGUF_DTYPES and t.kind not in gguf_blocks.DECODERS:
+            raise ValueError(f"{path.name}: unsupported GGUF quantization {t.kind.name} in {t.name}")
+    if settings.load().fast_safetensors:
+        raw = [torch.empty(t.size, dtype=torch.uint8) for t in tensors]
+        _read_all([(str(path), [(t.offset, memoryview(data.numpy())) for t, data in zip(tensors, raw)])])
+    else:
+        mapped = torch.from_file(str(path), size=path.stat().st_size, dtype=torch.uint8)
+        raw = [mapped[t.offset : t.offset + t.size] for t in tensors]
+    sd: dict[str, Any] = {}
+    for t, data in zip(tensors, raw):
+        dtype = _GGUF_DTYPES.get(t.kind)
+        sd[t.name] = data.view(dtype).view(t.shape) if dtype else data.view(*t.stored[:-1], -1)
+    columns = _undo_qwen35_conversion(sd, fields) if fields.get("general.architecture") == "qwen35" else None
+    for t in tensors:
+        reorder = columns is not None and t.name.endswith("linear_attn.out_proj.weight")
+        if t.kind in _GGUF_DTYPES:
+            if reorder:
+                sd[t.name] = sd[t.name][:, columns]
+            continue
+        # int: torch.compile ignores a changed enum, and would run another type's decoder on blocks of the same size
+        conf = {"format": "gguf", "kind": int(t.kind), "reshaped": t.shape if t.shape != t.stored else None}
+        # clone: streaming repoints a buffer's .data at the next layer's unfinished copy, so layers must not share one
+        parts = {"weight": sd[t.name]} | ({"weight_columns": columns.clone()} if reorder else {})
+        if t.kind in gguf_blocks.CODEBOOK_KINDS:
+            parts["weight_codebook"] = torch.tensor(gguf_blocks.IQ4_CODEBOOK, dtype=torch.float32)
+        weight = quant.QuantWeight(t.name.removesuffix(".weight"), conf, parts)
+        sd[t.name] = weight if t.name.endswith(".weight") else weight.dequantize()
+    check_cancelled()
+    return sd
+
+
+def load_weights(path: Path) -> dict[str, Any]:
+    """Load one .safetensors or .gguf file or all shards onto CPU; quantized layers become QuantWeight values."""
     state_dict: dict[str, Any] = {}
     metadata: dict[str, str] = {}
     if not models.component_ready(path):
-        raise FileNotFoundError(f"missing .safetensors file or shard in {path}")
+        raise FileNotFoundError(f"missing model file or shard in {path}")
     shards = [str(shard) for shard in models.shard_paths(path)]
     report = _load_report.get()
     check_cancelled()
@@ -158,8 +256,10 @@ def load_safetensors(path: Path) -> dict[str, Any]:
         if (label := report.labels.get(path)) is not None:
             args = {**args, "name": label}
         report.on_status("loading_model", **args)
+    if path.suffix.lower() == ".gguf":
+        return _load_gguf(path)
     if settings.load().fast_safetensors:  # mmap page faults read at queue depth 1
-        batches = []
+        files = []
         for shard in shards:
             check_cancelled()
             # rejects bad headers: sizes past the file or the format's limit, offsets out of bounds or off their shape
@@ -169,7 +269,7 @@ def load_safetensors(path: Path) -> dict[str, Any]:
                 base = 8 + int.from_bytes(f.read(8), "little")
                 header = json.loads(f.read(base - 8))
             header.pop("__metadata__", None)
-            pieces = []
+            buffers = []
             for k, v in header.items():
                 start, end = v["data_offsets"]
                 data = torch.empty(end - start, dtype=torch.uint8)
@@ -178,30 +278,9 @@ def load_safetensors(path: Path) -> dict[str, Any]:
                     shape = [*shape[:-1], shape[-1] // 2]
                 dtype = _EXTRA_DTYPES.get(v["dtype"]) or _getdtype(v["dtype"])
                 state_dict[k] = torch.empty(0, dtype=dtype).set_(data.untyped_storage(), 0, shape)
-                view = memoryview(data.numpy())
-                pieces += [(base + start + i, view[i : i + _READ_PIECE]) for i in range(0, end - start, _READ_PIECE)]
-            pieces.sort(key=lambda piece: piece[0])
-            batch: list[tuple[int, memoryview]] = []
-            size = 0
-            for piece in pieces:
-                batch.append(piece)
-                size += piece[1].nbytes
-                if size >= _READ_PIECE:
-                    batches.append((shard, batch))
-                    batch, size = [], 0
-            if batch:
-                batches.append((shard, batch))
-        cancelled = report.cancelled if report else None
-        pool = ThreadPoolExecutor(_READ_THREADS)
-        try:
-            futures = [pool.submit(_read_pieces, shard, batch, cancelled) for shard, batch in batches]
-            for read in as_completed(futures):
-                check_cancelled()
-                size = read.result()
-                if report:
-                    report.read(size)
-        finally:
-            pool.shutdown(cancel_futures=True)  # a failed read skips the queued rest of the model
+                buffers.append((base + start, memoryview(data.numpy())))
+            files.append((shard, buffers))
+        _read_all(files)
     else:
         for shard in shards:  # no progress: mmap reads the data only when a later step touches it
             check_cancelled()
@@ -262,7 +341,7 @@ def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str
 
 def load_qwen_image_vae(path: Path, dtype: torch.dtype, label: str) -> AutoencoderKLQwenImage:
     """Load a Qwen-Image VAE; RGBA variants (4 image channels) decode into RGBA images."""
-    sd = adapt_qwen_image_vae_state_dict(load_safetensors(path))
+    sd = adapt_qwen_image_vae_state_dict(load_weights(path))
     channels = vae_image_channels(sd)["out_channels"]
     return instantiate_and_load(lambda: AutoencoderKLQwenImage(input_channels=channels), sd, dtype, label)
 

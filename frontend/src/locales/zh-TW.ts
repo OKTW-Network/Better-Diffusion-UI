@@ -57,7 +57,7 @@ const zhTW: Locale = {
   nChanged: '已變更 {{n}} 項',
   modelArchitecture: '模型架構',
   refreshModels: '重新整理模型資料夾',
-  selectSafetensors: '選擇 .safetensors…',
+  selectModel: '選擇模型…',
   builtInNone: '內建／無',
   local: '本機',
   autoDownload: '自動下載',

@@ -189,7 +189,7 @@ class Krea2Runner:
 
 def load(spec: loading.LoadSpec) -> Krea2Runner:
     """Load Krea 2 (Raw or Turbo, same architecture) component safetensors into a Krea2Runner."""
-    raw_sd = loading.load_safetensors(spec.paths["diffusion_model"])
+    raw_sd = loading.load_weights(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer = loading.instantiate_and_load(
         Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), spec.dtype, "Krea 2 Transformer"
@@ -200,7 +200,7 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
     text_encoder = loading.instantiate_and_load(
         lambda: Qwen3VLTextModel(Qwen3VLTextConfig(**_TEXT_ENCODER_CONFIG)),
         lambda m: loading.adapt_llm_text_encoder_state_dict(
-            loading.load_safetensors(spec.paths["text_encoder"]), set(m.state_dict())
+            loading.load_weights(spec.paths["text_encoder"]), set(m.state_dict())
         ),
         spec.dtype,
         "Krea 2 Qwen3-VL Text Encoder",

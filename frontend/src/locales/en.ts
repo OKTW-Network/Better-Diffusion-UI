@@ -56,7 +56,7 @@ const en = {
   nChanged: '{{n}} changed',
   modelArchitecture: 'Model Architecture',
   refreshModels: 'Refresh model folders',
-  selectSafetensors: 'Select .safetensors…',
+  selectModel: 'Select a model…',
   builtInNone: 'Built-in / None',
   local: 'Local',
   autoDownload: 'Auto-download',

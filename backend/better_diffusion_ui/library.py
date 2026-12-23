@@ -73,7 +73,7 @@ def resolve(folder: str, name: str) -> Path:
     target = models.model_path(folder, clean)
     weights = models.follow(target)
     # sidecars, covers, tokenizer files and download parts share the folder but are no models
-    if clean.startswith(".") or (weights.is_file() and not clean.lower().endswith(".safetensors")):
+    if clean.startswith(".") or (weights.is_file() and not models.is_weight_file(folder, clean)):
         raise ValueError(f"not a model: {name}")
     if not models.component_ready(weights):
         raise FileNotFoundError(f"model not found in {folder}: {name}")

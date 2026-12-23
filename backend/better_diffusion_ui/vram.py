@@ -1,4 +1,4 @@
-"""Peak VRAM and offloaded RAM a generation needs, from safetensors headers and the architecture, before anything is loaded.
+"""Peak VRAM and offloaded RAM a generation needs, from the weight files' headers and the architecture, before anything is loaded.
 
 Counts the tensors alive at once, so it is the same for every GPU vendor; driver, allocator and kernel workspace
 overhead come on top. Pure Python: the server process must not import torch.
@@ -18,12 +18,13 @@ from typing import Any
 import psutil
 from pydantic import BaseModel, Field
 
-from . import models, schemas, settings
+from . import gguf_header, models, schemas, settings
 from .architectures import find_default_source
 from .schemas import ModuleWeights, Size
 
 _FLOAT = ("F64", "F32", "F16", "BF16")
 _FP8 = ("F8_E4M3", "F8_E5M2")
+_GGUF = "GGUF"  # stands in for every quantized GGUF type
 _MAX_HEADER = 100_000_000  # the format's own limit
 # The innermost repeated block of a tensor name: what streaming and sequential offload move at once
 _BLOCK_RE = re.compile(
@@ -127,7 +128,7 @@ def _keeps_fp8(arch: str, module: str, key: str, header: dict[str, Any], quantiz
 
 
 def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[str, ModuleWeights]:
-    """Sizes of each module in a component, from the safetensors header of every shard."""
+    """Sizes of each module in a component, from the header of every shard."""
     tensors: dict[str, Any] = {}
     quantized: set[str] = set()
     for header in headers:
@@ -136,6 +137,7 @@ def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[s
             quantized.update(json.loads(raw)["layers"])
     layers: dict[str, dict[str | None, dict[str, list[int]]]] = defaultdict(lambda: defaultdict(dict))
     quant_layer: dict[str, int] = defaultdict(int)
+    gguf_layer: dict[str, int] = defaultdict(int)
     for key, info in tensors.items():
         if (module := _module(arch, slot, key)) is None:
             continue
@@ -144,6 +146,8 @@ def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[s
         dense = dtype in _FLOAT or (dtype in _FP8 and not _keeps_fp8(arch, module, key, tensors, quantized))
         if not dense and len(info["shape"]) == 2 and dtype in ("I8", *_FP8):
             quant_layer[module] = max(quant_layer[module], numel)
+        if dtype == _GGUF:
+            gguf_layer[module] = max(gguf_layer[module], numel)
         block = m.group() if (m := _BLOCK_RE.match(key)) else None
         size = layers[module][block].setdefault(key.rpartition(".")[0], [0, 0])
         size[0 if dense else 1] += numel if dense else end - start
@@ -163,11 +167,25 @@ def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[s
             block=largest(totals.values()),
             leaf=largest(Size(*size) for sizes in blocks.values() for size in sizes.values()),
             quant_layer=quant_layer[module],
+            gguf_layer=gguf_layer[module],
         )
     return out
 
 
+def _read_gguf_header(path: Path) -> dict[str, Any]:
+    """The tensors of a .gguf file in the layout of a safetensors header."""
+    header = {}
+    for t in gguf_header.read(path)[1]:
+        # only linear layers stay quantized; embeddings and convolutions load as dense weights
+        dense = t.kind.name in _FLOAT or len(t.shape) != 2 or t.name.endswith(("embed_tokens.weight", ".embed.weight"))
+        dtype = "BF16" if dense else _GGUF
+        header[t.name] = {"dtype": dtype, "shape": t.shape, "data_offsets": (t.offset, t.offset + t.size)}
+    return header
+
+
 def _read_header(path: Path) -> dict[str, Any]:
+    if path.suffix.lower() == ".gguf":
+        return _read_gguf_header(path)
     with open(path, "rb") as f:
         size = int.from_bytes(f.read(8), "little")
         if size > _MAX_HEADER:
@@ -243,7 +261,9 @@ def estimate(p: VramRequest, s: settings.SystemSettings) -> VramEstimate:
         active = [name for name in names if name in weights]
         resident = [_resident(weights[name], s.cpu_offload, width(name)) for name in active]
         held = everything if s.cpu_offload == "off" else max(resident, default=0)
-        # A quantized layer is rebuilt in fp32 and scaled, two dense copies, unless it multiplies as INT8 / FP8
-        rebuilt = max((weights[n].quant_layer for n in active if not (n == "denoiser" and s.quant_matmul)), default=0)
-        peaks[stage] = held + activations[stage] + 8 * rebuilt
+        # A quantized layer is rebuilt in fp32 and scaled, two dense copies, unless it multiplies as INT8 / FP8; GGUF
+        # layers never do
+        rebuilt = [weights[n].quant_layer for n in active if not (n == "denoiser" and s.quant_matmul)]
+        rebuilt += [weights[n].gguf_layer for n in active]
+        peaks[stage] = held + activations[stage] + 8 * max(rebuilt, default=0)
     return VramEstimate(**peaks, ram=ram, ram_total=psutil.virtual_memory().total)

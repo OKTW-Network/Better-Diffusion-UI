@@ -77,6 +77,7 @@ class ModuleWeights(NamedTuple):
     block: Size  # the largest block
     leaf: Size  # the largest layer
     quant_layer: int = 0  # values in the largest INT8 / FP8 layer
+    gguf_layer: int = 0  # values in the largest GGUF layer
 
 
 @dataclass(frozen=True)

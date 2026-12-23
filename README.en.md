@@ -113,7 +113,8 @@ All personal data lives under `data/` (override with the `BETTER_DIFFUSION_UI_DA
   The text encoder and VAE auto-download on first generation. Select the architecture matching your weights: Raw or Turbo (Turbo defaults to 8 steps, CFG 1, and no negative prompt).
 - **Models & Civitai**: The **Models** page in the sidebar lets you browse local models, set covers and trigger words, and auto-fill them from Civitai. Click **Civitai** to search (or paste a model URL) and download in one click; some models require adding an API key created in your Civitai account settings.
 - **LoRAs**: Supports common kohya, ComfyUI, and diffusers formats. Place them in the architecture's `lora/` folder to adjust strength from the generation screen. Once you settle on strengths for batch generation, enable **Fuse LoRA** in the **System** tab to eliminate per-step overhead.
-- **Quantized models (lower memory)**: Supports common ComfyUI and Unsloth FP8 / INT8 / W4A8 `.safetensors` weights—place them in the matching component folder for automatic detection (**GGUF is not supported**). Enable **Faster Quantized Models** in the **System** tab (W4A4 and FP8 models, and all models on Intel GPUs, also require `torch.compile`) for speed close to or faster than unquantized weights.
+- **Quantized models (lower memory)**: Supports common ComfyUI and Unsloth FP8 / INT8 / W4A8 `.safetensors` weights—place them in the matching component folder for automatic detection. Enable **Faster Quantized Models** in the **System** tab (W4A4 and FP8 models, and all models on Intel GPUs, also require `torch.compile`) for speed close to or faster than unquantized weights.
+- **GGUF**: Diffusion models and text encoders can be `.gguf` files (Q2_K to Q8_0, IQ4). Place them in the matching component folder; they suit GPUs with less VRAM. For SDXL only the UNet can be a GGUF; select the split architecture. Turn on `torch.compile` for speed close to unquantized weights.
 
 ---
 

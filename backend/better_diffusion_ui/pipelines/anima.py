@@ -342,7 +342,7 @@ class AnimaRunner:
 
 def load(spec: loading.LoadSpec) -> AnimaRunner:
     """Load Anima component safetensors into an AnimaRunner."""
-    raw_sd = loading.load_safetensors(spec.paths["diffusion_model"])
+    raw_sd = loading.load_weights(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
     transformer_sd, conditioner_sd = split_diffusion_state_dict(raw_sd)
     del raw_sd
@@ -377,7 +377,7 @@ def build_pipe(
     """Load the shared Anima components around a transformer and text conditioner, then apply LoRAs and offload."""
     text_encoder = loading.instantiate_and_load(
         lambda: Qwen3Model(Qwen3Config(**_TEXT_ENCODER_CONFIG)),
-        adapt_qwen3_state_dict(loading.load_safetensors(spec.paths["text_encoder"])),
+        adapt_qwen3_state_dict(loading.load_weights(spec.paths["text_encoder"])),
         spec.dtype,
         "Anima Qwen3 Text Encoder",
     )
