@@ -1,21 +1,24 @@
 import { useMemo, useState } from 'react'
-import type { ArchitectureInfo, GenerateParams, ModelEntry, ModelsCatalog } from '@/api/client'
+import type { ArchitectureInfo, GenerateParams, ModelEntry, ModelsCatalog, Profile } from '@/api/client'
 import type { InspectedParams } from '@/components/ParamsInspectorPanel'
 import {
   archDefaults,
   clampDimension,
-  defaultComponentForSlot,
+  cleanComponents,
   matchHistorySampler,
   MAX_CFG,
   MAX_STEPS,
   pickSamplingOptions,
   removeDeletedModel,
   resolveAspectRatio,
+  resolveEffectiveComponents,
   resolveSamplerForArch,
   resolveScheduleForArch,
   setModelComponent,
+  switchArchitecture,
   type GenerationSettings,
 } from '@/lib/generation'
+import { applyProfileToGeneration, type ProfileFieldKey } from '@/lib/profiles'
 import type { SessionState } from '@/lib/sessionState'
 
 const clampNumber = (n: number, min: number, max: number, fallback: number) =>
@@ -39,15 +42,7 @@ export function useGenerationParams(
   const activeArch = archById(genParams.architecture)
 
   const effectiveGenParams: GenerationSettings = useMemo(() => {
-    const effectiveComponents: Record<string, string> = { ...genParams.components }
-    if (catalog && activeArch) {
-      for (const slot of activeArch.slots) {
-        if (slot.required && !(slot.key in effectiveComponents)) {
-          const picked = defaultComponentForSlot(slot, catalog.files)
-          if (picked) effectiveComponents[slot.key] = picked
-        }
-      }
-    }
+    const effectiveComponents = resolveEffectiveComponents(genParams, catalog)
     const effectiveSampler = resolveSamplerForArch(genParams.sampler, activeArch, genParams.prediction)
     return {
       ...genParams,
@@ -71,17 +66,7 @@ export function useGenerationParams(
     )
 
   function changeArchitecture(arch: ArchitectureInfo) {
-    setGenParams((p) => {
-      const nextComponents: Record<string, string> = {}
-      for (const slot of arch.slots) {
-        if (slot.required) {
-          const picked = defaultComponentForSlot(slot, catalog?.files)
-          if (picked) nextComponents[slot.key] = picked
-        }
-      }
-      const loras = arch.lora_folder === activeArch?.lora_folder ? p.loras : []
-      return { ...p, ...archDefaults(arch, p), components: nextComponents, loras }
-    })
+    setGenParams((p) => switchArchitecture(p, arch, activeArch, catalog))
   }
 
   function applyFields(patch: Partial<GenerateParams>) {
@@ -143,6 +128,20 @@ export function useGenerationParams(
     if (m.negative_prompt.trim()) setShowNegative(true)
   }
 
+  function applyProfile(profile: Pick<Profile, 'generation'>, selected: ReadonlySet<ProfileFieldKey>) {
+    const next = applyProfileToGeneration(
+      { genParams, prompt, negativePrompt, lockedRatio, showNegative },
+      profile,
+      selected,
+      catalog,
+    )
+    setGenParams(next.genParams)
+    setPrompt(next.prompt)
+    setNegativePrompt(next.negativePrompt)
+    setLockedRatio(next.lockedRatio)
+    setShowNegative(next.showNegative)
+  }
+
   /** Add a library model: a LoRA, or a component whose default prompt fills an empty prompt. */
   function applyLibraryModel(e: ModelEntry, arch: ArchitectureInfo) {
     if (arch.id !== genParams.architecture) changeArchitecture(arch)
@@ -173,10 +172,7 @@ export function useGenerationParams(
 
   /** Clamp the settings into the backend's limits, keep the result as the edited state, and return it. */
   function commitForSubmit(tidiedPrompt: string, tidiedNegative: string): GenerateParams {
-    const components: Record<string, string> = {}
-    for (const [k, v] of Object.entries(effectiveGenParams.components ?? {})) {
-      if (v.trim()) components[k] = v.trim()
-    }
+    const components = cleanComponents(effectiveGenParams.components)
     const mult = activeArch?.dimension_multiple ?? 8
     const sanitized: GenerationSettings = {
       ...effectiveGenParams,
@@ -213,6 +209,7 @@ export function useGenerationParams(
     applyModel,
     applySize,
     applyAll,
+    applyProfile,
     applyLibraryModel,
     forgetModel,
     insertIntoPrompt,

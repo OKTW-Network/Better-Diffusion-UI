@@ -9,6 +9,7 @@ import {
   IMAGES_KEY,
   LIBRARY_KEY,
   MODELS_KEY,
+  PROFILES_KEY,
   SETTINGS_KEY,
 } from '@/api/queryKeys'
 
@@ -37,7 +38,7 @@ const OFFLINE_GRACE_MS = 3000
 const BACKOFF_MS = [1000, 2000, 5000]
 const KNOWN_JOBS = 20
 // what may have changed while no stream was open
-const RESYNC_KEYS = [IMAGES_KEY, MODELS_KEY, LIBRARY_KEY, HEALTH_KEY, SETTINGS_KEY, CIVITAI_STATUS_KEY]
+const RESYNC_KEYS = [IMAGES_KEY, MODELS_KEY, LIBRARY_KEY, HEALTH_KEY, SETTINGS_KEY, PROFILES_KEY, CIVITAI_STATUS_KEY]
 
 /** Keeps one /api/events stream open while the tab is visible and applies its messages to the query cache. */
 export function useServerEvents(handlers: ServerEventHandlers) {

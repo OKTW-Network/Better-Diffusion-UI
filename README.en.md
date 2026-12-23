@@ -94,6 +94,7 @@ You can adjust **CPU Offload** in the **System** tab to trade speed for memory:
 All personal data lives under `data/` (override with the `BETTER_DIFFUSION_UI_DATA` environment variable):
 
 - **Generated images**: Saved to `data/outputs/` (organized by date), with generation parameters embedded in PNG metadata.
+- **Profiles**: Saved under `data/profiles/` (one `.json` file per profile). Use the **Profiles** panel in the sidebar to switch quickly, partially save or load fields, and edit profiles directly.
 - **Custom models and LoRAs**: Default models in the dropdown auto-download. To use your own `.safetensors` models (including sharded weights), place them in the matching folder below and click refresh in the UI:
 
 | Architecture | Model Folder | Component Subfolders |

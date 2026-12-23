@@ -208,7 +208,7 @@ export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
   }
 }
 
-function isPrimaryModelSlot(slotKey: string): boolean {
+export function isPrimaryModelSlot(slotKey: string): boolean {
   return slotKey === 'checkpoint' || slotKey === 'diffusion_model'
 }
 
@@ -224,7 +224,44 @@ export function setModelComponent(
   }
 }
 
-export function defaultComponentForSlot(
+export function cleanComponents(components: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(components ?? {})) {
+    const trimmed = v.trim()
+    if (trimmed) out[k] = trimmed
+  }
+  return out
+}
+
+export function resolveEffectiveComponents(
+  params: Pick<GenerationSettings, 'architecture' | 'components'>,
+  catalog: ModelsCatalog | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...params.components }
+  const arch = catalog?.architectures.find((a) => a.id === params.architecture)
+  if (catalog && arch) {
+    for (const slot of arch.slots) {
+      if (slot.required && !(slot.key in out)) {
+        const picked = defaultComponentForSlot(slot, catalog.files)
+        if (picked) out[slot.key] = picked
+      }
+    }
+  }
+  return out
+}
+
+export function switchArchitecture(
+  params: GenerationSettings,
+  targetArch: ArchitectureInfo,
+  prevArch: ArchitectureInfo | undefined,
+  catalog: ModelsCatalog | undefined,
+  components = resolveEffectiveComponents({ architecture: targetArch.id, components: {} }, catalog),
+): GenerationSettings {
+  const loras = targetArch.lora_folder === prevArch?.lora_folder ? (params.loras ?? []) : []
+  return { ...params, ...archDefaults(targetArch, params), components, loras }
+}
+
+function defaultComponentForSlot(
   slot: ArchitectureInfo['slots'][number],
   files: ModelsCatalog['files'] | undefined,
 ): string | undefined {

@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field, model_validator
 
@@ -14,6 +15,21 @@ from .architectures import ARCHITECTURES, SLOT_FOLDERS, find_default_source
 from .schemas import ArchitectureId, LoraRef, ModelsCatalog, SamplingOptions, Seed
 
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
+
+
+def validate_common_generation_fields(obj: Any) -> None:
+    """Normalize and validate fields shared by GenerateParams and ProfileGeneration without touching unset fields."""
+    if obj.components is not None:
+        obj.components = {k: validate_component_relpath(v) for k, v in obj.components.items() if v.strip()}
+    if obj.loras is not None:
+        for lora in obj.loras:
+            lora.file = validate_safetensors_relpath(lora.file)
+        if len({lora.file for lora in obj.loras}) != len(obj.loras):
+            raise ValueError("each LoRA can only be added once")
+    if obj.sampler is not None:
+        obj.sampler = obj.sampler.strip() or None
+    if obj.scheduler is not None:
+        obj.scheduler = obj.scheduler.strip() or None
 
 
 class GenerateParams(SamplingOptions):
@@ -34,14 +50,7 @@ class GenerateParams(SamplingOptions):
 
     @model_validator(mode="after")
     def _validate_model_selection(self):
-        self.components = {k: validate_component_relpath(v) for k, v in self.components.items() if v.strip()}
-        for lora in self.loras:
-            lora.file = validate_safetensors_relpath(lora.file)
-        if len({lora.file for lora in self.loras}) != len(self.loras):
-            raise ValueError("each LoRA can only be added once")
-
-        self.sampler = (self.sampler or "").strip() or None
-        self.scheduler = (self.scheduler or "").strip() or None
+        validate_common_generation_fields(self)
 
         arch = ARCHITECTURES[self.architecture]
         if arch.samplers:

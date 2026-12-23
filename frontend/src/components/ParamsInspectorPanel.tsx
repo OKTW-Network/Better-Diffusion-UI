@@ -231,7 +231,7 @@ export function ParamsInspectorPanel({
 
         <ParamCard
           label={t('sizeWH')}
-          applied={isApplied('size')}
+          applied={isApplied('dimensions')}
           onApply={() => onApplySize(params.width, params.height)}
         >
           <p className="text-xs font-medium tabular-nums">

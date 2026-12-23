@@ -1,4 +1,4 @@
-import { Boxes, History, X } from 'lucide-react'
+import { Bookmark, Boxes, History, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { thumbnailUrl, type ImageMeta } from '@/api/client'
@@ -7,11 +7,12 @@ import { VirtualThumbList } from '@/components/VirtualThumbList'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-export type NavSection = 'history' | 'models'
+export type NavSection = 'history' | 'models' | 'profiles'
 
 const SECTIONS = [
   { id: 'history', icon: History, label: 'history' },
   { id: 'models', icon: Boxes, label: 'modelManager' },
+  { id: 'profiles', icon: Bookmark, label: 'profiles' },
 ] as const
 
 const LOADING_SLOTS = [0, 1, 2, 3]
@@ -25,6 +26,7 @@ interface NavSidebarProps {
   onSelect: (id: string) => void
   onDelete: (id: string) => void
   models: ReactNode
+  profiles: ReactNode
   onClose?: () => void
   className?: string
 }
@@ -38,6 +40,7 @@ export function NavSidebar({
   onSelect,
   onDelete,
   models,
+  profiles,
   onClose,
   className,
 }: NavSidebarProps) {
@@ -47,6 +50,8 @@ export function NavSidebar({
   let content: ReactNode = null
   if (section === 'models') {
     content = models
+  } else if (section === 'profiles') {
+    content = profiles
   } else if (section === 'history') {
     if (isLoading && images.length === 0) {
       content = (

@@ -1,0 +1,721 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { ArchitectureInfo, ModelsCatalog, Profile, SystemSettings } from '../src/api/client.ts'
+import { type GenerationSettings } from '../src/lib/generation.ts'
+import {
+  applyProfileToGeneration,
+  applyProfileToSystem,
+  captureProfilePayload,
+  computeProfileDiff,
+  draftArchIsKnown,
+  groupCheckState,
+  mergeProfileDraft,
+  missingFilesForField,
+  savedFieldsOf,
+  toggleGroupSelection,
+  type ProfileFieldKey,
+} from '../src/lib/profiles.ts'
+
+const SDXL: ArchitectureInfo = {
+  id: 'sdxl',
+  label: 'SDXL',
+  folder: 'sdxl',
+  lora_folder: 'sdxl/lora',
+  default_steps: 25,
+  default_cfg: 7,
+  dimension_multiple: 8,
+  slots: [
+    { key: 'checkpoint', label: 'Checkpoint', folder: 'sdxl/checkpoint', required: true, default_files: [] },
+    { key: 'vae', label: 'VAE', folder: 'sdxl/vae', required: false, default_files: ['sdxl-vae.safetensors'] },
+  ],
+  samplers: ['Euler a', 'DPM++ 2M', 'DPM2'],
+  default_sampler: 'Euler a',
+  schedulers: {
+    'Euler a': ['Automatic', 'Karras'],
+    'DPM++ 2M': ['Automatic', 'Karras'],
+    DPM2: ['Automatic', 'Karras'],
+  },
+  defaults: { clip_skip: 2, prediction: 'auto', cfg_rescale: 0, a1111_prompt: true },
+  v_pred_unsupported_samplers: ['DPM2'],
+  v_pred_unsupported_schedules: ['Karras'],
+  negative_guides_below_one: false,
+}
+
+const ANIMA: ArchitectureInfo = {
+  id: 'anima',
+  label: 'Anima',
+  folder: 'anima',
+  lora_folder: 'anima/lora',
+  default_steps: 30,
+  default_cfg: 4,
+  dimension_multiple: 16,
+  slots: [
+    { key: 'diffusion_model', label: 'Diffusion', folder: 'anima/transformer', required: true, default_files: [] },
+  ],
+  samplers: ['Euler'],
+  default_sampler: 'Euler',
+  schedulers: { Euler: ['Simple'] },
+  defaults: { shift: 3, a1111_prompt: true, skip_layers: [], slg_layers: [], slg_scale: 0, skip_layer_start: 0, skip_layer_stop: 1 },
+  v_pred_unsupported_samplers: [],
+  v_pred_unsupported_schedules: [],
+  dit_layers: 28,
+  negative_guides_below_one: false,
+}
+
+const MOSS: ArchitectureInfo = {
+  id: 'moss',
+  label: 'MOSS-Image',
+  folder: 'moss',
+  lora_folder: 'moss/lora',
+  default_steps: 25,
+  default_cfg: 3.5,
+  dimension_multiple: 16,
+  slots: [
+    { key: 'diffusion_model', label: 'Diffusion', folder: 'moss/transformer', required: true, default_files: [] },
+  ],
+  samplers: ['Euler', 'UniPC'],
+  default_sampler: 'Euler',
+  schedulers: {
+    Euler: ['Automatic', 'Simple'],
+    UniPC: ['Simple', 'Automatic'],
+  },
+  defaults: { shift: 3, a1111_prompt: true },
+  v_pred_unsupported_samplers: [],
+  v_pred_unsupported_schedules: [],
+  negative_guides_below_one: false,
+}
+
+const CATALOG: ModelsCatalog = {
+  models_dir: '/models',
+  architectures: [SDXL, ANIMA, MOSS],
+  files: {
+    'sdxl/checkpoint': ['base.safetensors'],
+    'sdxl/vae': [],
+    'sdxl/lora': ['detail.safetensors'],
+    'anima/transformer': ['anima.safetensors'],
+    'anima/lora': [],
+    'moss/transformer': ['moss.safetensors'],
+    'moss/lora': [],
+  },
+}
+
+const BASE_GEN: GenerationSettings = {
+  architecture: 'sdxl',
+  components: { checkpoint: 'base.safetensors' },
+  loras: [{ file: 'detail.safetensors', weight: 0.8 }],
+  width: 1024,
+  height: 1024,
+  steps: 25,
+  cfg: 7,
+  sampler: 'Euler a',
+  scheduler: 'Automatic',
+  seed: '12345',
+  clip_skip: 2,
+  prediction: 'auto',
+  cfg_rescale: 0,
+  a1111_prompt: true,
+}
+
+const BASE_SYS: SystemSettings = {
+  device_index: 0,
+  compute_dtype: 'auto',
+  vae_dtype: 'auto',
+  cpu_offload: 'model',
+  vae_tiling: true,
+  vae_tile_size: 512,
+  torch_compile: false,
+  quant_matmul: false,
+  lora_fuse: false,
+  tunable_op: false,
+  fast_safetensors: true,
+  cpu_rng: true,
+}
+
+describe('profile group tri-state selection', () => {
+  it('computes checked, unchecked, and indeterminate states and toggles groups', () => {
+    const sel = new Set<ProfileFieldKey>([
+      'base_model',
+      'clip_skip',
+      'loras',
+      'dimensions',
+      'sampler',
+      'steps',
+      'cfg',
+    ])
+    const available = new Set<ProfileFieldKey>([...sel, 'seed', 'cpu_offload'])
+    assert.equal(groupCheckState('sampling', sel, available), 'indeterminate')
+    assert.equal(groupCheckState('dimensions', sel, available), 'checked')
+    assert.equal(groupCheckState('system', sel, available), 'unchecked')
+
+    const toggled = toggleGroupSelection('sampling', sel, available)
+    assert.equal(toggled.has('seed'), true)
+    assert.equal(groupCheckState('sampling', toggled, available), 'checked')
+    const cleared = toggleGroupSelection('sampling', toggled, available)
+    assert.equal(groupCheckState('sampling', cleared, available), 'unchecked')
+  })
+})
+
+describe('captureProfilePayload', () => {
+  it('omits unchecked fields, preserves explicit nulls, and drops unsupported arch options', () => {
+    const gen: GenerationSettings = { ...BASE_GEN, seed: null, shift: 3 }
+    const sys: SystemSettings = { ...BASE_SYS, device_index: null }
+    const payload = captureProfilePayload(
+      new Set<ProfileFieldKey>(['base_model', 'seed', 'shift', 'device_index', 'vae_tiling']),
+      gen,
+      'ignored prompt',
+      'ignored neg',
+      sys,
+      SDXL,
+    )
+    assert.deepEqual(payload.generation, {
+      architecture: 'sdxl',
+      components: { checkpoint: 'base.safetensors' },
+      seed: null,
+    })
+    assert.deepEqual(payload.system, {
+      device_index: null,
+      vae_tiling: true,
+      vae_tile_size: 512,
+    })
+    assert.equal('prompt' in payload.generation, false)
+    assert.equal('shift' in payload.generation, false)
+  })
+
+  it('preserves omitted sub-keys of hand-written partial profiles unless edited', () => {
+    const partial: Pick<Profile, 'generation' | 'system'> = {
+      generation: { width: 832 },
+      system: {},
+    }
+    const kept = captureProfilePayload(
+      savedFieldsOf(partial),
+      { ...BASE_GEN, width: 832, height: 1216 },
+      'p',
+      '',
+      BASE_SYS,
+      SDXL,
+      { preserveOmittedFrom: partial, editedKeys: new Set() },
+    )
+    assert.deepEqual(kept.generation, { width: 832 })
+
+    const updated = captureProfilePayload(
+      savedFieldsOf(partial),
+      { ...BASE_GEN, width: 832, height: 1216 },
+      'p',
+      '',
+      BASE_SYS,
+      SDXL,
+      { preserveOmittedFrom: partial, editedKeys: new Set(['height']) },
+    )
+    assert.deepEqual(updated.generation, { width: 832, height: 1216 })
+  })
+})
+
+describe('applyProfileToGeneration and applyProfileToSystem', () => {
+  it('cross-arch model-only resets sampling and clears incompatible LoRAs', () => {
+    const profile: Pick<Profile, 'generation'> = {
+      generation: {
+        architecture: 'anima',
+        components: { diffusion_model: 'anima.safetensors' },
+      },
+    }
+    const next = applyProfileToGeneration(
+      { genParams: { ...BASE_GEN, width: 1000 }, prompt: 'keep', negativePrompt: 'neg', lockedRatio: null, showNegative: false },
+      profile,
+      new Set<ProfileFieldKey>(['base_model']),
+      CATALOG,
+    )
+    assert.equal(next.genParams.architecture, 'anima')
+    assert.deepEqual(next.genParams.components, { diffusion_model: 'anima.safetensors' })
+    assert.deepEqual(next.genParams.loras, [])
+    assert.equal(next.genParams.steps, ANIMA.default_steps)
+    assert.equal(next.genParams.cfg, ANIMA.default_cfg)
+    assert.equal(next.genParams.sampler, 'Euler')
+    assert.equal(next.genParams.scheduler, null)
+    assert.equal(next.genParams.width % 16, 0)
+    assert.equal(next.prompt, 'keep')
+  })
+
+  it('cross-arch model + sampling keeps profile sampling over arch defaults', () => {
+    const profile: Pick<Profile, 'generation'> = {
+      generation: {
+        architecture: 'anima',
+        components: { diffusion_model: 'anima.safetensors' },
+        steps: 42,
+        cfg: 5.5,
+      },
+    }
+    const next = applyProfileToGeneration(
+      { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      profile,
+      new Set<ProfileFieldKey>(['base_model', 'steps', 'cfg']),
+      CATALOG,
+    )
+    assert.equal(next.genParams.steps, 42)
+    assert.equal(next.genParams.cfg, 5.5)
+  })
+
+  it('applies partial dimensions (width only) clamped to arch multiple', () => {
+    const next = applyProfileToGeneration(
+      { genParams: { ...BASE_GEN, width: 1024, height: 768 }, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { width: 830 } },
+      new Set<ProfileFieldKey>(['dimensions']),
+      CATALOG,
+    )
+    assert.equal(next.genParams.width, 832)
+    assert.equal(next.genParams.height, 768)
+  })
+
+  it('replaces LoRA list (including empty clearing) and respects explicit null vs omitted seed', () => {
+    const withEmptyLora = applyProfileToGeneration(
+      { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { loras: [], seed: null } },
+      new Set<ProfileFieldKey>(['loras', 'seed']),
+      CATALOG,
+    )
+    assert.deepEqual(withEmptyLora.genParams.loras, [])
+    assert.equal(withEmptyLora.genParams.seed, null)
+
+    const withoutSeed = applyProfileToGeneration(
+      { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { steps: 30 } },
+      new Set<ProfileFieldKey>(['steps', 'seed']),
+      CATALOG,
+    )
+    assert.equal(withoutSeed.genParams.steps, 30)
+    assert.equal(withoutSeed.genParams.seed, '12345')
+  })
+
+  it('patches only selected system fields and returns null when none apply or match', () => {
+    assert.equal(
+      applyProfileToSystem(BASE_SYS, { system: { cpu_offload: 'streaming' } }, new Set(['steps'])),
+      null,
+    )
+    assert.equal(
+      applyProfileToSystem(BASE_SYS, { system: { cpu_offload: BASE_SYS.cpu_offload } }, new Set(['cpu_offload'])),
+      null,
+    )
+    const next = applyProfileToSystem(
+      BASE_SYS,
+      { system: { cpu_offload: 'streaming', device_index: null } },
+      new Set(['cpu_offload', 'device_index']),
+    )
+    assert.equal(next?.cpu_offload, 'streaming')
+    assert.equal(next?.device_index, null)
+    assert.equal(next?.vae_tiling, BASE_SYS.vae_tiling)
+  })
+
+  it('preserves prediction on same-arch base_model unless primary component changes', () => {
+    const withVPred: GenerationSettings = { ...BASE_GEN, prediction: 'v_prediction' }
+    const samePrimary = applyProfileToGeneration(
+      { genParams: withVPred, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { architecture: 'sdxl', components: { checkpoint: 'base.safetensors', vae: 'sdxl-vae.safetensors' } } },
+      new Set<ProfileFieldKey>(['base_model']),
+      CATALOG,
+    )
+    assert.equal(samePrimary.genParams.prediction, 'v_prediction')
+    assert.equal(samePrimary.genParams.components.vae, 'sdxl-vae.safetensors')
+
+    const diffPrimary = applyProfileToGeneration(
+      { genParams: withVPred, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { architecture: 'sdxl', components: { checkpoint: 'other.safetensors' } } },
+      new Set<ProfileFieldKey>(['base_model']),
+      CATALOG,
+    )
+    assert.equal(diffPrimary.genParams.prediction, null)
+  })
+
+  it('applies scheduler-only profiles without requiring sampler', () => {
+    const next = applyProfileToGeneration(
+      { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { scheduler: 'Karras' } },
+      new Set<ProfileFieldKey>(['sampler']),
+      CATALOG,
+    )
+    assert.equal(next.genParams.sampler, 'Euler a')
+    assert.equal(next.genParams.scheduler, 'Karras')
+  })
+
+  it('does not leak workspace prediction or LoRAs into mergeProfileDraft for profiles with base_model', () => {
+    const vPredWorkspace: GenerationSettings = { ...BASE_GEN, prediction: 'v_prediction' }
+    const sdxlProfile: Pick<Profile, 'generation' | 'system'> = {
+      generation: {
+        architecture: 'sdxl',
+        components: { checkpoint: 'base.safetensors' },
+        sampler: 'DPM2',
+        scheduler: 'Karras',
+      },
+      system: {},
+    }
+    const sdxlDraft = mergeProfileDraft(sdxlProfile, vPredWorkspace, BASE_SYS, CATALOG)
+    assert.equal(sdxlDraft.gen.prediction, null)
+    assert.equal(sdxlDraft.gen.sampler, 'DPM2')
+    assert.equal(sdxlDraft.gen.scheduler, 'Karras')
+    const recaptured = captureProfilePayload(
+      savedFieldsOf(sdxlProfile),
+      sdxlDraft.gen,
+      'p',
+      '',
+      sdxlDraft.sys,
+      SDXL,
+    )
+    assert.equal(recaptured.generation.sampler, 'DPM2')
+    assert.equal(recaptured.generation.scheduler, 'Karras')
+
+    const animaProfile: Pick<Profile, 'generation' | 'system'> = {
+      generation: {
+        architecture: 'anima',
+        components: { diffusion_model: 'anima.safetensors' },
+      },
+      system: {},
+    }
+    const animaDraft = mergeProfileDraft(animaProfile, BASE_GEN, BASE_SYS, CATALOG)
+    assert.deepEqual(animaDraft.gen.loras, [])
+  })
+
+  it('round-trips partial cross-arch profile through mergeProfileDraft and captureProfilePayload', () => {
+    const partial: Pick<Profile, 'generation' | 'system'> = {
+      generation: {
+        sampler: 'DPM2',
+        scheduler: 'Karras',
+        shift: 4.5,
+        skip_layers: [7, 8],
+        slg_layers: [10],
+        slg_scale: 2.5,
+        skip_layer_start: 0.1,
+        skip_layer_stop: 0.8,
+      },
+      system: {},
+    }
+    const draft = mergeProfileDraft(partial, BASE_GEN, BASE_SYS, CATALOG)
+    assert.equal(draft.gen.sampler, 'DPM2')
+    assert.equal(draft.gen.scheduler, 'Karras')
+    const captured = captureProfilePayload(
+      savedFieldsOf(partial),
+      draft.gen,
+      'p',
+      '',
+      draft.sys,
+      SDXL,
+      { filterByArch: false },
+    )
+    assert.deepEqual(captured.generation, partial.generation)
+  })
+
+  it('keeps the settings of a hand-written profile that names a model but no architecture', () => {
+    const profile: Pick<Profile, 'generation' | 'system'> = {
+      generation: {
+        components: { checkpoint: 'base.safetensors' },
+        sampler: 'DPM2',
+        scheduler: 'Karras',
+        clip_skip: 1,
+      },
+      system: {},
+    }
+    const saved = savedFieldsOf(profile)
+    const workspace: GenerationSettings = { ...BASE_GEN, architecture: 'anima', components: {} }
+    const draft = mergeProfileDraft(profile, workspace, BASE_SYS, CATALOG)
+    const filterByArch = draftArchIsKnown(profile, saved, false)
+    const captured = captureProfilePayload(saved, draft.gen, 'p', '', draft.sys, ANIMA, {
+      filterByArch,
+      preserveOmittedFrom: profile,
+    })
+    assert.deepEqual(captured.generation, profile.generation)
+
+    assert.equal(draftArchIsKnown(profile, saved, true), true)
+    assert.equal(draftArchIsKnown({ generation: { steps: 20 }, system: {} }, new Set(['base_model']), false), true)
+  })
+
+  it('keeps auto scheduler (null) when applying a prompt-only profile', () => {
+    const mossGen: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'moss',
+      components: { diffusion_model: 'moss.safetensors' },
+      sampler: 'UniPC',
+      scheduler: null,
+    }
+    const promptProfile: Pick<Profile, 'generation'> = { generation: { prompt: 'new prompt' } }
+    const next = applyProfileToGeneration(
+      { genParams: mossGen, prompt: 'old', negativePrompt: '', lockedRatio: null, showNegative: false },
+      promptProfile,
+      new Set<ProfileFieldKey>(['prompt']),
+      CATALOG,
+    )
+    assert.equal(next.prompt, 'new prompt')
+    assert.equal(next.genParams.sampler, 'UniPC')
+    assert.equal(next.genParams.scheduler, null)
+  })
+
+  it('clamps the untouched skip-layer bound when applying a partial start or stop', () => {
+    const animaGen: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'anima',
+      components: { diffusion_model: 'anima.safetensors' },
+      skip_layer_start: 0.1,
+      skip_layer_stop: 0.5,
+    }
+    const startOnly = applyProfileToGeneration(
+      { genParams: animaGen, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { skip_layer_start: 0.7 } },
+      new Set<ProfileFieldKey>(['skip_layers']),
+      CATALOG,
+    )
+    assert.equal(startOnly.genParams.skip_layer_start, 0.7)
+    assert.equal(startOnly.genParams.skip_layer_stop, 0.7)
+
+    const stopOnly = applyProfileToGeneration(
+      { genParams: animaGen, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { skip_layer_stop: 0.05 } },
+      new Set<ProfileFieldKey>(['skip_layers']),
+      CATALOG,
+    )
+    assert.equal(stopOnly.genParams.skip_layer_start, 0.05)
+    assert.equal(stopOnly.genParams.skip_layer_stop, 0.05)
+  })
+})
+
+function diffOf(genParams: GenerationSettings, generation: Profile['generation']) {
+  const profile = { generation, system: {} }
+  const diff = computeProfileDiff(
+    { genParams, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+    profile,
+    savedFieldsOf(profile),
+    CATALOG,
+  )
+  return { ...diff, reasons: new Map(diff.entries.map((e) => [e.field, e.reason])) }
+}
+
+describe('savedFieldsOf and computeProfileDiff', () => {
+  it('detects saved fields including grouped json keys and explicit nulls', () => {
+    const profile: Profile = {
+      id: 'p1',
+      name: 'Test',
+      notes: 'n',
+      generation: { steps: 25, seed: null, sampler: 'Euler a', scheduler: 'Karras' },
+      system: { vae_tiling: false, vae_tile_size: 256, cpu_offload: 'off' },
+    }
+    assert.deepEqual([...savedFieldsOf(profile)].toSorted(), ['cpu_offload', 'sampler', 'seed', 'steps', 'vae_tiling'])
+  })
+
+  it('diffs only changed fields, tags arch resets, flags missing files, and diffs system patch', () => {
+    const profile: Pick<Profile, 'generation' | 'system'> = {
+      generation: {
+        architecture: 'anima',
+        components: { diffusion_model: 'missing-model.safetensors' },
+        width: 1024, // unchanged
+        seed: null, // fixed '12345' -> random null
+      },
+      system: {
+        cpu_offload: 'streaming',
+      },
+    }
+    const diff = computeProfileDiff(
+      {
+        genParams:BASE_GEN,
+        prompt: 'hello',
+        negativePrompt: '',
+        system: BASE_SYS,
+      },
+      profile,
+      savedFieldsOf(profile),
+      CATALOG,
+    )
+    const byField = new Map(diff.entries.map((e) => [e.field, e]))
+    assert.equal(diff.unchangedCount, 1) // dimensions stayed 1024x1024
+    assert.equal(byField.has('dimensions'), false)
+    assert.deepEqual(byField.get('base_model')?.missingFiles, ['missing-model.safetensors'])
+    assert.equal(byField.get('seed')?.before, '12345')
+    assert.equal(byField.get('seed')?.after, null)
+    assert.equal(byField.get('steps')?.reason, 'reset')
+    assert.equal(byField.get('loras')?.reason, 'reset')
+    assert.equal(byField.get('cpu_offload')?.after, 'streaming')
+    assert.equal(diff.nextSystem?.cpu_offload, 'streaming')
+  })
+
+  it('treats omitted LoRA weight as default 1.0 in diff', () => {
+    const profile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { loras: [{ file: 'detail.safetensors' }] },
+      system: {},
+    }
+    const diff = computeProfileDiff(
+      {
+        genParams:{ ...BASE_GEN, loras: [{ file: 'detail.safetensors', weight: 1 }] },
+        prompt: 'hello',
+        negativePrompt: '',
+        system: BASE_SYS,
+      },
+      profile,
+      savedFieldsOf(profile),
+      CATALOG,
+    )
+    assert.equal(diff.entries.length, 0)
+    assert.equal(diff.unchangedCount, 1)
+  })
+
+  it('reports unsupported arch options and sampler as unsupportedFields instead of unchanged', () => {
+    const mossGen: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'moss',
+      components: { diffusion_model: 'moss.safetensors' },
+      sampler: 'UniPC',
+      scheduler: null,
+    }
+    const optsProfile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { clip_skip: 2, cfg_rescale: 0.5 },
+      system: {},
+    }
+    const optsDiff = computeProfileDiff(
+      { genParams:mossGen, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+      optsProfile,
+      savedFieldsOf(optsProfile),
+      CATALOG,
+    )
+    assert.equal(optsDiff.entries.length, 0)
+    assert.equal(optsDiff.unchangedCount, 0)
+    assert.deepEqual(optsDiff.unsupportedFields.toSorted(), ['cfg_rescale', 'clip_skip'])
+
+    const samplerProfile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { sampler: 'DPM2' },
+      system: {},
+    }
+    const applied = applyProfileToGeneration(
+      { genParams: mossGen, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      samplerProfile,
+      savedFieldsOf(samplerProfile),
+      CATALOG,
+    )
+    assert.equal(applied.genParams.sampler, 'UniPC')
+    assert.equal(applied.genParams.scheduler, null)
+
+    const samplerDiff = computeProfileDiff(
+      { genParams:mossGen, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+      samplerProfile,
+      savedFieldsOf(samplerProfile),
+      CATALOG,
+    )
+    assert.equal(samplerDiff.entries.length, 0)
+    assert.equal(samplerDiff.unchangedCount, 0)
+    assert.deepEqual(samplerDiff.unsupportedFields, ['sampler'])
+  })
+
+  it('previews a stored schedule that comes back once the prediction type allows it', () => {
+    const profile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { architecture: 'sdxl', components: { checkpoint: 'other.safetensors' } },
+      system: {},
+    }
+    const diff = computeProfileDiff(
+      {
+        genParams: { ...BASE_GEN, scheduler: 'Karras', prediction: 'v_prediction' },
+        prompt: 'p',
+        negativePrompt: '',
+        system: BASE_SYS,
+      },
+      profile,
+      savedFieldsOf(profile),
+      CATALOG,
+    )
+    const sampler = diff.entries.find((e) => e.field === 'sampler')
+    assert.deepEqual(sampler?.before, { sampler: 'Euler a', scheduler: 'Automatic' })
+    assert.deepEqual(sampler?.after, { sampler: 'Euler a', scheduler: 'Karras' })
+    assert.equal(sampler?.reason, 'reset')
+  })
+
+  it('reports unsupported fields as skipped even when their value changes', () => {
+    const toAnima = diffOf(BASE_GEN, {
+      architecture: 'anima',
+      components: { diffusion_model: 'anima.safetensors' },
+      sampler: 'DPM2',
+      clip_skip: 2,
+    })
+    assert.deepEqual(toAnima.unsupportedFields, ['clip_skip', 'sampler'])
+    assert.equal(toAnima.reasons.get('base_model'), 'profile')
+    assert.equal(toAnima.reasons.get('sampler'), 'reset')
+    assert.equal(toAnima.reasons.get('clip_skip'), 'reset')
+
+    const moss: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'moss',
+      components: { diffusion_model: 'moss.safetensors' },
+      sampler: 'UniPC',
+      scheduler: null,
+    }
+    const samplerOnly = diffOf(moss, { sampler: 'Euler', scheduler: 'Karras' })
+    assert.deepEqual(samplerOnly.unsupportedFields, ['scheduler'])
+    assert.equal(samplerOnly.reasons.get('sampler'), 'profile')
+  })
+
+  it('skips model files that fit no slot of the current architecture', () => {
+    const profile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { components: { checkpoint: 'base.safetensors' } },
+      system: {},
+    }
+    const anima: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'anima',
+      components: { diffusion_model: 'custom.safetensors' },
+    }
+    const applied = applyProfileToGeneration(
+      { genParams: anima, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      profile,
+      savedFieldsOf(profile),
+      CATALOG,
+    )
+    assert.deepEqual(applied.genParams.components, { diffusion_model: 'custom.safetensors' })
+    const diff = diffOf(anima, profile.generation)
+    assert.deepEqual(diff.unsupportedFields, ['base_model'])
+    assert.equal(diff.unchangedCount, 0)
+  })
+
+  it('looks for files in every architecture when the profile names none', () => {
+    const components = { checkpoint: 'gone.safetensors', diffusion_model: 'moss.safetensors' }
+    assert.deepEqual(missingFilesForField('base_model', undefined, components, undefined, CATALOG), [
+      'gone.safetensors',
+    ])
+    const loras = [{ file: 'detail.safetensors' }, { file: 'gone.safetensors' }]
+    assert.deepEqual(missingFilesForField('loras', undefined, undefined, loras, CATALOG), ['gone.safetensors'])
+    assert.deepEqual(missingFilesForField('loras', 'anima', undefined, loras, CATALOG), [
+      'detail.safetensors',
+      'gone.safetensors',
+    ])
+  })
+
+  it('keeps current components on architecture-only profile and applies components-only profile', () => {
+    const customGen: GenerationSettings = {
+      ...BASE_GEN,
+      components: { checkpoint: 'custom.safetensors', vae: 'sdxl-vae.safetensors' },
+      prediction: 'v_prediction',
+    }
+    const archOnly = applyProfileToGeneration(
+      { genParams: customGen, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      { generation: { architecture: 'sdxl', steps: 30 } },
+      new Set<ProfileFieldKey>(['base_model', 'steps']),
+      CATALOG,
+    )
+    assert.deepEqual(archOnly.genParams.components, customGen.components)
+    assert.equal(archOnly.genParams.prediction, 'v_prediction')
+    assert.equal(archOnly.genParams.steps, 30)
+
+    const compOnlyProfile: Pick<Profile, 'generation' | 'system'> = {
+      generation: { components: { checkpoint: 'other.safetensors' } },
+      system: {},
+    }
+    const compOnly = applyProfileToGeneration(
+      { genParams: customGen, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+      compOnlyProfile,
+      savedFieldsOf(compOnlyProfile),
+      CATALOG,
+    )
+    assert.deepEqual(compOnly.genParams.components, { checkpoint: 'other.safetensors' })
+    assert.equal(compOnly.genParams.prediction, null)
+
+    const diff = computeProfileDiff(
+      { genParams:customGen, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+      compOnlyProfile,
+      savedFieldsOf(compOnlyProfile),
+      CATALOG,
+    )
+    assert.deepEqual(
+      diff.entries.map((e) => e.field).toSorted(),
+      ['base_model', 'prediction'],
+    )
+  })
+})

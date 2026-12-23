@@ -39,6 +39,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Profiles */
+        get: operations["list_profiles_api_profiles_get"];
+        put?: never;
+        /** Create Profile */
+        post: operations["create_profile_api_profiles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace Profile */
+        put: operations["replace_profile_api_profiles__profile_id__put"];
+        post?: never;
+        /** Delete Profile */
+        delete: operations["delete_profile_api_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Profile */
+        patch: operations["patch_profile_api_profiles__profile_id__patch"];
+        trace?: never;
+    };
     "/api/gc": {
         parameters: {
             query?: never;
@@ -1095,6 +1132,171 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** Profile */
+        Profile: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Notes */
+            notes: string;
+            generation: components["schemas"]["ProfileGeneration"];
+            system: components["schemas"]["ProfileSystem"];
+        };
+        /** ProfileGeneration */
+        ProfileGeneration: {
+            /**
+             * Shift
+             * @description Flow-matching timestep shift
+             */
+            shift?: number | null;
+            /**
+             * Clip Skip
+             * @description 1 = last CLIP layer, 2 = penultimate
+             */
+            clip_skip?: number | null;
+            /**
+             * Prediction
+             * @description auto detects v-prediction from the checkpoint
+             */
+            prediction?: ("auto" | "epsilon" | "v_prediction") | null;
+            /** Cfg Rescale */
+            cfg_rescale?: number | null;
+            /**
+             * A1111 Prompt
+             * @description Parse A1111 prompt weights (text:1.2), (), [] and BREAK
+             */
+            a1111_prompt?: boolean | null;
+            /**
+             * Skip Layers
+             * @description DiT blocks skipped in the negative CFG branch
+             */
+            skip_layers?: number[] | null;
+            /**
+             * Slg Layers
+             * @description Skip Layer Guidance blocks
+             */
+            slg_layers?: number[] | null;
+            /** Slg Scale */
+            slg_scale?: number | null;
+            /**
+             * Skip Layer Start
+             * @description Fraction of steps where skipping starts
+             */
+            skip_layer_start?: number | null;
+            /**
+             * Skip Layer Stop
+             * @description Fraction of steps where skipping stops
+             */
+            skip_layer_stop?: number | null;
+            /**
+             * Architecture
+             * @enum {string}
+             */
+            architecture?: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            /** Components */
+            components?: {
+                [key: string]: string;
+            };
+            /** Loras */
+            loras?: components["schemas"]["LoraRef"][];
+            /** Prompt */
+            prompt?: string;
+            /** Negative Prompt */
+            negative_prompt?: string;
+            /** Width */
+            width?: number;
+            /** Height */
+            height?: number;
+            /** Steps */
+            steps?: number;
+            /** Cfg */
+            cfg?: number;
+            /** Sampler */
+            sampler?: string | null;
+            /**
+             * Scheduler
+             * @description Schedule type, e.g. Karras
+             */
+            scheduler?: string | null;
+            /**
+             * Seed
+             * @description random if omitted
+             */
+            seed?: string | null;
+        };
+        /** ProfilePatch */
+        ProfilePatch: {
+            generation?: components["schemas"]["ProfileGeneration"] | null;
+            system?: components["schemas"]["ProfileSystem"] | null;
+        };
+        /** ProfileSystem */
+        ProfileSystem: {
+            /**
+             * Device Index
+             * @description GPU to run on; null picks the largest discrete GPU
+             */
+            device_index?: number | null;
+            /**
+             * Compute Dtype
+             * @description diffusion model and text encoders
+             * @enum {string}
+             */
+            compute_dtype?: "auto" | "bf16" | "fp16" | "fp32";
+            /**
+             * Vae Dtype
+             * @enum {string}
+             */
+            vae_dtype?: "auto" | "bf16" | "fp16" | "fp32";
+            /**
+             * Cpu Offload
+             * @enum {string}
+             */
+            cpu_offload?: "off" | "model" | "streaming" | "sequential";
+            /** Vae Tiling */
+            vae_tiling?: boolean;
+            /**
+             * Vae Tile Size
+             * @description pixels
+             */
+            vae_tile_size?: number;
+            /** Torch Compile */
+            torch_compile?: boolean;
+            /**
+             * Quant Matmul
+             * @description INT8 / FP8 matmul for quantized layers
+             */
+            quant_matmul?: boolean;
+            /**
+             * Lora Fuse
+             * @description add LoRAs into the model weights at load: no per-step cost, but a strength change reloads
+             */
+            lora_fuse?: boolean;
+            /** Tunable Op */
+            tunable_op?: boolean;
+            /**
+             * Fast Safetensors
+             * @description load weights with parallel reads instead of mmap
+             */
+            fast_safetensors?: boolean;
+            /**
+             * Cpu Rng
+             * @description draw seeded noise on the CPU so a seed gives the same image on any GPU
+             */
+            cpu_rng?: boolean;
+        };
+        /** ProfileWrite */
+        ProfileWrite: {
+            /** Name */
+            name: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            generation?: components["schemas"]["ProfileGeneration"];
+            system?: components["schemas"]["ProfileSystem"];
+        };
         /**
          * SamplingOptions
          * @description Architecture-specific options; None means the architecture does not use it.
@@ -1362,6 +1564,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_profiles_api_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"][];
+                };
+            };
+        };
+    };
+    create_profile_api_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_profile_api_profiles__profile_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_profile_api_profiles__profile_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_profile_api_profiles__profile_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
                 };
             };
             /** @description Validation Error */

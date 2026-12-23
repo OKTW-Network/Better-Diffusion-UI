@@ -9,12 +9,13 @@ import {
   matchesSizePreset,
   removeDeletedModel,
   resolveAspectRatio,
+  resolveEffectiveComponents,
   scaleLockedDimensions,
   setModelComponent,
   sizePresetsForOrientation,
   type GenerationSettings,
 } from '../src/lib/generation.ts'
-import type { Job } from '../src/api/client.ts'
+import type { Job, ModelsCatalog } from '../src/api/client.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
   const skips = { negative_guides_below_one: false }
@@ -249,6 +250,42 @@ it('resets prediction when deleting the active or implicit-default primary model
   const deletedLora = removeDeletedModel(base, arch, 'sdxl/lora', 'style.safetensors', files)
   assert.deepEqual(deletedLora.loras, [])
   assert.equal(deletedLora.prediction, 'epsilon')
+})
+
+it('keeps an explicitly cleared required component empty while filling omitted ones', () => {
+  const catalog: ModelsCatalog = {
+    models_dir: '/models',
+    architectures: [
+      {
+        id: 'sdxl',
+        label: 'SDXL',
+        folder: 'sdxl',
+        lora_folder: 'sdxl/lora',
+        default_steps: 25,
+        default_cfg: 7,
+        dimension_multiple: 8,
+        slots: [
+          { key: 'checkpoint', label: 'Checkpoint', folder: 'sdxl/checkpoint', required: true, default_files: [] },
+        ],
+        samplers: ['Euler a'],
+        default_sampler: 'Euler a',
+        schedulers: { 'Euler a': ['Automatic'] },
+        defaults: {},
+        v_pred_unsupported_samplers: [],
+        v_pred_unsupported_schedules: [],
+        negative_guides_below_one: false,
+      },
+    ],
+    files: { 'sdxl/checkpoint': ['base.safetensors'] },
+  }
+  assert.deepEqual(
+    resolveEffectiveComponents({ architecture: 'sdxl', components: { checkpoint: '' } }, catalog),
+    { checkpoint: '' },
+  )
+  assert.deepEqual(
+    resolveEffectiveComponents({ architecture: 'sdxl', components: {} }, catalog),
+    { checkpoint: 'base.safetensors' },
+  )
 })
 
 describe('job status helpers', () => {

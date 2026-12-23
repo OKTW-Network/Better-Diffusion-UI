@@ -17,6 +17,7 @@ from . import (
     jobs,
     library,
     models,
+    profiles,
     schemas,
     settings,
     static,
@@ -38,6 +39,7 @@ _IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 async def lifespan(_: FastAPI):
     log.info("Preparing model directories: %s", models.MODELS)
     models.ensure_model_dirs()
+    profiles.ensure_profiles_dir()
     if FRONTEND_DIST.is_dir():
         log.info("Serving web UI from: %s", FRONTEND_DIST)
     log.info("System settings: %s", settings.format_settings(settings.load()))
@@ -76,6 +78,49 @@ def update_settings(body: settings.SystemSettings) -> settings.SystemSettings:
     events.post("settings", settings=saved.model_dump(mode="json"))
     events.invalidate("health")  # the GPU in use follows device_index
     return saved
+
+
+@app.get("/api/profiles", response_model=list[profiles.Profile], response_model_exclude_unset=True)
+def list_profiles() -> list[profiles.Profile]:
+    return profiles.list_profiles()
+
+
+@app.post("/api/profiles", status_code=201, response_model=profiles.Profile, response_model_exclude_unset=True)
+def create_profile(body: profiles.ProfileWrite) -> profiles.Profile:
+    created = profiles.create(body)
+    events.invalidate("profiles")
+    return created
+
+
+@app.put("/api/profiles/{profile_id}", response_model=profiles.Profile, response_model_exclude_unset=True)
+def replace_profile(profile_id: str, body: profiles.ProfileWrite) -> profiles.Profile:
+    try:
+        updated = profiles.replace(profile_id, body)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    if updated is None:
+        raise HTTPException(404, "profile not found")
+    events.invalidate("profiles")
+    return updated
+
+
+@app.patch("/api/profiles/{profile_id}", response_model=profiles.Profile, response_model_exclude_unset=True)
+def patch_profile(profile_id: str, body: profiles.ProfilePatch) -> profiles.Profile:
+    try:
+        updated = profiles.patch(profile_id, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if updated is None:
+        raise HTTPException(404, "profile not found")
+    events.invalidate("profiles")
+    return updated
+
+
+@app.delete("/api/profiles/{profile_id}", status_code=204)
+def delete_profile(profile_id: str) -> None:
+    if not profiles.delete(profile_id):
+        raise HTTPException(404, "profile not found")
+    events.invalidate("profiles")
 
 
 @app.post("/api/gc", status_code=204)

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { VramEstimate } from '@/components/VramEstimate'
 import type { GenerationSettings } from '@/lib/generation'
-import { cn } from '@/lib/utils'
+import { cn, type HighlightTarget } from '@/lib/utils'
 
 export type SettingsTab = 'generation' | 'system'
 
@@ -25,7 +25,7 @@ interface SettingsSidebarProps {
   onComponentChange: (slotKey: string, value: string) => void
   deviceInfo: HealthInfo | undefined
   serverOffline: boolean
-  highlightedField: string | null
+  highlightedField: HighlightTarget
   darkMode: boolean
   onToggleDarkMode: () => void
   activeTab: SettingsTab

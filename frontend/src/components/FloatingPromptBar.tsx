@@ -27,7 +27,7 @@ import {
 import { stageLabel } from '@/i18n'
 import { formatStageDuration } from '@/lib/generation'
 import type { PromptAssistSettings } from '@/lib/promptAssist'
-import { cn } from '@/lib/utils'
+import { cn, isFieldHighlighted, type HighlightTarget } from '@/lib/utils'
 
 export type PromptMode = 'collapsed' | 'default' | 'expanded'
 
@@ -54,7 +54,7 @@ export interface FloatingPromptBarProps {
   submitting: boolean
   cancelling: boolean
   onCancel: () => void
-  highlightField: string | null
+  highlightField: HighlightTarget
 }
 
 const isFinePointer = matchMedia('(pointer: fine)').matches
@@ -274,9 +274,8 @@ export function FloatingPromptBar({
   const negativeLabel = negativeOffReason
     ? `${t('negativePrompt')}${t('paren', { text: negativeOffReason })}`
     : t('negativePrompt')
-  const promptHighlighted = highlightField === 'prompt' || highlightField === 'all'
-  const negativeHighlighted =
-    highlightField === 'negative_prompt' || highlightField === 'all'
+  const promptHighlighted = isFieldHighlighted(highlightField, 'prompt')
+  const negativeHighlighted = isFieldHighlighted(highlightField, 'negative_prompt')
 
   return (
     <div data-prompt-bar className="pointer-events-none absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 flex flex-col items-center gap-2 desktop:inset-x-4 desktop:bottom-4">

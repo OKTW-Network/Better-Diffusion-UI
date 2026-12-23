@@ -2,6 +2,7 @@ import type { ModelEntry } from '@/api/client'
 
 export const HEALTH_KEY = ['health'] as const
 export const SETTINGS_KEY = ['settings'] as const
+export const PROFILES_KEY = ['profiles'] as const
 export const MODELS_KEY = ['models'] as const
 export const IMAGES_KEY = ['images'] as const
 export const LIBRARY_KEY = ['model-library'] as const

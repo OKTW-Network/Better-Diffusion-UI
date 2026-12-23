@@ -2,10 +2,12 @@ import { Dices } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ArchitectureInfo, SamplingOptions } from '@/api/client'
+import { useProfileFieldMode } from '@/components/settings/profileFieldContext'
 import {
   AdvancedOptions,
   GroupHeading,
   NumberSetting,
+  ProfileFieldSlot,
   SelectSetting,
 } from '@/components/settings/SettingsControls'
 import { Button } from '@/components/ui/button'
@@ -21,7 +23,7 @@ import {
   MAX_STEPS,
   type GenerationSettings,
 } from '@/lib/generation'
-import { cn, highlightClass } from '@/lib/utils'
+import { cn, highlightClass, isFieldHighlighted, type HighlightTarget } from '@/lib/utils'
 
 const SAMPLING_ADVANCED_KEYS = [
   'cfg_rescale',
@@ -90,7 +92,7 @@ interface SamplingSectionProps {
   params: GenerationSettings
   activeArch: ArchitectureInfo | undefined
   onChange: <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) => void
-  highlightedField: string | null
+  highlightedField: HighlightTarget
 }
 
 export function SamplingSection({
@@ -101,197 +103,247 @@ export function SamplingSection({
 }: SamplingSectionProps) {
   const { t } = useTranslation()
   const id = useId()
+  const profileMode = useProfileFieldMode()
   const activeSampler = params.sampler ?? activeArch?.default_sampler ?? activeArch?.samplers?.[0]
   const defaults: SamplingOptions = activeArch?.defaults ?? {}
   const option = <K extends keyof SamplingOptions>(k: K) =>
     defaults[k] == null ? null : (params[k] ?? defaults[k])
 
   const prediction = option('prediction')
-  const samplerItems = availableSamplers(activeArch, prediction)
-  const schedules = availableSchedules(activeArch, activeSampler, prediction)
+  const baseSamplers = availableSamplers(activeArch, prediction)
+  const samplerItems =
+    profileMode && params.sampler && !baseSamplers.includes(params.sampler)
+      ? [params.sampler, ...baseSamplers]
+      : baseSamplers
+  const baseSchedules = availableSchedules(activeArch, activeSampler, prediction)
+  const schedules =
+    profileMode && params.scheduler && !baseSchedules.includes(params.scheduler)
+      ? [params.scheduler, ...baseSchedules]
+      : baseSchedules
   const shift = option('shift')
   const cfgRescale = option('cfg_rescale')
   const skipLayers = option('skip_layers')
-  const slgLayers = option('slg_layers') ?? []
-  const slgScale = option('slg_scale') ?? 0
-  const skipStart = option('skip_layer_start') ?? 0
-  const skipStop = option('skip_layer_stop') ?? 1
+  const slgLayers = params.slg_layers ?? defaults.slg_layers ?? []
+  const slgScale = params.slg_scale ?? defaults.slg_scale ?? 0
+  const skipStart = params.skip_layer_start ?? defaults.skip_layer_start ?? 0
+  const skipStop = params.skip_layer_stop ?? defaults.skip_layer_stop ?? 1
   const maxLayers = activeArch?.dit_layers ?? Infinity
-  const optionsHighlighted = highlightedField === 'options' || highlightedField === 'all'
+  const optionsHighlighted =
+    (cfgRescale != null && isFieldHighlighted(highlightedField, 'options', 'cfg_rescale')) ||
+    (shift != null && isFieldHighlighted(highlightedField, 'options', 'shift')) ||
+    (skipLayers != null && isFieldHighlighted(highlightedField, 'options', 'skip_layers'))
+
+  const cfgRescaleControl = (
+    <ProfileFieldSlot field="cfg_rescale">
+      <NumberSetting
+        id={`${id}-cfg-rescale`}
+        label={t('cfgRescale')}
+        hideLabel={profileMode}
+        value={cfgRescale ?? params.cfg_rescale ?? 0}
+        min={0}
+        max={1}
+        step={0.05}
+        disabled={!profileMode && params.cfg <= 1}
+        description={params.cfg <= 1 ? t('cfgRescaleNoEffect') : t('cfgRescaleDesc')}
+        className={highlightClass(highlightedField, 'options', 'cfg_rescale')}
+        onChange={(v) => onChange('cfg_rescale', v)}
+      />
+    </ProfileFieldSlot>
+  )
+
+  const shiftControl = (
+    <ProfileFieldSlot field="shift">
+      <NumberSetting
+        id={`${id}-shift`}
+        label={t('shift')}
+        hideLabel={profileMode}
+        value={shift ?? params.shift ?? 1}
+        min={0.1}
+        max={20}
+        step={0.1}
+        sliderMax={10}
+        description={t('shiftDesc')}
+        className={highlightClass(highlightedField, 'options', 'shift')}
+        onChange={(v) => onChange('shift', v)}
+      />
+    </ProfileFieldSlot>
+  )
+
+  const skipLayersControl = (
+    <ProfileFieldSlot field="skip_layers">
+      <section className={cn('grid gap-2', highlightClass(highlightedField, 'options', 'skip_layers'))}>
+        {!profileMode && <span className="text-xs text-muted-foreground">{t('skipLayers')}</span>}
+        <LayerListInput
+          id={`${id}-skip-layers`}
+          label={!profileMode && params.cfg === 1 ? t('negBranchOff') : t('negBranch')}
+          value={skipLayers ?? params.skip_layers ?? []}
+          maxLayers={maxLayers}
+          disabled={!profileMode && params.cfg === 1}
+          onChange={(v) => onChange('skip_layers', v)}
+        />
+        <LayerListInput
+          id={`${id}-slg-layers`}
+          label={t('slgExtraPass')}
+          value={slgLayers}
+          maxLayers={maxLayers}
+          onChange={(v) => onChange('slg_layers', v)}
+        />
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              ['slg_scale', t('slgScale'), slgScale, 10],
+              ['skip_layer_start', t('start'), skipStart, skipStop],
+              ['skip_layer_stop', t('end'), skipStop, 1],
+            ] as const
+          ).map(([key, label, value, max]) => (
+            <div key={key} className="grid gap-1">
+              <Label
+                htmlFor={`${id}-${key}`}
+                className="text-[11px] text-muted-foreground"
+              >
+                {label}
+              </Label>
+              <NumberField
+                id={`${id}-${key}`}
+                min={key === 'skip_layer_stop' ? skipStart : 0}
+                max={max}
+                step={key === 'slg_scale' ? 0.5 : 0.05}
+                value={value}
+                disabled={!profileMode && key === 'slg_scale' && slgLayers.length === 0}
+                onValueChange={(v) => v !== null && onChange(key, v)}
+                onValueCommitted={(v) =>
+                  v === null && onChange(key, key === 'skip_layer_stop' ? skipStart : 0)
+                }
+                className="tabular-nums"
+              />
+            </div>
+          ))}
+        </div>
+        {!profileMode && (
+          <p className="text-[11px] text-muted-foreground">
+            {t('skipLayersHelp', {
+              range: Number.isFinite(maxLayers) ? t('paren', { text: `0–${maxLayers - 1}` }) : '',
+            })}
+          </p>
+        )}
+      </section>
+    </ProfileFieldSlot>
+  )
 
   return (
     <>
-      <GroupHeading>{t('sampling')}</GroupHeading>
-      {samplerItems.length > 0 && (
-        <SelectSetting
-          id={`${id}-sampler`}
-          label={t('sampler')}
-          value={params.sampler ?? samplerItems[0]}
-          items={samplerItems.map((s) => ({ value: s, label: s }))}
-          className={highlightClass(highlightedField, 'sampler')}
-          onValueChange={(v) => onChange('sampler', v)}
-        />
+      {!profileMode && <GroupHeading>{t('sampling')}</GroupHeading>}
+      {(samplerItems.length > 0 || schedules.length > 1) && (
+        <ProfileFieldSlot field="sampler">
+          {samplerItems.length > 0 && (
+            <SelectSetting
+              id={`${id}-sampler`}
+              label={t('sampler')}
+              value={params.sampler ?? samplerItems[0]}
+              items={samplerItems.map((s) => ({ value: s, label: s }))}
+              className={highlightClass(highlightedField, 'sampler')}
+              onValueChange={(v) => onChange('sampler', v)}
+            />
+          )}
+
+          {(schedules.length > 1 || (profileMode && params.scheduler != null)) && (
+            <SelectSetting
+              id={`${id}-scheduler`}
+              label={t('scheduleType')}
+              value={params.scheduler ?? schedules[0]}
+              items={schedules.map((s) => ({ value: s, label: s }))}
+              className={highlightClass(highlightedField, 'sampler')}
+              onValueChange={(v) => onChange('scheduler', v)}
+            />
+          )}
+        </ProfileFieldSlot>
       )}
 
-      {schedules.length > 1 && (
-        <SelectSetting
-          id={`${id}-scheduler`}
-          label={t('scheduleType')}
-          value={params.scheduler ?? schedules[0]}
-          items={schedules.map((s) => ({ value: s, label: s }))}
-          className={highlightClass(highlightedField, 'sampler')}
-          onValueChange={(v) => onChange('scheduler', v)}
+      <ProfileFieldSlot field="steps">
+        <NumberSetting
+          id={`${id}-steps`}
+          label={t('steps')}
+          hideLabel={profileMode}
+          value={params.steps}
+          min={1}
+          max={MAX_STEPS}
+          step={1}
+          sliderMax={80}
+          className={highlightClass(highlightedField, 'steps')}
+          onChange={(v) => onChange('steps', v)}
         />
-      )}
+      </ProfileFieldSlot>
 
-      <NumberSetting
-        id={`${id}-steps`}
-        label={t('steps')}
-        value={params.steps}
-        min={1}
-        max={MAX_STEPS}
-        step={1}
-        sliderMax={80}
-        className={highlightClass(highlightedField, 'steps')}
-        onChange={(v) => onChange('steps', v)}
-      />
+      <ProfileFieldSlot field="cfg">
+        <NumberSetting
+          id={`${id}-cfg`}
+          label={t('cfgScale')}
+          hideLabel={profileMode}
+          value={params.cfg}
+          min={0}
+          max={MAX_CFG}
+          step={0.5}
+          sliderMax={20}
+          className={highlightClass(highlightedField, 'cfg')}
+          onChange={(v) => onChange('cfg', v)}
+        />
+      </ProfileFieldSlot>
 
-      <NumberSetting
-        id={`${id}-cfg`}
-        label={t('cfgScale')}
-        value={params.cfg}
-        min={0}
-        max={MAX_CFG}
-        step={0.5}
-        sliderMax={20}
-        className={highlightClass(highlightedField, 'cfg')}
-        onChange={(v) => onChange('cfg', v)}
-      />
+      <ProfileFieldSlot field="seed">
+        <section className={cn('grid gap-1.5', highlightClass(highlightedField, 'seed'))}>
+          {!profileMode && (
+            <Label htmlFor={`${id}-seed`} className="text-xs text-muted-foreground">
+              {t('seed')}
+            </Label>
+          )}
+          <div className="flex items-center gap-2">
+            <Input
+              id={`${id}-seed`}
+              aria-label={profileMode ? t('seed') : undefined}
+              inputMode="numeric"
+              placeholder={t('random')}
+              value={params.seed ?? ''}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '')
+                onChange('seed', digits ? clampSeed(digits) : null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+              className="flex-1 font-mono tabular-nums"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t('random')}
+              title={t('random')}
+              onClick={() => onChange('seed', null)}
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <Dices className="size-4" />
+            </Button>
+          </div>
+        </section>
+      </ProfileFieldSlot>
 
-      <section className={cn('grid gap-0.5', highlightClass(highlightedField, 'seed'))}>
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor={`${id}-seed`} className="text-xs text-muted-foreground">
-            {t('seed')}
-          </Label>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onChange('seed', null)}
-            className="h-9 gap-1 px-2.5 text-muted-foreground hover:text-foreground"
+      {profileMode ? (
+        <>
+          {cfgRescaleControl}
+          {shiftControl}
+          {skipLayersControl}
+        </>
+      ) : (
+        SAMPLING_ADVANCED_KEYS.some((k) => defaults[k] != null) && (
+          <AdvancedOptions
+            changed={countChangedOptions(SAMPLING_ADVANCED_KEYS, params, defaults)}
+            forceOpen={optionsHighlighted}
           >
-            <Dices className="size-3" />
-            {t('random')}
-          </Button>
-        </div>
-        <Input
-          id={`${id}-seed`}
-          inputMode="numeric"
-          placeholder={t('random')}
-          value={params.seed ?? ''}
-          onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, '')
-            onChange('seed', digits ? clampSeed(digits) : null)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur()
-          }}
-          className="font-mono tabular-nums"
-        />
-      </section>
-
-      {SAMPLING_ADVANCED_KEYS.some((k) => defaults[k] != null) && (
-        <AdvancedOptions
-          changed={countChangedOptions(SAMPLING_ADVANCED_KEYS, params, defaults)}
-          forceOpen={optionsHighlighted}
-        >
-          {cfgRescale != null && (
-            <NumberSetting
-              id={`${id}-cfg-rescale`}
-              label={t('cfgRescale')}
-              value={cfgRescale}
-              min={0}
-              max={1}
-              step={0.05}
-              disabled={params.cfg <= 1}
-              description={params.cfg <= 1 ? t('cfgRescaleNoEffect') : t('cfgRescaleDesc')}
-              className={highlightClass(highlightedField, 'options')}
-              onChange={(v) => onChange('cfg_rescale', v)}
-            />
-          )}
-
-          {shift != null && (
-            <NumberSetting
-              id={`${id}-shift`}
-              label={t('shift')}
-              value={shift}
-              min={0.1}
-              max={20}
-              step={0.1}
-              sliderMax={10}
-              description={t('shiftDesc')}
-              className={highlightClass(highlightedField, 'options')}
-              onChange={(v) => onChange('shift', v)}
-            />
-          )}
-
-          {skipLayers != null && (
-            <section className={cn('grid gap-2', highlightClass(highlightedField, 'options'))}>
-              <span className="text-xs text-muted-foreground">{t('skipLayers')}</span>
-              <LayerListInput
-                id={`${id}-skip-layers`}
-                label={params.cfg === 1 ? t('negBranchOff') : t('negBranch')}
-                value={skipLayers}
-                maxLayers={maxLayers}
-                disabled={params.cfg === 1}
-                onChange={(v) => onChange('skip_layers', v)}
-              />
-              <LayerListInput
-                id={`${id}-slg-layers`}
-                label={t('slgExtraPass')}
-                value={slgLayers}
-                maxLayers={maxLayers}
-                onChange={(v) => onChange('slg_layers', v)}
-              />
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    ['slg_scale', t('slgScale'), slgScale, 10],
-                    ['skip_layer_start', t('start'), skipStart, skipStop],
-                    ['skip_layer_stop', t('end'), skipStop, 1],
-                  ] as const
-                ).map(([key, label, value, max]) => (
-                  <div key={key} className="grid gap-1">
-                    <Label
-                      htmlFor={`${id}-${key}`}
-                      className="text-[11px] text-muted-foreground"
-                    >
-                      {label}
-                    </Label>
-                    <NumberField
-                      id={`${id}-${key}`}
-                      min={key === 'skip_layer_stop' ? skipStart : 0}
-                      max={max}
-                      step={key === 'slg_scale' ? 0.5 : 0.05}
-                      value={value}
-                      disabled={key === 'slg_scale' && slgLayers.length === 0}
-                      onValueChange={(v) => v !== null && onChange(key, v)}
-                      onValueCommitted={(v) =>
-                        v === null && onChange(key, key === 'skip_layer_stop' ? skipStart : 0)
-                      }
-                      className="tabular-nums"
-                    />
-                  </div>
-                ))}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                {t('skipLayersHelp', {
-                  range: Number.isFinite(maxLayers) ? t('paren', { text: `0–${maxLayers - 1}` }) : '',
-                })}
-              </p>
-            </section>
-          )}
-        </AdvancedOptions>
+            {cfgRescale != null && cfgRescaleControl}
+            {shift != null && shiftControl}
+            {skipLayers != null && skipLayersControl}
+          </AdvancedOptions>
+        )
       )}
     </>
   )

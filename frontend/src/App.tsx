@@ -7,13 +7,17 @@ import {
   getHealth,
   getImages,
   getModels,
+  getSettings,
+  updateSettings,
   type ArchitectureInfo,
   type GenerateParams,
   type ImageMeta,
   type ModelEntry,
   type ModelsCatalog,
+  type Profile,
+  type SystemSettings,
 } from '@/api/client'
-import { HEALTH_KEY, IMAGES_KEY, MODELS_KEY } from '@/api/queryKeys'
+import { HEALTH_KEY, IMAGES_KEY, MODELS_KEY, SETTINGS_KEY } from '@/api/queryKeys'
 import type { PromptMode } from '@/components/FloatingPromptBar'
 import { GenerationStage } from '@/components/GenerationStage'
 import { NavSidebar, type NavSection } from '@/components/NavSidebar'
@@ -35,12 +39,16 @@ import { useGenerationParams } from '@/hooks/useGenerationParams'
 import { entryKey, useIdentifyAll } from '@/hooks/useModelActions'
 import { useTimedFlag } from '@/hooks/useTimedFlag'
 import { ignoresNegativePrompt, matchHistorySampler } from '@/lib/generation'
+import { FIELD_SPEC_BY_KEY, type ProfileFieldKey } from '@/lib/profiles'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
-import { stripSafetensorsExt } from '@/lib/utils'
+import { stripSafetensorsExt, type HighlightTarget } from '@/lib/utils'
 
 const ModelLibrary = lazy(() =>
   import('@/components/ModelLibrary').then((m) => ({ default: m.ModelLibrary })),
+)
+const ProfilePanel = lazy(() =>
+  import('@/components/profiles/ProfilePanel').then((m) => ({ default: m.ProfilePanel })),
 )
 
 const EMPTY_IMAGES: ImageMeta[] = []
@@ -66,7 +74,7 @@ const FIELD_LABELS = {
   prompt: 'prompt',
   negative_prompt: 'negativePrompt',
   model: 'model',
-  size: 'size',
+  dimensions: 'size',
   sampler: 'sampler',
   options: 'samplingOptions',
   steps: 'steps',
@@ -83,6 +91,7 @@ export default function App() {
   // Models keep it: files can be copied into the model folders by hand
   const catalog = useQuery({ queryKey: MODELS_KEY, queryFn: getModels })
   const images = useQuery({ queryKey: IMAGES_KEY, queryFn: getImages, staleTime: Infinity })
+  const settingsQuery = useQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings, staleTime: Infinity })
   const identifyAll = useIdentifyAll()
 
   useEffect(() => {
@@ -104,6 +113,7 @@ export default function App() {
     applyModel: editModel,
     applySize: editSize,
     applyAll: editAll,
+    applyProfile: editProfile,
     applyLibraryModel: editLibraryModel,
     forgetModel,
     insertIntoPrompt: insertPrompt,
@@ -117,9 +127,16 @@ export default function App() {
     targetArch: ArchitectureInfo
   } | null>(null)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
-  const [applied, showApplied] = useTimedFlag<{ key: string; modelKey: string | null }>(1200)
+  const [applied, showApplied] = useTimedFlag<{
+    key: string | null
+    fields: ReadonlySet<string> | null
+    modelKey: string | null
+    profileId: string | null
+  }>(1200)
   const recentlyApplied = applied?.key ?? null
+  const highlightedField: HighlightTarget = applied?.fields ?? applied?.key ?? null
   const recentlyAppliedModel = applied?.modelKey ?? null
+  const recentlyAppliedProfile = applied?.profileId ?? null
   const [darkMode, setDarkMode] = useState(() =>
     document.documentElement.classList.contains('dark'),
   )
@@ -194,6 +211,7 @@ export default function App() {
     if (!selectedHistory || pendingDeleteId !== null || pendingArchSwitch !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
+      if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]')) return
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -214,11 +232,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectedHistory, pendingDeleteId, pendingArchSwitch, mobilePanel, navigateHistory])
 
-  function triggerFeedback(key: string, options?: { modelKey?: string; toastField?: string }) {
+  function triggerFeedback(
+    key: string,
+    options?: { modelKey?: string; toastField?: string },
+  ) {
     if (key !== 'prompt' && key !== 'negative_prompt') {
       setSettingsTab('generation')
     }
-    showApplied({ key, modelKey: options?.modelKey ?? null })
+    showApplied({
+      key,
+      fields: null,
+      modelKey: options?.modelKey ?? null,
+      profileId: null,
+    })
     if ((mobilePanel === 'inspector' || mobilePanel === 'menu') && key !== 'all') {
       const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS]
       const field = options?.toastField ?? (label ? t(label) : key)
@@ -237,7 +263,7 @@ export default function App() {
 
   function applySize(width: number, height: number) {
     editSize(width, height)
-    triggerFeedback('size')
+    triggerFeedback('dimensions')
   }
 
   function applyAll(m: InspectedParams) {
@@ -247,6 +273,40 @@ export default function App() {
       setMobilePanel('none')
       setSelectedHistoryId(null)
       showMobileToast(t('allApplied'))
+    }
+  }
+
+  async function applyProfile(
+    profile: Profile,
+    selectedFields: ReadonlySet<ProfileFieldKey>,
+    nextSystem: SystemSettings | null,
+    appliedFields: ReadonlySet<ProfileFieldKey>,
+  ) {
+    if (nextSystem !== null) {
+      const prevDevice = settingsQuery.data?.device_index
+      const saved = await updateSettings(nextSystem)
+      qc.setQueryData(SETTINGS_KEY, saved)
+      if (saved.device_index !== prevDevice) {
+        void qc.invalidateQueries({ queryKey: HEALTH_KEY })
+      }
+    }
+    editProfile(profile, selectedFields)
+    const touchesSystem = nextSystem !== null
+    const touchesGenSidebar = [...appliedFields].some((f) => {
+      const spec = FIELD_SPEC_BY_KEY[f]
+      return spec.section === 'generation' && spec.group !== 'prompt'
+    })
+    if (touchesSystem && !touchesGenSidebar) setSettingsTab('system')
+    else if (touchesGenSidebar) setSettingsTab('generation')
+    showApplied({
+      key: null,
+      fields: appliedFields.size > 0 ? appliedFields : null,
+      modelKey: null,
+      profileId: profile.id,
+    })
+    if (mobilePanel === 'menu') {
+      setMobilePanel('none')
+      showMobileToast(t('profileAppliedToast', { name: profile.name }))
     }
   }
 
@@ -345,6 +405,24 @@ export default function App() {
       </Suspense>
     ) : null
 
+  const profilesNode =
+    navSection === 'profiles' ? (
+      <Suspense fallback={<Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}>
+        <ProfilePanel
+          genParams={genParams}
+          effectiveGenParams={effectiveGenParams}
+          prompt={prompt}
+          negativePrompt={negativePrompt}
+          activeArch={activeArch}
+          catalog={catalog.data}
+          systemSettings={settingsQuery.data}
+          deviceInfo={health.data}
+          appliedProfileId={recentlyAppliedProfile}
+          onApplyProfile={applyProfile}
+        />
+      </Suspense>
+    ) : null
+
   const handleRefreshModels = () => void qc.invalidateQueries({ queryKey: MODELS_KEY })
 
   const navSidebar = (
@@ -356,6 +434,7 @@ export default function App() {
       selectedId={selectedHistoryId}
       onDelete={handleDeleteImage}
       models={modelsNode}
+      profiles={profilesNode}
       onSelect={(id) => {
         setSelectedHistoryId((cur) => (cur === id ? null : id))
         setMobilePanel('none')
@@ -379,7 +458,7 @@ export default function App() {
       onComponentChange={params.setComponent}
       deviceInfo={health.data}
       serverOffline={generation.connectionStatus === 'offline'}
-      highlightedField={recentlyApplied}
+      highlightedField={highlightedField}
       darkMode={darkMode}
       onToggleDarkMode={toggleDarkMode}
       activeTab={settingsTab}
@@ -464,7 +543,7 @@ export default function App() {
           submitting: generation.submitting,
           cancelling: generation.cancelling,
           onCancel: generation.cancel,
-          highlightField: recentlyApplied,
+          highlightField: highlightedField,
         }}
       />
 

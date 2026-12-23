@@ -3,6 +3,7 @@ import { DimensionsSection } from '@/components/settings/DimensionsSection'
 import { ModelSection } from '@/components/settings/ModelSection'
 import { SamplingSection } from '@/components/settings/SamplingSection'
 import type { GenerationSettings } from '@/lib/generation'
+import type { HighlightTarget } from '@/lib/utils'
 
 interface GenerationSettingsTabProps {
   params: GenerationSettings
@@ -15,7 +16,7 @@ interface GenerationSettingsTabProps {
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
-  highlightedField: string | null
+  highlightedField: HighlightTarget
 }
 
 export function GenerationSettingsTab({

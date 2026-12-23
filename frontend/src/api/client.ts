@@ -3,6 +3,11 @@ import type { components } from './schema'
 
 export type ArchitectureInfo = components['schemas']['ArchitectureInfo']
 export type SystemSettings = components['schemas']['SystemSettings']
+export type Profile = components['schemas']['Profile']
+export type ProfileWrite = components['schemas']['ProfileWrite']
+export type ProfilePatch = components['schemas']['ProfilePatch']
+export type ProfileGeneration = components['schemas']['ProfileGeneration']
+export type ProfileSystem = components['schemas']['ProfileSystem']
 export type CpuOffloadMode = SystemSettings['cpu_offload']
 export type Precision = SystemSettings['compute_dtype']
 export type ModelsCatalog = components['schemas']['ModelsCatalog']
@@ -64,6 +69,14 @@ export const signIn = (token: string) =>
 export const getHealth = () => api<HealthInfo>('/health')
 export const getSettings = () => api<SystemSettings>('/settings')
 export const updateSettings = (s: SystemSettings) => api<SystemSettings>('/settings', jsonInit('PUT', s))
+export const getProfiles = () => api<Profile[]>('/profiles')
+export const createProfile = (body: ProfileWrite) => api<Profile>('/profiles', jsonInit('POST', body))
+export const replaceProfile = (id: string, body: ProfileWrite) =>
+  api<Profile>(`/profiles/${encodeURIComponent(id)}`, jsonInit('PUT', body))
+export const patchProfile = (id: string, body: ProfilePatch) =>
+  api<Profile>(`/profiles/${encodeURIComponent(id)}`, jsonInit('PATCH', body))
+export const deleteProfile = (id: string) =>
+  api<void>(`/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const collectGarbage = () => api<void>('/gc', { method: 'POST' })
 export const shutdownServer = () => api<void>('/server', { method: 'DELETE' })
 export const getModels = () => api<ModelsCatalog>('/models')

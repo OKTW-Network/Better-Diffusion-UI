@@ -8,18 +8,13 @@ import {
   getSettings,
   shutdownServer,
   updateSettings,
-  type CpuOffloadMode,
   type HealthInfo,
   type ModelsCatalog,
-  type Precision,
   type SystemSettings,
 } from '@/api/client'
 import { HEALTH_KEY, SETTINGS_KEY } from '@/api/queryKeys'
-import {
-  GroupHeading,
-  SelectSetting,
-  SwitchSetting,
-} from '@/components/settings/SettingsControls'
+import { GroupHeading, SelectSetting } from '@/components/settings/SettingsControls'
+import { SystemSettingsFields } from '@/components/settings/SystemSettingsFields'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,11 +26,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { NumberField } from '@/components/ui/number-field'
-import { Switch } from '@/components/ui/switch'
 import { LANGUAGES } from '@/i18n'
-import { clampDimension } from '@/lib/generation'
 import { cn } from '@/lib/utils'
 
 interface SystemSettingsTabProps {
@@ -57,18 +48,6 @@ const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   fast_safetensors: true,
   cpu_rng: true,
 }
-
-const CPU_OFFLOAD_OPTIONS = [
-  { value: 'off', label: 'offloadOff', description: 'offloadOffDesc' },
-  { value: 'model', label: 'offloadModel', description: 'offloadModelDesc' },
-  { value: 'streaming', label: 'offloadStreaming', description: 'offloadStreamingDesc' },
-  { value: 'sequential', label: 'offloadSequential', description: 'offloadSequentialDesc' },
-] as const satisfies ReadonlyArray<{ value: CpuOffloadMode; label: string; description: string }>
-
-const PRECISION_SETTINGS = [
-  { key: 'compute_dtype', label: 'computePrecision', description: 'computePrecisionDesc' },
-  { key: 'vae_dtype', label: 'vaePrecision', description: 'vaePrecisionDesc' },
-] as const
 
 export function SystemSettingsTab({
   catalog,
@@ -113,13 +92,9 @@ export function SystemSettingsTab({
   const mutationError = settingsMutation.isError ? String(settingsMutation.error) : null
   const failedField = settingsMutation.isError ? settingsMutation.variables?.field : null
   const fieldError = (field: keyof SystemSettings) => (failedField === field ? mutationError : null)
-  const vaeTilingError = fieldError('vae_tiling') ?? fieldError('vae_tile_size')
 
   const backendVersion = deviceInfo?.version
   const gpuName = deviceInfo?.gpu
-  const noTriton = deviceInfo?.triton === false
-  const torchCompile = systemSettings.torch_compile && !noTriton
-  const canQuantMatmul = torchCompile || deviceInfo?.fused_matmul !== false
   let backendLabel = '—'
   if (deviceInfo?.cuda) {
     backendLabel = `CUDA ${deviceInfo.cuda}`
@@ -128,29 +103,6 @@ export function SystemSettingsTab({
   } else if (deviceInfo?.xpu) {
     backendLabel = `XPU ${deviceInfo.xpu}`
   }
-
-  const gpuOptions = [
-    { value: 'auto', label: t('auto') },
-    ...(deviceInfo?.gpus ?? []).map((g) => ({
-      value: String(g.index),
-      label: `${g.index}: ${g.name} (${(g.memory / 2 ** 30).toFixed(0)} GB${g.integrated ? `, ${t('integrated')}` : ''})`,
-    })),
-  ]
-
-  const precisionItems: { value: Precision; label: string }[] = [
-    { value: 'auto', label: t('auto') },
-    { value: 'bf16', label: 'bf16' },
-    { value: 'fp16', label: 'fp16' },
-    { value: 'fp32', label: 'fp32' },
-  ]
-
-  const offloadItems = CPU_OFFLOAD_OPTIONS.map((opt) => ({
-    value: opt.value,
-    label: t(opt.label),
-    description: t(opt.description),
-  }))
-  const activeOffload =
-    offloadItems.find((opt) => opt.value === systemSettings.cpu_offload) ?? offloadItems[0]
 
   return (
     <>
@@ -171,153 +123,12 @@ export function SystemSettingsTab({
         onValueChange={(v) => void i18n.changeLanguage(v)}
       />
 
-      <GroupHeading>{t('device')}</GroupHeading>
-      <SelectSetting
-        id={`${id}-device`}
-        label="GPU"
-        value={
-          deviceInfo?.gpus.some((g) => g.index === systemSettings.device_index)
-            ? String(systemSettings.device_index)
-            : 'auto'
-        }
-        items={gpuOptions}
-        disabled={settingsDisabled || !deviceInfo?.gpus.length}
-        description={t('gpuAutoDesc')}
-        error={fieldError('device_index')}
-        onValueChange={(v) => saveSetting('device_index', v === 'auto' ? null : Number(v))}
-      />
-
-      {PRECISION_SETTINGS.map(({ key, label, description }) => (
-        <SelectSetting
-          key={key}
-          id={`${id}-${key}`}
-          label={t(label)}
-          value={systemSettings[key]}
-          items={precisionItems}
-          disabled={settingsDisabled}
-          description={t(description)}
-          error={fieldError(key)}
-          onValueChange={(v) => saveSetting(key, v)}
-        />
-      ))}
-
-      <GroupHeading>{t('memory')}</GroupHeading>
-      <SelectSetting
-        id={`${id}-cpu-offload`}
-        label={t('cpuOffload')}
-        value={systemSettings.cpu_offload}
-        items={offloadItems}
+      <SystemSettingsFields
+        settings={systemSettings}
+        onChange={saveSetting}
+        deviceInfo={deviceInfo}
         disabled={settingsDisabled}
-        description={activeOffload.description}
-        error={fieldError('cpu_offload')}
-        onValueChange={(v) => saveSetting('cpu_offload', v)}
-      />
-
-      <section className="grid gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor={`${id}-vae-tiling`} className="text-xs text-muted-foreground">
-            {t('vaeTiling')}
-          </Label>
-          <Switch
-            id={`${id}-vae-tiling`}
-            aria-label={t('enableVaeTiling')}
-            checked={systemSettings.vae_tiling}
-            disabled={settingsDisabled}
-            onCheckedChange={(checked) => saveSetting('vae_tiling', checked)}
-          />
-        </div>
-        <NumberField
-          id={`${id}-vae-tile-size`}
-          aria-label={t('vaeTiling')}
-          min={256}
-          max={2048}
-          step={64}
-          snapOnStep
-          value={systemSettings.vae_tile_size}
-          disabled={settingsDisabled || !systemSettings.vae_tiling}
-          onValueCommitted={(v) => {
-            const next = clampDimension(v ?? NaN, 64)
-            if (next !== systemSettings.vae_tile_size) {
-              saveSetting('vae_tile_size', next)
-            }
-          }}
-          className="tabular-nums"
-        />
-        <p className="text-[11px] text-muted-foreground">
-          {t('vaeTilingDesc')}
-        </p>
-        {vaeTilingError && (
-          <p role="alert" className="text-[11px] break-words text-destructive">
-            {vaeTilingError}
-          </p>
-        )}
-      </section>
-
-      <GroupHeading>{t('performance')}</GroupHeading>
-      <SwitchSetting
-        id={`${id}-torch-compile`}
-        label="torch.compile"
-        checked={torchCompile}
-        disabled={settingsDisabled || noTriton}
-        onCheckedChange={(checked) => saveSetting('torch_compile', checked)}
-        description={
-          <>
-            {t('torchCompileDesc')}
-            {noTriton && t('tritonUnavailable')}
-          </>
-        }
-        error={fieldError('torch_compile')}
-      />
-
-      <SwitchSetting
-        id={`${id}-quant-matmul`}
-        label={t('quantMatmul')}
-        checked={canQuantMatmul && systemSettings.quant_matmul}
-        disabled={settingsDisabled || !canQuantMatmul}
-        onCheckedChange={(checked) => saveSetting('quant_matmul', checked)}
-        description={t('quantMatmulDesc')}
-        error={fieldError('quant_matmul')}
-      />
-
-      <SwitchSetting
-        id={`${id}-lora-fuse`}
-        label={t('fuseLora')}
-        checked={systemSettings.lora_fuse}
-        disabled={settingsDisabled}
-        onCheckedChange={(checked) => saveSetting('lora_fuse', checked)}
-        description={t('fuseLoraDesc')}
-        error={fieldError('lora_fuse')}
-      />
-
-      <SwitchSetting
-        id={`${id}-tunable-op`}
-        label="TunableOp"
-        checked={systemSettings.tunable_op}
-        disabled={settingsDisabled}
-        onCheckedChange={(checked) => saveSetting('tunable_op', checked)}
-        description={t('tunableOpDesc')}
-        error={fieldError('tunable_op')}
-      />
-
-      <SwitchSetting
-        id={`${id}-fast-safetensors`}
-        label={t('fastLoading')}
-        checked={systemSettings.fast_safetensors}
-        disabled={settingsDisabled}
-        onCheckedChange={(checked) => saveSetting('fast_safetensors', checked)}
-        description={t('fastLoadingDesc')}
-        error={fieldError('fast_safetensors')}
-      />
-
-      <GroupHeading>{t('reproducibility')}</GroupHeading>
-      <SwitchSetting
-        id={`${id}-cpu-rng`}
-        label={t('cpuRandom')}
-        checked={systemSettings.cpu_rng}
-        disabled={settingsDisabled}
-        onCheckedChange={(checked) => saveSetting('cpu_rng', checked)}
-        description={t('cpuRandomDesc')}
-        error={fieldError('cpu_rng')}
+        fieldError={fieldError}
       />
 
       <GroupHeading>{t('system')}</GroupHeading>

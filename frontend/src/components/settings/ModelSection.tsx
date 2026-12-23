@@ -2,10 +2,13 @@ import { RefreshCw, X } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ArchitectureInfo, LoraRef, ModelsCatalog, SamplingOptions } from '@/api/client'
+import { getPredictionItems } from '@/components/settings/options'
+import { useProfileFieldMode } from '@/components/settings/profileFieldContext'
 import {
   AdvancedOptions,
   GroupHeading,
   NumberSetting,
+  ProfileFieldSlot,
   SelectSetting,
 } from '@/components/settings/SettingsControls'
 import { Button } from '@/components/ui/button'
@@ -32,7 +35,14 @@ import {
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { countChangedOptions, type GenerationSettings } from '@/lib/generation'
-import { cn, highlightClass, sliderFirst, stripSafetensorsExt } from '@/lib/utils'
+import {
+  cn,
+  highlightClass,
+  isFieldHighlighted,
+  sliderFirst,
+  stripSafetensorsExt,
+  type HighlightTarget,
+} from '@/lib/utils'
 
 const MODEL_ADVANCED_KEYS = ['clip_skip', 'prediction'] as const
 
@@ -44,7 +54,7 @@ function matchesSearch(item: string, query: string) {
   return terms.every((term) => hay.includes(term))
 }
 
-function LoraList({
+export function LoraList({
   id,
   loras,
   files,
@@ -56,6 +66,7 @@ function LoraList({
   onChange: (next: LoraRef[]) => void
 }) {
   const { t } = useTranslation()
+  const profileMode = useProfileFieldMode()
   const activeLoraFiles = new Set(loras.map((l) => l.file))
   const fileSet = new Set(files)
   const addable = files.filter((f) => !activeLoraFiles.has(f))
@@ -64,9 +75,14 @@ function LoraList({
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1.5">
-      <Label htmlFor={`${id}-lora-add`} className="block text-xs text-muted-foreground">
-        LoRA<span className="opacity-70">{t('optional')}</span>
-      </Label>
+      {!profileMode && (
+        <Label htmlFor={`${id}-lora-add`} className="block text-xs text-muted-foreground">
+          LoRA<span className="opacity-70">{t('optional')}</span>
+        </Label>
+      )}
+      {profileMode && loras.length === 0 && (
+        <p className="text-[11px] text-muted-foreground">{t('profileEmptyLoraNote')}</p>
+      )}
       {loras.map((lora, i) => {
         const hasFile = fileSet.has(lora.file)
         return (
@@ -147,12 +163,12 @@ interface ModelSectionProps {
   params: GenerationSettings
   activeArch: ArchitectureInfo | undefined
   catalog: ModelsCatalog | undefined
-  onRefreshModels: () => void
-  isRefreshingModels: boolean
+  onRefreshModels?: () => void
+  isRefreshingModels?: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
   onChange: <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) => void
-  highlightedField: string | null
+  highlightedField: HighlightTarget
 }
 
 export function ModelSection({
@@ -160,7 +176,7 @@ export function ModelSection({
   activeArch,
   catalog,
   onRefreshModels,
-  isRefreshingModels,
+  isRefreshingModels = false,
   onArchitectureChange,
   onComponentChange,
   onChange,
@@ -168,137 +184,173 @@ export function ModelSection({
 }: ModelSectionProps) {
   const { t } = useTranslation()
   const id = useId()
+  const profileMode = useProfileFieldMode()
   const defaults: SamplingOptions = activeArch?.defaults ?? {}
   const clipSkip = defaults.clip_skip == null ? null : (params.clip_skip ?? defaults.clip_skip)
   const prediction = defaults.prediction == null ? null : (params.prediction ?? defaults.prediction)
-  const optionsHighlighted = highlightedField === 'options' || highlightedField === 'all'
+  const optionsHighlighted =
+    (clipSkip != null && isFieldHighlighted(highlightedField, 'options', 'clip_skip')) ||
+    (prediction != null && isFieldHighlighted(highlightedField, 'options', 'prediction'))
 
   const archItems = catalog?.architectures.length
     ? catalog.architectures.map((arch) => ({ value: arch.id, label: arch.label }))
     : [{ value: params.architecture, label: params.architecture }]
 
-  const predictionOptions = [
-    { value: 'auto', label: t('predictionAuto') },
-    { value: 'epsilon', label: 'Epsilon' },
-    { value: 'v_prediction', label: 'V-Prediction' },
-  ] as const
+  const predictionOptions = getPredictionItems(t)
+
+  const clipSkipControl = (
+    <ProfileFieldSlot field="clip_skip">
+      <NumberSetting
+        id={`${id}-clip-skip`}
+        label={t('clipSkip')}
+        hideLabel={profileMode}
+        value={clipSkip ?? params.clip_skip ?? 1}
+        min={1}
+        max={12}
+        step={1}
+        sliderMax={4}
+        description={t('clipSkipDesc')}
+        className={highlightClass(highlightedField, 'options', 'clip_skip')}
+        onChange={(v) => onChange('clip_skip', v)}
+      />
+    </ProfileFieldSlot>
+  )
+
+  const predictionControl = (
+    <ProfileFieldSlot field="prediction">
+      <SelectSetting
+        id={`${id}-prediction`}
+        label={t('predictionType')}
+        hideLabel={profileMode}
+        value={prediction ?? params.prediction ?? 'auto'}
+        items={predictionOptions}
+        className={highlightClass(highlightedField, 'options', 'prediction')}
+        description={t('predictionDesc')}
+        onValueChange={(v) => onChange('prediction', v as SamplingOptions['prediction'])}
+      />
+    </ProfileFieldSlot>
+  )
 
   return (
     <>
-      <GroupHeading>{t('model')}</GroupHeading>
-      <section className={cn('grid gap-3', highlightClass(highlightedField, 'model'))}>
-        <div className="grid gap-0.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
-              {t('modelArchitecture')}
-            </Label>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              onClick={onRefreshModels}
-              disabled={isRefreshingModels}
-              title={t('refreshModels')}
-              aria-label={t('refreshModels')}
-              className="size-9 text-muted-foreground"
+      {!profileMode && <GroupHeading>{t('model')}</GroupHeading>}
+      <section className={cn('grid gap-3', highlightClass(highlightedField, 'model', 'base_model', 'loras'))}>
+        <ProfileFieldSlot field="base_model">
+          <div className="grid gap-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={`${id}-arch`} className="text-xs text-muted-foreground">
+                {t('modelArchitecture')}
+              </Label>
+              {onRefreshModels && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onRefreshModels}
+                  disabled={isRefreshingModels}
+                  title={t('refreshModels')}
+                  aria-label={t('refreshModels')}
+                  className="size-9 text-muted-foreground"
+                >
+                  <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
+                </Button>
+              )}
+            </div>
+
+            <Select
+              value={params.architecture}
+              items={archItems}
+              onValueChange={(v) => {
+                if (!v) return
+                const found = catalog?.architectures.find((a) => a.id === v)
+                if (found) onArchitectureChange(found)
+              }}
             >
-              <RefreshCw className={cn('size-3', isRefreshingModels && 'animate-spin')} />
-            </Button>
+              <SelectTrigger id={`${id}-arch`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {archItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <Select
-            value={params.architecture}
-            items={archItems}
-            onValueChange={(v) => {
-              if (!v) return
-              const found = catalog?.architectures.find((a) => a.id === v)
-              if (found) onArchitectureChange(found)
-            }}
-          >
-            <SelectTrigger id={`${id}-arch`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {archItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+          {activeArch?.slots.map((slot) => {
+            const folderFiles = catalog?.files[slot.folder] ?? []
+            const downloadable = (slot.default_files ?? []).filter((f) => !folderFiles.includes(f))
+            const selected = params.components?.[slot.key] ?? ''
+            const isMissingCustom =
+              Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
+            const labelOf = (v: string) => {
+              if (v === '') return slot.required ? t('selectSafetensors') : t('builtInNone')
+              if (isMissingCustom && v === selected) return t('missing', { file: selected })
+              return v
+            }
+            const headValues = ['', ...(isMissingCustom ? [selected] : [])]
+            const groups: SlotGroup[] = [
+              { label: t('local'), items: folderFiles },
+              { label: t('autoDownload'), items: downloadable },
+            ].filter((g) => g.items.length)
+            const slotGroups: SlotGroup[] = [{ label: null, items: headValues }, ...groups]
 
-        {activeArch?.slots.map((slot) => {
-          const folderFiles = catalog?.files[slot.folder] ?? []
-          const downloadable = (slot.default_files ?? []).filter((f) => !folderFiles.includes(f))
-          const selected = params.components?.[slot.key] ?? ''
-          const isMissingCustom =
-            Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
-          const labelOf = (v: string) => {
-            if (v === '') return slot.required ? t('selectSafetensors') : t('builtInNone')
-            if (isMissingCustom && v === selected) return t('missing', { file: selected })
-            return v
-          }
-          const headValues = ['', ...(isMissingCustom ? [selected] : [])]
-          const groups: SlotGroup[] = [
-            { label: t('local'), items: folderFiles },
-            { label: t('autoDownload'), items: downloadable },
-          ].filter((g) => g.items.length)
-          const slotGroups: SlotGroup[] = [{ label: null, items: headValues }, ...groups]
-
-          return (
-            <div key={slot.key} className="grid gap-1.5">
-              <Label
-                htmlFor={`${id}-comp-${slot.key}`}
-                className="block text-xs text-muted-foreground"
-              >
-                {slot.label}
-                {!slot.required && <span className="opacity-70">{t('optional')}</span>}
-              </Label>
-              <Combobox<string>
-                items={slotGroups}
-                value={selected}
-                autoHighlight
-                itemToStringLabel={labelOf}
-                filter={(item, query) => matchesSearch(labelOf(item), query)}
-                onValueChange={(v) => {
-                  if (v !== null && v !== selected) onComponentChange(slot.key, v)
-                }}
-              >
-                <ComboboxTrigger
-                  id={`${id}-comp-${slot.key}`}
-                  className={cn('font-mono', !selected && 'text-muted-foreground')}
-                  title={labelOf(selected)}
+            return (
+              <div key={slot.key} className="grid gap-1.5">
+                <Label
+                  htmlFor={`${id}-comp-${slot.key}`}
+                  className="block text-xs text-muted-foreground"
                 >
-                  {labelOf(selected)}
-                </ComboboxTrigger>
-                <ComboboxContent className="font-mono">
-                  <ComboboxInput placeholder={t('searchModel')} aria-label={t('searchModel')} />
-                  <ComboboxEmpty>{t('noMatchingModels')}</ComboboxEmpty>
-                  <ComboboxList>
-                    {(group: SlotGroup) => (
-                      <ComboboxGroup key={group.label ?? '__head__'} items={group.items}>
-                        {group.label && <ComboboxGroupLabel>{group.label}</ComboboxGroupLabel>}
-                        <ComboboxCollection>
-                          {(item: string) => {
-                            const label = labelOf(item)
-                            return (
-                              <ComboboxItem key={item} value={item} title={label}>
-                                {label}
-                              </ComboboxItem>
-                            )
-                          }}
-                        </ComboboxCollection>
-                      </ComboboxGroup>
-                    )}
-                  </ComboboxList>
-                </ComboboxContent>
-              </Combobox>
-            </div>
-          )
-        })}
+                  {slot.label}
+                  {!slot.required && <span className="opacity-70">{t('optional')}</span>}
+                </Label>
+                <Combobox<string>
+                  items={slotGroups}
+                  value={selected}
+                  autoHighlight
+                  itemToStringLabel={labelOf}
+                  filter={(item, query) => matchesSearch(labelOf(item), query)}
+                  onValueChange={(v) => {
+                    if (v !== null && v !== selected) onComponentChange(slot.key, v)
+                  }}
+                >
+                  <ComboboxTrigger
+                    id={`${id}-comp-${slot.key}`}
+                    className={cn('font-mono', !selected && 'text-muted-foreground')}
+                    title={labelOf(selected)}
+                  >
+                    {labelOf(selected)}
+                  </ComboboxTrigger>
+                  <ComboboxContent className="font-mono">
+                    <ComboboxInput placeholder={t('searchModel')} aria-label={t('searchModel')} />
+                    <ComboboxEmpty>{t('noMatchingModels')}</ComboboxEmpty>
+                    <ComboboxList>
+                      {(group: SlotGroup) => (
+                        <ComboboxGroup key={group.label ?? '__head__'} items={group.items}>
+                          {group.label && <ComboboxGroupLabel>{group.label}</ComboboxGroupLabel>}
+                          <ComboboxCollection>
+                            {(item: string) => {
+                              const label = labelOf(item)
+                              return (
+                                <ComboboxItem key={item} value={item} title={label}>
+                                  {label}
+                                </ComboboxItem>
+                              )
+                            }}
+                          </ComboboxCollection>
+                        </ComboboxGroup>
+                      )}
+                    </ComboboxList>
+                  </ComboboxContent>
+                </Combobox>
+              </div>
+            )
+          })}
+        </ProfileFieldSlot>
 
-        {activeArch && (
+        {activeArch && !profileMode && (
           <LoraList
             id={id}
             loras={params.loras ?? []}
@@ -308,38 +360,21 @@ export function ModelSection({
         )}
       </section>
 
-      {MODEL_ADVANCED_KEYS.some((k) => defaults[k] != null) && (
-        <AdvancedOptions
-          changed={countChangedOptions(MODEL_ADVANCED_KEYS, params, defaults)}
-          forceOpen={optionsHighlighted}
-        >
-          {clipSkip != null && (
-            <NumberSetting
-              id={`${id}-clip-skip`}
-              label={t('clipSkip')}
-              value={clipSkip}
-              min={1}
-              max={12}
-              step={1}
-              sliderMax={4}
-              description={t('clipSkipDesc')}
-              className={highlightClass(highlightedField, 'options')}
-              onChange={(v) => onChange('clip_skip', v)}
-            />
-          )}
-
-          {prediction != null && (
-            <SelectSetting
-              id={`${id}-prediction`}
-              label={t('predictionType')}
-              value={prediction}
-              items={predictionOptions}
-              className={highlightClass(highlightedField, 'options')}
-              description={t('predictionDesc')}
-              onValueChange={(v) => onChange('prediction', v as SamplingOptions['prediction'])}
-            />
-          )}
-        </AdvancedOptions>
+      {profileMode ? (
+        <>
+          {clipSkipControl}
+          {predictionControl}
+        </>
+      ) : (
+        MODEL_ADVANCED_KEYS.some((k) => defaults[k] != null) && (
+          <AdvancedOptions
+            changed={countChangedOptions(MODEL_ADVANCED_KEYS, params, defaults)}
+            forceOpen={optionsHighlighted}
+          >
+            {clipSkip != null && clipSkipControl}
+            {prediction != null && predictionControl}
+          </AdvancedOptions>
+        )
       )}
     </>
   )
