@@ -86,13 +86,19 @@ async def submit(req: DownloadRequest) -> Download:
     )
     downloads[dl.id] = dl
     _queue.put_nowait(dl)
+    log.info("Download %s queued: %s -> %s (%s, %.1f MB)", dl.id, dl.name, dl.folder, dl.model_name, dl.total / 2**20)
     return dl
 
 
 def cancel(dl: Download) -> None:
+    was_active = dl.status not in FINAL and not dl.cancel
     dl.cancel = True
     if dl.status == "queued":
         dl.status = "cancelled"
+        if was_active:
+            log.info("Download %s cancelled (was queued): %s", dl.id, dl.name)
+    elif was_active:
+        log.info("Download %s cancellation requested: %s", dl.id, dl.name)
 
 
 def shutdown() -> None:
@@ -109,14 +115,16 @@ async def worker() -> None:
         if dl.cancel:
             continue
         dl.status = "running"
+        log.info("Download %s started: %s -> %s", dl.id, dl.name, dl.folder)
         try:
             await asyncio.to_thread(_download, dl)
             dl.status = "done"
-            log.info("Downloaded %s into %s", dl.name, dl.folder)
+            log.info("Download %s completed: %s -> %s (%.1f MB)", dl.id, dl.name, dl.folder, dl.done / 2**20)
         except InterruptedError:
             dl.status = "cancelled"
+            log.info("Download %s cancelled: %s", dl.id, dl.name)
         except Exception as e:  # one failed download must not kill the worker
-            log.exception("Download of %s failed", dl.name)
+            log.exception("Download %s failed: %s", dl.id, dl.name)
             dl.error = f"{type(e).__name__}: {e}"
             dl.status = "error"
 
@@ -129,6 +137,7 @@ def _download(dl: Download) -> None:
     hasher = hashlib.sha256()
     offset = part.stat().st_size if part.is_file() else 0
     if offset:
+        log.info("Download %s resuming %s from %.1f MB", dl.id, dl.name, offset / 2**20)
         with part.open("rb") as f:
             while chunk := f.read(CHUNK):
                 hasher.update(chunk)

@@ -70,13 +70,19 @@ def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
     )
     jobs[job.id] = job
     _queue.put_nowait(job)
+    log.info("Job %s queued: %s, seed=%s", job.id, params.model_summary(), params.seed)
     return job
 
 
 def cancel(job: Job) -> None:
+    was_active = job.status not in FINAL and not job.cancel
     job.cancel = True
     if job.status == "queued":
         job.status = "cancelled"
+        if was_active:
+            log.info("Job %s cancelled (was queued)", job.id)
+    elif was_active:
+        log.info("Job %s cancellation requested", job.id)
 
 
 STATUS_LOG_INTERVAL = 10.0
@@ -205,6 +211,37 @@ async def worker() -> None:
         await _run_job(await _queue.get())
 
 
+def _log_job_start(job: Job) -> None:
+    p = job.params
+    parts = [
+        f"arch={p.architecture}",
+        f"size={p.width}x{p.height}",
+        f"steps={p.steps}",
+        f"cfg={p.cfg:g}",
+    ]
+    if p.sampler:
+        parts.append(f"sampler={p.sampler}")
+    if p.scheduler:
+        parts.append(f"scheduler={p.scheduler}")
+    parts.append(f"seed={p.seed}")
+    for name in schemas.SamplingOptions.model_fields:
+        if (val := getattr(p, name)) is not None:
+            parts.append(f"{name}={val}")
+    log.info("Job %s started: %s", job.id, ", ".join(parts))
+
+    if p.components or p.loras:
+        model_parts = []
+        if p.components:
+            model_parts.append(", ".join(f"{k}={v}" for k, v in p.components.items()))
+        if p.loras:
+            model_parts.append("loras: " + ", ".join(f"{lora.file} ({lora.weight:g})" for lora in p.loras))
+        log.info("Job %s models: %s", job.id, " | ".join(model_parts))
+
+    log.info("Job %s prompt: %r", job.id, p.prompt)
+    if p.negative_prompt:
+        log.info("Job %s negative_prompt: %r", job.id, p.negative_prompt)
+
+
 async def _run_job(job: Job) -> None:
     if job.cancel:
         job.status = "cancelled"
@@ -221,16 +258,9 @@ async def _run_job(job: Job) -> None:
     job.activity, job.activity_args = None, {}
     job.progress = None
     p = job.params
-    log.info(
-        "Job %s started: %s, %dx%d, %d steps, seed %d",
-        job.id,
-        p.model_summary(),
-        p.width,
-        p.height,
-        p.steps,
-        p.seed,
-    )
+    _log_job_start(job)
     reporter = _JobReporter(job)
+    meta: dict[str, object] = {}
     try:
         image, meta = await asyncio.to_thread(worker_process.generate, job.params, reporter)
         if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
@@ -260,4 +290,11 @@ async def _run_job(job: Job) -> None:
         job.progress = None
         job.stage_started_at = None
         job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
-        log.info("Job %s %s after %.1fs", job.id, job.status, time.perf_counter() - start)
+        details: list[str] = []
+        if job.image is not None:
+            details.append(f"image {job.image.id}")
+        for k, v in meta.items():
+            if getattr(p, k, None) != v:
+                details.append(f"{k}={v}")
+        suffix = f" ({', '.join(details)})" if details else ""
+        log.info("Job %s %s after %.1fs%s", job.id, job.status, time.perf_counter() - start, suffix)

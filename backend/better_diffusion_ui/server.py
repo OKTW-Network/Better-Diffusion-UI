@@ -40,11 +40,13 @@ async def lifespan(_: FastAPI):
     models.ensure_model_dirs()
     if FRONTEND_DIST.is_dir():
         log.info("Serving web UI from: %s", FRONTEND_DIST)
+    log.info("System settings: %s", settings.format_settings(settings.load()))
     tasks = [asyncio.create_task(t) for t in (jobs.worker(), civitai_downloads.worker(), events.broadcaster())]
     log.info("Background job worker started.")
     yield
     for task in tasks:
         task.cancel()
+    log.info("Background workers stopped.")
 
 
 app = FastAPI(title="Better Diffusion UI", version=VERSION, lifespan=lifespan)
@@ -82,6 +84,7 @@ def collect_garbage() -> None:
 
 
 def stop_work() -> None:
+    log.info("Stopping active jobs, downloads, and event streams...")
     for job in list(jobs.jobs.values()):
         jobs.cancel(job)
     civitai_downloads.shutdown()
@@ -94,6 +97,7 @@ def shutdown_server(request: Request) -> None:
     srv = getattr(request.app.state, "uvicorn_server", None)
     if srv is None:
         raise HTTPException(503, "shutdown is only available when started via better-diffusion-ui")
+    log.info("Server shutdown requested via API")
     stop_work()
     srv.should_exit = True
 
@@ -142,12 +146,21 @@ def model_header(folder: str, name: str) -> library.HeaderInfo:
 def update_model_meta(folder: str, name: str, body: library.ModelMetaUpdate) -> library.ModelEntry:
     target = _model(folder, name)
     words = [w.strip() for w in body.trigger_words if w.strip()]
-    library.update_meta(
+    updated = library.update_meta(
         target,
         trigger_words=words,
         default_prompt=body.default_prompt.strip(),
         preferred_weight=body.preferred_weight,
         notes=body.notes,
+    )
+    log.info(
+        "Updated metadata for %s/%s: trigger_words=%r, preferred_weight=%s, default_prompt=%r, notes=%r",
+        folder,
+        name,
+        updated.trigger_words,
+        updated.preferred_weight,
+        updated.default_prompt,
+        updated.notes,
     )
     return _changed_entry(folder, target)
 
@@ -158,7 +171,9 @@ def delete_model(folder: str, name: str) -> None:
     try:
         library.delete_model(target)
     except OSError as e:
+        log.warning("Failed to delete model %s/%s: %s", folder, name, e)
         raise HTTPException(409, f"cannot delete model: {e}") from e
+    log.info("Deleted model %s/%s", folder, name)
     events.invalidate("models", "model-library")
 
 
@@ -185,6 +200,8 @@ async def set_model_cover(request: Request, folder: str, name: str, image_id: st
         await asyncio.to_thread(library.save_cover, target, data)
     except (UnidentifiedImageError, DecompressionBombError, OSError, ValueError) as e:
         raise HTTPException(400, f"not a readable image: {e}") from e
+    source = f"image {image_id}" if image_id is not None else f"upload ({len(data)} bytes)"
+    log.info("Updated cover for %s/%s from %s", folder, name, source)
     return await asyncio.to_thread(_changed_entry, folder, target)
 
 
@@ -193,6 +210,7 @@ def delete_model_cover(folder: str, name: str) -> library.ModelEntry:
     target = _model(folder, name)
     library.remove_cover(target)
     library.update_meta(target, cover_nsfw=False)
+    log.info("Removed cover for %s/%s", folder, name)
     return _changed_entry(folder, target)
 
 
@@ -202,8 +220,24 @@ def identify_model(folder: str, name: str) -> civitai.IdentifyResult:
     try:
         found = civitai.identify(target)
     except civitai.CivitaiError as e:
+        log.warning("Failed to identify %s/%s on Civitai: %s", folder, name, e)
         raise HTTPException(502, str(e)) from e
     entry = _changed_entry(folder, target) if found else library.entry(folder, target)
+    if found:
+        if ref := entry.meta.civitai:
+            log.info(
+                "Identified %s/%s on Civitai: %s / %s (model=%d, version=%d)",
+                folder,
+                name,
+                ref.model_name,
+                ref.version_name,
+                ref.model_id,
+                ref.version_id,
+            )
+        else:
+            log.info("Identified %s/%s on Civitai", folder, name)
+    else:
+        log.info("Model %s/%s not found on Civitai", folder, name)
     return civitai.IdentifyResult(found=found, entry=entry)
 
 
@@ -215,8 +249,10 @@ def civitai_status() -> civitai.CivitaiStatus:
 @app.put("/api/civitai/key")
 def set_civitai_key(key: Annotated[str | None, Body(embed=True)] = None) -> civitai.CivitaiStatus:
     civitai.set_api_key(key)
+    st = civitai.status()
+    log.info("Civitai API key %s", "updated" if st.has_key else "cleared")
     events.invalidate("civitai-status")
-    return civitai.status()
+    return st
 
 
 @app.get("/api/civitai/models")
@@ -270,6 +306,7 @@ def _danbooru_tags(refresh: bool) -> tags.TagList:
     try:
         return tags.danbooru(refresh)
     except OSError as e:  # URLError and HTTPError are OSErrors
+        log.warning("Failed to fetch Danbooru tags: %s", e)
         raise HTTPException(502, f"failed to fetch Danbooru tags: {e}") from e
 
 
@@ -357,6 +394,7 @@ def get_thumbnail(image_id: str):
 def delete_image(image_id: str) -> None:
     if not store.delete(image_id):
         raise HTTPException(404, "image not found")
+    log.info("Deleted image %s", image_id)
     events.post("image_deleted", id=image_id)
 
 

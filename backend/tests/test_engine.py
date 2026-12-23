@@ -123,27 +123,42 @@ def test_auto_precision_and_bf16_warning(monkeypatch, caplog, backend, major, ru
     assert engine._dtype("bf16") == torch.bfloat16  # an explicit choice is obeyed
 
 
-def test_system_settings_persistence(tmp_path, monkeypatch):
+def test_system_settings_persistence(tmp_path, monkeypatch, caplog):
     settings_path = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", settings_path)
 
-    assert settings.load() == settings.SystemSettings(cpu_offload="model")
+    with caplog.at_level("INFO", logger=settings.log.name):
+        assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
-    wanted = settings.SystemSettings(cpu_offload="off", vae_tiling=False, vae_tile_size=256)
-    saved = settings.save(wanted)
-    assert saved == wanted
-    assert settings_path.is_file()
-    assert not list(tmp_path.glob("*.tmp"))
-    assert settings.load() == wanted
+        wanted = settings.SystemSettings(cpu_offload="off", vae_tiling=False, vae_tile_size=256)
+        saved = settings.save(wanted)
+        assert saved == wanted
+        assert settings_path.is_file()
+        assert not list(tmp_path.glob("*.tmp"))
+        assert settings.load() == wanted
+        settings.save(wanted)
 
-    settings_path.write_text("{broken json", encoding="utf-8")
-    assert settings.load() == settings.SystemSettings(cpu_offload="model")
+        settings_path.write_text("{broken json", encoding="utf-8")
+        assert settings.load() == settings.SystemSettings(cpu_offload="model")
 
-    settings_path.write_text('{"cpu_offload": "auto", "vae_tile_size": 1, "vae_tiling": false}', encoding="utf-8")
-    assert settings.load() == settings.SystemSettings(vae_tiling=False)  # only the invalid ones are reset
+        settings_path.write_text('{"cpu_offload": "auto", "vae_tile_size": 1, "vae_tiling": false}', encoding="utf-8")
+        assert settings.load() == settings.SystemSettings(vae_tiling=False)  # only the invalid ones are reset
 
-    settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
-    assert settings.load().vae_tile_size == 512  # old settings files get the new default
+        settings_path.write_text('{"cpu_offload": "model"}', encoding="utf-8")
+        assert settings.load().vae_tile_size == 512  # old settings files get the new default
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "System settings updated:" in m
+        and "cpu_offload=model->off" in m
+        and "vae_tiling=True->False" in m
+        and "vae_tile_size=512->256" in m
+        and "torch_compile=" not in m
+        for m in messages
+    )
+    assert "System settings saved (no changes)" in messages
+    assert any("Invalid" in m and "using default settings" in m for m in messages)
+    assert any("cpu_offload" in m and "vae_tile_size" in m and "Ignoring invalid setting(s)" in m for m in messages)
 
 
 def test_set_vae_tiling():
@@ -1711,6 +1726,43 @@ def test_progress_logger_throttles_within_a_phase(monkeypatch, caplog):
         "Job j1: Compiling (9 graphs)",
         "Job j1: Step 1 / 5",
     ]
+
+
+def test_job_run_logs_params_models_prompts_and_outcome(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    monkeypatch.setattr(
+        jobs.worker_process,
+        "generate",
+        lambda _p, _r: (Image.new("RGB", (8, 8)), {"prediction": "v_prediction"}),
+    )
+    params = models.GenerateParams(
+        architecture="sdxl",
+        components={"checkpoint": "model.safetensors"},
+        loras=[schemas.LoraRef(file="style.safetensors", weight=0.75)],
+        prompt="貓咪\n陽光",
+        negative_prompt="blurry",
+        width=512,
+        height=768,
+        steps=12,
+        cfg=5.5,
+        sampler="Euler",
+        scheduler="Karras",
+        seed=42,
+        clip_skip=2,
+        prediction="auto",
+    )
+    job = jobs.Job(id="jlog", params=params, total_steps=12)
+    with caplog.at_level("INFO", logger=jobs.log.name):
+        asyncio.run(jobs._run_job(job))
+
+    assert job.status == "done" and job.image is not None
+    messages = "\n".join(r.getMessage() for r in caplog.records)
+    assert "arch=sdxl, size=512x768, steps=12, cfg=5.5, sampler=Euler, scheduler=Karras, seed=42" in messages
+    assert "clip_skip=2" in messages and "prediction=auto" in messages
+    assert "checkpoint=model.safetensors | loras: style.safetensors (0.75)" in messages
+    assert "prompt: '貓咪\\n陽光'" in messages
+    assert "negative_prompt: 'blurry'" in messages
+    assert f"image {job.image.id}, prediction=v_prediction" in messages
 
 
 @pytest.mark.parametrize(("shift", "steps"), [(5.0, 150), (10.0, 100)])

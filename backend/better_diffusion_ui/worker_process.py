@@ -171,6 +171,13 @@ def device_info() -> schemas.DeviceInfo:
         _ready()
         _conn.send(("info", index))
         _infos[index] = _recv()[1]
+        log.info(
+            "Probed GPU %s: %s (triton=%s, fused_matmul=%s)",
+            index,
+            _infos[index].gpu,
+            _infos[index].triton,
+            _infos[index].fused_matmul,
+        )
         return _infos[index]
     finally:
         _lock.release()
@@ -178,11 +185,13 @@ def device_info() -> schemas.DeviceInfo:
 
 def free_memory() -> None:
     if not _lock.acquire(blocking=False):
+        log.info("Memory cleanup skipped: generation job is running")
         return  # a running job frees memory when it ends
     try:
         _ready()
         _conn.send(("gc",))
         _recv()
+        log.info("Freed GPU and host memory")
     finally:
         _lock.release()
 

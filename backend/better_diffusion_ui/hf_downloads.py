@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import posixpath
 import shutil
@@ -15,6 +16,7 @@ from huggingface_hub.utils import tqdm as hf_tqdm
 
 from . import architectures, models, schemas
 
+log = logging.getLogger(__name__)
 SHARD_INDEX_SUFFIX = ".safetensors.index.json"
 
 
@@ -93,6 +95,9 @@ def download_default_weight(
         raise InterruptedError("download cancelled")
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    log.info(
+        "Downloading %s (%s) from %s/%s into %s", src.filename, slot.label, src.repo_id, src.repo_file, slot.folder
+    )
     # Stage inside a hidden sibling folder on the same volume so scans skip in-progress files and files finished before a
     # cancel (e.g. completed shards) are reused; huggingface_hub deletes partial files, so a single file never resumes.
     staging = target.parent / f".hf_dl_{target.name.removesuffix('.safetensors')}"
@@ -134,6 +139,7 @@ def download_default_weight(
             raise InterruptedError("download cancelled")
         os.replace(downloaded, target)
     shutil.rmtree(staging, ignore_errors=True)
+    log.info("Downloaded %s into %s", src.filename, slot.folder)
     return target
 
 
@@ -203,6 +209,7 @@ def ensure_tokenizers(
     ]
     if not missing:
         return target
+    log.info("Downloading %d tokenizer file(s) for %s into %s", len(missing), arch.label, target)
     if on_status:
         on_status("downloading_tokenizer", name=arch.label)
     if on_progress:
@@ -224,6 +231,7 @@ def ensure_tokenizers(
             os.replace(downloaded, target / dst)
             if on_progress:
                 on_progress(idx / len(missing))
+        log.info("Downloaded %d tokenizer file(s) for %s", len(missing), arch.label)
     finally:
         if on_progress:
             on_progress(None)

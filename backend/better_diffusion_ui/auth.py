@@ -1,5 +1,6 @@
 """Access token for the web UI and API, generated on first start and kept in data/token."""
 
+import logging
 import os
 import secrets
 from functools import cache
@@ -10,6 +11,7 @@ from starlette.responses import PlainTextResponse, Response
 
 from . import DATA
 
+log = logging.getLogger(__name__)
 TOKEN_PATH = DATA / "token"
 COOKIE = "bdui_token"
 
@@ -33,6 +35,7 @@ def token() -> str:
         pass
     new = secrets.token_urlsafe(16)
     write_private(TOKEN_PATH, new)
+    log.info("Generated new access token at %s", TOKEN_PATH)
     return new
 
 
@@ -54,11 +57,14 @@ class TokenMiddleware:
             return await self.app(scope, receive, send)
         request = Request(scope)
         if scope["path"] == "/api/auth":
+            client = request.client.host if request.client else "unknown"
             bearer = request.headers.get("authorization", "").removeprefix("Bearer ")
             if valid(bearer):
+                log.info("Client authenticated from %s", client)
                 response = Response(status_code=204)
                 response.set_cookie(COOKIE, bearer, max_age=400 * 86400, httponly=True, samesite="lax")
             else:
+                log.warning("Rejected invalid auth token from %s", client)
                 response = PlainTextResponse("invalid token", 401)
         elif valid(request.cookies.get(COOKIE)):
             return await self.app(scope, receive, send)

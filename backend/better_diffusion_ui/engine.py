@@ -205,17 +205,34 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
         fast_safetensors=s.fast_safetensors,
     )
     if _loaded_key == cache_key and _pipe is not None:
+        log.info("Reusing loaded %s pipeline on %s", p.architecture, device)
         return _pipe
 
     if r.cancelled():
         raise InterruptedError("cancelled")
 
+    if _loaded_key is not None:
+        log.info("Unloading previous %s pipeline", _loaded_key.architecture)
     # Free the previous model before auto-downloading so it does not hold VRAM/RAM during a long fetch.
     _pipe = _loaded_key = None
     # Graphs hang off the shared forward code objects, so a discarded model's entries would count toward the new
     # model's recompile_limit until a frame falls back to eager (INT8/FP8 matmul is then slower than dense)
     torch.compiler.reset()
     free_memory()
+
+    t0 = time.perf_counter()
+    log.info(
+        "Loading %s pipeline on %s (compute=%s, vae=%s, offload=%s, compile=%s, quant_matmul=%s, fast_safetensors=%s, loras=%d)",
+        p.architecture,
+        device,
+        str(dtype).removeprefix("torch."),
+        str(vae_dtype).removeprefix("torch."),
+        offload,
+        compile_,
+        quant_matmul,
+        s.fast_safetensors,
+        len(loras),
+    )
 
     paths = hf_downloads.ensure_components(
         p.architecture, p.components, on_status=r.status, cancelled=r.cancelled, on_progress=r.progress
@@ -250,6 +267,7 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
             pipelines.compile_denoiser(pipe, device, quant_matmul)
         pipelines.loading.check_cancelled()
     _pipe, _loaded_key = pipe, cache_key
+    log.info("Loaded %s pipeline in %.1fs", p.architecture, time.perf_counter() - t0)
     return _pipe
 
 
@@ -450,6 +468,14 @@ def _tunable_op(enabled: bool, p: GenerateParams, cancelled: Callable[[], bool])
     tunable.set_filename(str(folder / f"results_{tag}.csv"), insert_device_ordinal=True)
     key = (_loaded_key, p.width, p.height)
     fresh = key not in _tuned
+    log.info(
+        "TunableOp %s for %s %dx%d (results_%s.csv)",
+        "tuning" if fresh else "using cached results",
+        p.architecture,
+        p.width,
+        p.height,
+        tag,
+    )
     tunable.tuning_enable(fresh)
     _tuned.add(key)
     tunable.wildcard_fallback_enable(True)

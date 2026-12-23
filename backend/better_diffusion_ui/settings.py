@@ -1,6 +1,7 @@
 """Server-side system settings persisted in data/settings.json."""
 
 import json
+import logging
 import os
 import threading
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import DATA, schemas
 
+log = logging.getLogger(__name__)
 SETTINGS_PATH = DATA / "settings.json"
 _lock = threading.Lock()
 _pinned: "SystemSettings | None" = None
@@ -36,31 +38,49 @@ def pin(s: SystemSettings) -> None:
     _pinned = s
 
 
+def format_settings(s: SystemSettings) -> str:
+    return ", ".join(f"{k}={v}" for k, v in s.model_dump().items())
+
+
+def _load_unlocked() -> SystemSettings:
+    if not SETTINGS_PATH.is_file():
+        return SystemSettings()
+    try:
+        text = SETTINGS_PATH.read_text(encoding="utf-8")
+        return SystemSettings.model_validate_json(text)
+    except ValidationError as e:
+        invalid = {err["loc"][0] for err in e.errors() if err["loc"]}
+        if not invalid:  # not a JSON object at all
+            log.warning("Invalid %s; using default settings", SETTINGS_PATH)
+            return SystemSettings()
+        log.warning("Ignoring invalid setting(s) in %s: %s", SETTINGS_PATH, ", ".join(sorted(map(str, invalid))))
+        return SystemSettings.model_validate({k: v for k, v in json.loads(text).items() if k not in invalid})
+    except (OSError, ValueError) as e:
+        log.warning("Failed to read %s (%s); using default settings", SETTINGS_PATH, e)
+        return SystemSettings()
+
+
 def load() -> SystemSettings:
     """Load persisted system settings from disk, with defaults for a missing file and for each invalid setting."""
     if _pinned is not None:
         return _pinned
     with _lock:
-        if not SETTINGS_PATH.is_file():
-            return SystemSettings()
-        try:
-            text = SETTINGS_PATH.read_text(encoding="utf-8")
-            return SystemSettings.model_validate_json(text)
-        except ValidationError as e:
-            invalid = {err["loc"][0] for err in e.errors() if err["loc"]}
-            if not invalid:  # not a JSON object at all
-                return SystemSettings()
-            return SystemSettings.model_validate({k: v for k, v in json.loads(text).items() if k not in invalid})
-        except (OSError, ValueError):
-            return SystemSettings()
+        return _load_unlocked()
 
 
 def save(new_settings: SystemSettings) -> SystemSettings:
     """Atomically persist system settings to disk."""
     payload = new_settings.model_dump_json(indent=2) + "\n"
     with _lock:
+        prev = _load_unlocked()
         SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_PATH.with_suffix(".tmp")
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, SETTINGS_PATH)
+    old, new = prev.model_dump(), new_settings.model_dump()
+    changes = [f"{k}={old[k]}->{new[k]}" for k in new if old[k] != new[k]]
+    if changes:
+        log.info("System settings updated: %s", ", ".join(changes))
+    else:
+        log.info("System settings saved (no changes)")
     return new_settings

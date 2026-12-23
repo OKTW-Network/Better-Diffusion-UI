@@ -143,3 +143,23 @@ def test_health_includes_backend_version(monkeypatch, fixed_token):
     assert res.status_code == 200
     assert res.json()["version"] == server.VERSION
     assert res.json()["gpu"] == "Test GPU"
+
+
+def test_auth_and_civitai_key_logs_never_leak_secrets(tmp_path, monkeypatch, caplog, fixed_token):
+    from better_diffusion_ui import civitai
+
+    monkeypatch.setattr(civitai, "KEY_PATH", tmp_path / "civitai_token")
+    client = TestClient(server.app)
+    with caplog.at_level("INFO", logger="better_diffusion_ui"):
+        assert client.post("/api/auth", headers={"Authorization": "Bearer wrong-secret"}).status_code == 401
+        assert client.post("/api/auth", headers={"Authorization": "Bearer secret"}).status_code == 204
+        authed = _client()
+        assert authed.put("/api/civitai/key", json={"key": "civ-super-secret"}).status_code == 200
+        assert authed.put("/api/civitai/key", json={"key": ""}).status_code == 200
+
+    assert "Rejected invalid auth token" in caplog.text
+    assert "Client authenticated" in caplog.text
+    assert "Civitai API key updated" in caplog.text
+    assert "Civitai API key cleared" in caplog.text
+    for secret in ("wrong-secret", "secret", "civ-super-secret"):
+        assert secret not in caplog.text

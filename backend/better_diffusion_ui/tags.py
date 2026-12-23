@@ -1,6 +1,7 @@
 """Danbooru tag list for prompt autocomplete, fetched once and cached in data/tags/."""
 
 import json
+import logging
 import os
 import threading
 import time
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 
 from . import DATA
 
+log = logging.getLogger(__name__)
 DANBOORU_PATH = DATA / "tags" / "danbooru.json"
 DANBOORU_URL = "https://danbooru.donmai.us/tags.json"
 PAGES = 20  # 1000 tags per page, most-used first; page 20 ends around 750 posts per tag
@@ -43,6 +45,7 @@ def _fetch_page(page: int) -> list[dict]:
         except urllib.error.HTTPError as e:
             if e.code != 429 or delay is None:
                 raise
+            log.warning("Danbooru returned 429 on page %d; retrying in %ds", page, delay)
             time.sleep(delay)
 
 
@@ -66,9 +69,11 @@ def danbooru(refresh: bool = False) -> TagList:
                 return TagList.model_validate_json(DANBOORU_PATH.read_bytes())
             except (OSError, ValueError):
                 pass
+        log.info("Fetching Danbooru tags (refresh=%s)...", refresh)
         result = fetch_danbooru()
         DANBOORU_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = DANBOORU_PATH.with_suffix(".tmp")
         tmp.write_text(result.model_dump_json(), encoding="utf-8")
         os.replace(tmp, DANBOORU_PATH)
+        log.info("Cached %d Danbooru tags at %s", len(result.tags), DANBOORU_PATH)
         return result
