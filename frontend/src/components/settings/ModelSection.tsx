@@ -9,13 +9,23 @@ import {
   SelectSetting,
 } from '@/components/settings/SettingsControls'
 import { Button } from '@/components/ui/button'
+import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
 import { NumberField } from '@/components/ui/number-field'
 import {
   Select,
   SelectContent,
-  SelectGroup,
-  SelectGroupLabel,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -25,6 +35,14 @@ import { countChangedOptions, type GenerationSettings } from '@/lib/generation'
 import { cn, highlightClass, sliderFirst, stripSafetensorsExt } from '@/lib/utils'
 
 const MODEL_ADVANCED_KEYS = ['clip_skip', 'prediction'] as const
+
+type SlotGroup = { label: string | null; items: string[] }
+
+function matchesSearch(item: string, query: string) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const hay = item.toLowerCase()
+  return terms.every((term) => hay.includes(term))
+}
 
 function LoraList({
   id,
@@ -41,10 +59,6 @@ function LoraList({
   const activeLoraFiles = new Set(loras.map((l) => l.file))
   const fileSet = new Set(files)
   const addable = files.filter((f) => !activeLoraFiles.has(f))
-  const addItems = [
-    { value: '', label: files.length ? t('addLora') : t('noLoraFiles') },
-    ...addable.map((file) => ({ value: file, label: file })),
-  ]
   const update = (i: number, weight: number) =>
     onChange(loras.map((l, j) => (j === i ? { ...l, weight } : l)))
 
@@ -100,23 +114,31 @@ function LoraList({
           </div>
         )
       })}
-      <Select
-        value=""
-        items={addItems}
+      <Combobox<string>
+        items={addable}
+        value={null}
+        autoHighlight
         disabled={!addable.length}
-        onValueChange={(v) => v && onChange([...loras, { file: v, weight: 1 }])}
+        filter={matchesSearch}
+        onValueChange={(v, details) => {
+          if (v && details.reason === 'item-press') onChange([...loras, { file: v, weight: 1 }])
+        }}
       >
-        <SelectTrigger id={`${id}-lora-add`} className="font-mono">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent className="font-mono">
-          {addItems.map((item) => (
-            <SelectItem key={item.value} value={item.value} title={item.label}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        <ComboboxTrigger id={`${id}-lora-add`} className="font-mono text-muted-foreground">
+          {files.length ? t('addLora') : t('noLoraFiles')}
+        </ComboboxTrigger>
+        <ComboboxContent className="font-mono">
+          <ComboboxInput placeholder={t('searchLora')} aria-label={t('searchLora')} />
+          <ComboboxEmpty>{t('noMatchingModels')}</ComboboxEmpty>
+          <ComboboxList>
+            {(file: string) => (
+              <ComboboxItem key={file} value={file} title={file}>
+                {file}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
     </div>
   )
 }
@@ -212,18 +234,17 @@ export function ModelSection({
           const selected = params.components?.[slot.key] ?? ''
           const isMissingCustom =
             Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
-          const headItems = [
-            { value: '', label: slot.required ? t('selectSafetensors') : t('builtInNone') },
-            ...(isMissingCustom ? [{ value: selected, label: t('missing', { file: selected }) }] : []),
-          ]
-          const groups = [
-            { label: t('local'), files: folderFiles },
-            { label: t('autoDownload'), files: downloadable },
-          ].filter((g) => g.files.length)
-          const slotItems = [
-            ...headItems,
-            ...groups.flatMap((g) => g.files.map((file) => ({ value: file, label: file }))),
-          ]
+          const labelOf = (v: string) => {
+            if (v === '') return slot.required ? t('selectSafetensors') : t('builtInNone')
+            if (isMissingCustom && v === selected) return t('missing', { file: selected })
+            return v
+          }
+          const headValues = ['', ...(isMissingCustom ? [selected] : [])]
+          const groups: SlotGroup[] = [
+            { label: t('local'), items: folderFiles },
+            { label: t('autoDownload'), items: downloadable },
+          ].filter((g) => g.items.length)
+          const slotGroups: SlotGroup[] = [{ label: null, items: headValues }, ...groups]
 
           return (
             <div key={slot.key} className="grid gap-1.5">
@@ -234,32 +255,45 @@ export function ModelSection({
                 {slot.label}
                 {!slot.required && <span className="opacity-70">{t('optional')}</span>}
               </Label>
-              <Select
+              <Combobox<string>
+                items={slotGroups}
                 value={selected}
-                items={slotItems}
-                onValueChange={(v) => onComponentChange(slot.key, v ?? '')}
+                autoHighlight
+                itemToStringLabel={labelOf}
+                filter={(item, query) => matchesSearch(labelOf(item), query)}
+                onValueChange={(v) => {
+                  if (v !== null && v !== selected) onComponentChange(slot.key, v)
+                }}
               >
-                <SelectTrigger id={`${id}-comp-${slot.key}`} className="font-mono">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="font-mono">
-                  {headItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value} title={item.label}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                  {groups.map((g) => (
-                    <SelectGroup key={g.label}>
-                      <SelectGroupLabel>{g.label}</SelectGroupLabel>
-                      {g.files.map((file) => (
-                        <SelectItem key={file} value={file} title={file}>
-                          {file}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                </SelectContent>
-              </Select>
+                <ComboboxTrigger
+                  id={`${id}-comp-${slot.key}`}
+                  className={cn('font-mono', !selected && 'text-muted-foreground')}
+                  title={labelOf(selected)}
+                >
+                  {labelOf(selected)}
+                </ComboboxTrigger>
+                <ComboboxContent className="font-mono">
+                  <ComboboxInput placeholder={t('searchModel')} aria-label={t('searchModel')} />
+                  <ComboboxEmpty>{t('noMatchingModels')}</ComboboxEmpty>
+                  <ComboboxList>
+                    {(group: SlotGroup) => (
+                      <ComboboxGroup key={group.label ?? '__head__'} items={group.items}>
+                        {group.label && <ComboboxGroupLabel>{group.label}</ComboboxGroupLabel>}
+                        <ComboboxCollection>
+                          {(item: string) => {
+                            const label = labelOf(item)
+                            return (
+                              <ComboboxItem key={item} value={item} title={label}>
+                                {label}
+                              </ComboboxItem>
+                            )
+                          }}
+                        </ComboboxCollection>
+                      </ComboboxGroup>
+                    )}
+                  </ComboboxList>
+                </ComboboxContent>
+              </Combobox>
             </div>
           )
         })}

@@ -49,6 +49,8 @@ const ja: Locale = {
 
   addLora: 'LoRA を追加…',
   noLoraFiles: 'LoRA ファイルが見つかりません',
+  searchLora: 'LoRA を検索…',
+  searchModel: 'モデルを検索…',
   removeFile: '{{file}} を外す',
   fileStrength: '{{file}} の強度',
   advancedOptions: '詳細オプション',

@@ -48,6 +48,8 @@ const en = {
 
   addLora: 'Add LoRA…',
   noLoraFiles: 'No LoRA files found',
+  searchLora: 'Search LoRA…',
+  searchModel: 'Search model…',
   removeFile: 'Remove {{file}}',
   fileStrength: '{{file}} strength',
   advancedOptions: 'Advanced options',

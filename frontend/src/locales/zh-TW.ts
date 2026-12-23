@@ -49,6 +49,8 @@ const zhTW: Locale = {
 
   addLora: '新增 LoRA…',
   noLoraFiles: '找不到 LoRA 檔案',
+  searchLora: '搜尋 LoRA…',
+  searchModel: '搜尋模型…',
   removeFile: '移除 {{file}}',
   fileStrength: '{{file}} 強度',
   advancedOptions: '進階選項',

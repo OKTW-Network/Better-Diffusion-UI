@@ -49,6 +49,8 @@ const zhCN: Locale = {
 
   addLora: '添加 LoRA…',
   noLoraFiles: '未找到 LoRA 文件',
+  searchLora: '搜索 LoRA…',
+  searchModel: '搜索模型…',
   removeFile: '移除 {{file}}',
   fileStrength: '{{file}} 强度',
   advancedOptions: '高级选项',
