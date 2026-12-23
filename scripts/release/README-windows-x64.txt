@@ -1,3 +1,104 @@
+Better Diffusion UI - Windows Portable
+======================================
+(繁體中文說明請見下方 / Scroll down for Traditional Chinese)
+
+Quick Start
+-----------
+1. Extract the folder to any path (a drive with plenty of free space is recommended).
+2. Run start.bat to start the server (local access only):
+   - On first run, it detects your GPU and uses the bundled app\bin\uv.exe to
+     download Python 3.14, dependencies, and the matching PyTorch build
+     (internet connection required; may take a few minutes).
+   - Once started, open the URL printed in the terminal (includes the access token)
+     in your browser. The token is stored in data\token; delete it and restart
+     to generate a new one. If the Sign in screen appears, paste the contents of
+     data\token (or the string after #token= in the URL).
+3. To connect from a phone or PC on your LAN, run start-lan.bat and scan the
+   QR code printed in the terminal.
+
+Updating
+--------
+All application files live inside app\, separate from user data (data\) and the
+cached environment (runtime\):
+- To update, delete app\ and copy in the new app\ (and replace any updated .bat
+  files in the root folder). Models and images in data\ are preserved.
+- The next time you run start.bat, app\backend\.venv\ is rebuilt automatically
+  from the cache and Python in runtime\.
+
+Supported GPUs
+--------------
+- NVIDIA: Turing (GTX 16 / RTX 20 series) or newer, compute capability >= 7.5,
+  driver >= 580 (R595+ recommended). Installs CUDA 13.2 PyTorch.
+- AMD: RDNA3 (gfx1100-1103), RDNA3.5 APU (gfx1150-1153), RDNA4 (gfx1200, gfx1201).
+  Installs ROCm 10.2.0 PyTorch.
+- Intel: Arc A / B series discrete GPUs and Core Ultra integrated graphics
+  (latest Intel graphics driver recommended). Installs XPU PyTorch.
+
+Selecting a GPU / Reinstalling the Environment
+----------------------------------------------
+Auto-detection priority for multi-GPU systems is NVIDIA > AMD > Intel. To specify
+a vendor manually or reinstall the environment, run from Command Prompt:
+  setup.bat --gpu nvidia
+  setup.bat --gpu amd
+  setup.bat --gpu intel
+
+Compiler requirements for Triton (used by torch.compile):
+- NVIDIA: MSVC is not required.
+- AMD: Visual Studio Build Tools with "Desktop development with C++" is recommended;
+  if not found, a warning is shown and the bundled TinyCC is used automatically.
+- Intel: Install Visual Studio Build Tools with "Desktop development with C++"
+  and launch start.bat from "x64 Native Tools Command Prompt for VS", otherwise
+  torch.compile will not be available.
+
+If Triton fails to install or run, pass --no-triton to skip it (this disables
+torch.compile, as well as Faster Quantized Models for W4A4, FP8, and Intel GPUs):
+  setup.bat --no-triton
+
+If AMD architecture detection fails or you have multiple AMD GPUs, set the
+environment variable before running setup.bat:
+  set ROCM_BOOTSTRAP_FORCE_GFX_ARCH=gfx1201
+  setup.bat --gpu amd
+
+Multiple GPUs
+-------------
+Each environment only uses GPUs from the installed vendor. To switch vendors,
+reinstall with setup.bat --gpu.
+When you have multiple GPUs from the same vendor, choose one under GPU in the
+System tab (Auto picks the discrete GPU with the most memory).
+To hide specific GPUs before launch, set the environment variable before running
+start.bat (indices restart from 0 after filtering):
+  set CUDA_VISIBLE_DEVICES=1              (NVIDIA; add set CUDA_DEVICE_ORDER=PCI_BUS_ID to match nvidia-smi order)
+  set HIP_VISIBLE_DEVICES=1               (AMD)
+  set ONEAPI_DEVICE_SELECTOR=level_zero:1 (Intel)
+
+Windows Long Path Support
+-------------------------
+PyTorch package paths exceed 260 characters. Setup and startup check for Windows
+long path support and warn if it is disabled, as installs or imports may fail.
+Run this in an administrator Command Prompt to enable it:
+  reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f
+
+Models & Outputs (data\)
+------------------------
+data\models\, data\outputs\, and data\logs\ are created automatically on startup:
+- data\models\sdxl\         SDXL: checkpoint\, unet\, text_encoder\, text_encoder_2\, vae\, lora\
+- data\models\anima\        Anima: transformer\, text_encoder\, vae\, lora\
+- data\models\anima_3_8b\   Anima 3.8B: transformer\, text_encoder_2\, lora\ (also shares text_encoder\ and vae\ from anima\)
+- data\models\moss_image\   MOSS-Image: transformer\, text_encoder\, vae\, lora\
+- data\models\krea2\        Krea 2 Raw / Turbo: transformer\, text_encoder\, vae\, lora\ (transformer weights must be downloaded separately)
+- data\outputs\             Generated PNG images (parameters embedded in PNG metadata)
+- data\logs\                Run logs (latest.log for the current run, previous.log for the previous run; attach when reporting issues)
+Place .safetensors weights in each component folder; tokenizers auto-download to text_encoder\.
+
+Folder Layout
+-------------
+- app\       Application files (bin\uv.exe, backend\ and its .venv\, frontend\dist\).
+             Licenses: app\LICENSE (Apache-2.0) and app\THIRD_PARTY_NOTICES.md
+- runtime\   Python 3.14 and package cache managed by uv (safe to delete; rebuilt on next launch)
+- data\      Model weights, settings, and generated images
+
+======================================================================
+
 Better Diffusion UI - Windows 免安裝版
 ======================================
 

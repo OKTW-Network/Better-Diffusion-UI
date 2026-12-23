@@ -20,13 +20,13 @@ if defined PREV_ROOT if /i not "%PREV_ROOT%"=="%ROOT%" goto :reset_venv
 goto :after_reset_venv
 
 :reset_venv
-echo 偵測到程式資料夾位置已變更，正在重建虛擬環境...
+echo App folder location changed; rebuilding virtual environment...
 rmdir /s /q "%APP%\backend\.venv"
 
 :after_reset_venv
 if exist "%MARKER%" del /f /q "%MARKER%"
 
-echo 正在偵測顯示卡並安裝 Python 與 PyTorch，首次執行可能需要數分鐘...
+echo Detecting GPU and installing Python and PyTorch. First run may take a few minutes...
 "%UV%" run --no-project "%APP%\backend\install_torch.py" %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :setup_failed
@@ -35,15 +35,14 @@ if not "%EXIT_CODE%"=="0" goto :setup_failed
 exit /b 0
 
 :missing_uv
-echo 找不到內附的 uv 執行檔：%UV%
+echo Bundled uv executable not found: %UV%
 pause
 exit /b 1
 
 :setup_failed
 echo.
-echo 環境安裝失敗（錯誤代碼 %EXIT_CODE%）。
-rem Keep an ASCII line between non-ASCII ones: cmd.exe misreads the second under chcp 65001
-echo 若自動偵測失敗，可於命令提示字元手動指定顯示卡重試：
+echo Environment setup failed (exit code %EXIT_CODE%).
+echo If auto-detection failed, retry from Command Prompt with an explicit GPU:
 echo   setup.bat --gpu nvidia
 echo   setup.bat --gpu amd
 echo   setup.bat --gpu intel

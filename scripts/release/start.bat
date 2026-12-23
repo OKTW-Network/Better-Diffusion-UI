@@ -31,12 +31,12 @@ if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :start_failed
 echo.
-echo 伺服器已停止。
+echo Server stopped.
 pause
 exit /b 0
 
 :start_failed
 echo.
-echo 伺服器發生錯誤並停止（錯誤代碼 %EXIT_CODE%）。
+echo Server stopped with an error (exit code %EXIT_CODE%).
 pause
 exit /b %EXIT_CODE%

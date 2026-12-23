@@ -1,3 +1,84 @@
+Better Diffusion UI - Linux arm64 Portable
+==========================================
+(繁體中文說明請見下方 / Scroll down for Traditional Chinese)
+
+Quick Start
+-----------
+1. Extract to any path (a drive with plenty of free space is recommended):
+     tar -xzf better-diffusion-ui-<version>-linux-arm64.tar.gz
+     cd "Better Diffusion UI"
+2. Run ./start.sh to start the server (local access only):
+   - On first run, it detects your GPU and uses the bundled app/bin/uv to download
+     Python 3.14, dependencies, and the matching PyTorch build (internet connection
+     required; may take a few minutes).
+   - Once started, open the URL printed in the terminal (includes the access token)
+     in your browser. The token is stored in data/token; delete it and restart
+     to generate a new one. If the Sign in screen appears, paste the contents of
+     data/token (or the string after #token= in the URL).
+3. To connect from a phone or PC on your LAN, run ./start-lan.sh and scan the QR
+   code printed in the terminal.
+
+Updating
+--------
+All application files live inside app/, separate from user data (data/) and the
+cached environment (runtime/):
+- To update, delete app/ and copy in the new app/ (and replace any updated .sh
+  files in the root folder). Models and images in data/ are preserved.
+- The next time you run ./start.sh, app/backend/.venv/ is rebuilt automatically
+  from the cache and Python in runtime/.
+
+Supported GPUs
+--------------
+- NVIDIA: Turing (GTX 16 / RTX 20 series) or newer, compute capability >= 7.5,
+  driver >= 580 (R595+ recommended). Installs CUDA 13.2 PyTorch.
+  No CUDA Toolkit is needed, but make sure the driver is installed and nvidia-smi
+  works for GPU auto-detection.
+- AMD ROCm and Intel XPU do not currently offer official Linux arm64 PyTorch
+  wheels, so this build supports NVIDIA only.
+
+Reinstalling the Environment
+----------------------------
+To force or reinstall the NVIDIA environment:
+  ./setup.sh --gpu nvidia
+
+Multiple GPUs
+-------------
+When you have multiple GPUs from the same vendor, choose one under GPU in the
+System tab (Auto picks the discrete GPU with the most memory).
+To hide specific GPUs before launch, set the environment variable before the
+command (indices restart from 0 after filtering):
+  CUDA_VISIBLE_DEVICES=1 ./start.sh               (add CUDA_DEVICE_ORDER=PCI_BUS_ID to match nvidia-smi order)
+
+Triton
+------
+torch.compile uses Triton, which needs a C compiler (gcc or clang); a warning is
+shown on startup if none is found. On Debian / Ubuntu:
+  sudo apt install build-essential
+To skip Triton (this disables torch.compile, as well as Faster Quantized Models
+for W4A4 and FP8):
+  ./setup.sh --no-triton
+
+Models & Outputs (data/)
+------------------------
+data/models/, data/outputs/, and data/logs/ are created automatically on startup:
+- data/models/sdxl/         SDXL: checkpoint/, unet/, text_encoder/, text_encoder_2/, vae/, lora/
+- data/models/anima/        Anima: transformer/, text_encoder/, vae/, lora/
+- data/models/anima_3_8b/   Anima 3.8B: transformer/, text_encoder_2/, lora/ (also shares text_encoder/ and vae/ from anima/)
+- data/models/moss_image/   MOSS-Image: transformer/, text_encoder/, vae/, lora/
+- data/models/krea2/        Krea 2 Raw / Turbo: transformer/, text_encoder/, vae/, lora/ (transformer weights must be downloaded separately)
+- data/outputs/             Generated PNG images (parameters embedded in PNG metadata)
+- data/logs/                Run logs (latest.log for the current run, previous.log for the previous run; attach when reporting issues)
+Place .safetensors weights in each component folder; tokenizers auto-download to text_encoder/.
+
+Folder Layout
+-------------
+- app/       Application files (bin/uv, backend/ and its .venv/, frontend/dist/).
+             Licenses: app/LICENSE (Apache-2.0) and app/THIRD_PARTY_NOTICES.md
+- runtime/   Python 3.14 and package cache managed by uv (safe to delete; rebuilt on next launch)
+- data/      Model weights, settings, and generated images
+
+======================================================================
+
 Better Diffusion UI - Linux arm64 免安裝版
 =========================================
 

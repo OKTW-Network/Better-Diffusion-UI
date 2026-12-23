@@ -113,5 +113,5 @@ Pushing a `v<version>` tag makes CI create a draft GitHub release with all packa
 
 ## Documentation
 
-- Keep `README.md` concise, well-formatted, and prioritized for end users (avoid spec-sheet lists of every UI switch, sampler, internal quantization tag, or env var).
+- Keep `README.md` and `README.en.md` in sync, concise, well-formatted, and prioritized for end users (avoid spec-sheet lists of every UI switch, sampler, internal quantization tag, or env var).
 - Keep `AGENTS.md` minimal: put implementation details and local rationale in code comments, not here. Only update `AGENTS.md` when repo-wide policies, workflows, cross-stack contracts, or intentional version pins change.
