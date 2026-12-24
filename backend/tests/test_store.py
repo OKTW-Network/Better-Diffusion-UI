@@ -66,6 +66,30 @@ def test_a1111_parameters_sampling_options():
     params = store.a1111_parameters(meta)
     assert "Sampler: DPM++ 2M, Schedule type: Karras, CFG scale: 0.0" in params
     assert params.endswith(", Clip skip: 2, VAE: sdxl-vae.safetensors")
+    assert "Batch size" not in params and "Batch count" not in params and "Batch pos" not in params
+
+    batched = meta.model_copy(update={"batch_size": 2, "batch_count": 3, "batch_pos": 4})
+    assert store.a1111_parameters(batched).endswith(", Batch size: 2, Batch count: 3, Batch pos: 4")
+
+
+def test_save_retries_on_same_second_id_collision(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    monkeypatch.setattr(
+        store,
+        "datetime",
+        SimpleNamespace(now=lambda: datetime(2026, 12, 24, 12, 0, 0)),
+    )
+    tokens = iter(["abcd", "abcd", "ef01"])
+    monkeypatch.setattr(store.secrets, "token_hex", lambda _n: next(tokens))
+
+    first = store.save(Image.new("RGB", (8, 8), (255, 0, 0)), FIELDS)
+    second = store.save(Image.new("RGB", (8, 8), (0, 255, 0)), FIELDS)
+
+    assert first.id != second.id
+    assert first.id.endswith("-abcd") and second.id.endswith("-ef01")
+    with Image.open(store.path_of(first.id)) as im1, Image.open(store.path_of(second.id)) as im2:
+        assert im1.getpixel((0, 0)) == (255, 0, 0)
+        assert im2.getpixel((0, 0)) == (0, 255, 0)
 
 
 def test_seed_json_keeps_64_bit_precision():

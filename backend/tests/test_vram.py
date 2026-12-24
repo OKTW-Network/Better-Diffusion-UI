@@ -142,6 +142,53 @@ def test_decoding_depends_on_the_tile_and_not_the_image_when_tiled(model_root):
     assert decode(256) == decode(256, vae_tiling=False)
 
 
+def _krea2(root):
+    _save(root / "krea2/transformer/dit.safetensors", {"layers.0.proj.q.weight": ("BF16", 1000, 1000)})
+    _save(root / "krea2/text_encoder/te.safetensors", {"model.layers.0.w.weight": ("BF16", 1000, 1000)})
+    _save(root / "krea2/vae/vae.safetensors", {"decoder.conv_in.weight": ("F32", 100, 100)})
+    return {"diffusion_model": "dit.safetensors", "text_encoder": "te.safetensors", "vae": "vae.safetensors"}
+
+
+def test_batch_size_scales_generating_and_keeps_finishing_sliced(model_root):
+    moss = _moss(model_root)
+    one = _estimate("moss_image", moss, batch_size=1)
+    two = _estimate("moss_image", moss, batch_size=2)
+    four = _estimate("moss_image", moss, batch_size=4)
+    guided = _estimate("moss_image", moss, cfg=3.0, batch_size=1)
+    # moss_image scales per extra guidance/sample branch rather than duplicating fixed single-sample overhead
+    assert two.generating - one.generating == guided.generating - one.generating > 0
+    assert four.generating - one.generating == 3 * (two.generating - one.generating)
+    untiled_one = _estimate("moss_image", moss, PLAIN.model_copy(update={"vae_tiling": False}), batch_size=1)
+    untiled_four = _estimate("moss_image", moss, PLAIN.model_copy(update={"vae_tiling": False}), batch_size=4)
+    assert 0 < four.finishing - one.finishing < one.finishing
+    assert four.finishing - one.finishing == untiled_four.finishing - untiled_one.finishing
+
+    # Small tiles + large batch hit torch.cat(decoded_slices) peak (2 * B * rgb)
+    small_tile = PLAIN.model_copy(update={"vae_tiling": True, "vae_tile_size": 256})
+    st_one = _estimate("moss_image", moss, small_tile, width=2048, height=2048, batch_size=1)
+    st_two = _estimate("moss_image", moss, small_tile, width=2048, height=2048, batch_size=2)
+    st_sixteen = _estimate("moss_image", moss, small_tile, width=2048, height=2048, batch_size=16)
+    assert st_sixteen.finishing - st_one.finishing > 15 * (st_two.finishing - st_one.finishing)
+
+    sdxl = _sdxl(model_root)
+    sdxl_one = _estimate("sdxl", sdxl, batch_size=1)
+    sdxl_two = _estimate("sdxl", sdxl, batch_size=2)
+    sdxl_four = _estimate("sdxl", sdxl, batch_size=4)
+    assert sdxl_two.generating - sdxl_one.generating > 0
+    assert sdxl_four.generating - sdxl_one.generating == 3 * (sdxl_two.generating - sdxl_one.generating)
+
+    # Krea 2's fixed text-stream activations scale per sample with batch_size
+    krea = _krea2(model_root)
+    k_1024_d = _estimate("krea2", krea, batch_size=2).generating - _estimate("krea2", krea, batch_size=1).generating
+    k_1024_4 = _estimate("krea2", krea, batch_size=4).generating - _estimate("krea2", krea, batch_size=1).generating
+    k_512_d = (
+        _estimate("krea2", krea, width=512, height=512, batch_size=2).generating
+        - _estimate("krea2", krea, width=512, height=512, batch_size=1).generating
+    )
+    assert k_1024_4 == 3 * k_1024_d > 0
+    assert k_512_d > k_1024_d / 4
+
+
 def test_lora_adds_its_weights_unless_fused_into_dense_ones(model_root):
     components = _moss(model_root)
     _save(model_root / "moss_image/lora/a.safetensors", {"layers.0.proj.q.lora_down.weight": ("F32", 8, 1000)})

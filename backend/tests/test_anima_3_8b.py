@@ -60,6 +60,19 @@ def test_anima_v2_context_runs_positive_and_negative_conditioning() -> None:
     torch.testing.assert_close(weighted[1], out_t1[1] * torch.tensor([2.0, 1.0, 1.0, 1.0])[:, None])
     torch.testing.assert_close(weighted[0], out_t1[0])
 
+    repeated = pos_idx.expand(3, -1, -1)
+    transformer._uniform_timestep = True
+    with torch.inference_mode():
+        uniform_out = transformer.context(torch.full((3,), 0.2), repeated)
+    assert uniform_out.shape == (3, 4, 1024)
+    torch.testing.assert_close(uniform_out, out_t1[0:1].expand(3, -1, -1))
+
+    transformer._uniform_timestep = False
+    with torch.inference_mode():
+        varied_out = transformer.context(torch.tensor([0.2, 0.5, 0.8]), repeated)
+    torch.testing.assert_close(varied_out[0], out_t1[0])
+    torch.testing.assert_close(varied_out[2], out_t2[0])
+
 
 def test_exact_timestep_step_preserves_fp32_precision(monkeypatch) -> None:
     monkeypatch.setattr(
@@ -138,7 +151,7 @@ def test_anima_38_runner_caches_semantic_and_offloads_hook(monkeypatch) -> None:
 
     def fake_super_generate(self, p, on_step, cancelled, **kwargs):
         events.append(("super", len(transformer.semantic)))
-        return None, {}
+        return [], {}
 
     monkeypatch.setattr(anima_3_8b, "encode_semantic", fake_encode)
     monkeypatch.setattr(anima_3_8b.anima.AnimaRunner, "generate", fake_super_generate)

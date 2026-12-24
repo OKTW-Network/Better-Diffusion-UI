@@ -93,6 +93,10 @@ export function formatProfileFieldValue(
     }
     case 'seed':
       return value == null ? t('random') : String(value)
+    case 'batch_seed_mode':
+      if (value === 'random') return t('seedModeRandom')
+      if (value === 'increment') return t('seedModeIncrement')
+      return '—'
     case 'prediction':
       return getPredictionItems(t).find((item) => item.value === value)?.label ?? '—'
     case 'skip_layers': {

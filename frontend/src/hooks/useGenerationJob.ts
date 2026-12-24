@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job, type JobStage } from '@/api/client'
-import { addImage, isFinal, jobsAhead, mergeJob } from '@/api/events'
+import { addImages, isFinal, jobsAhead, lastRoundImages, mergeJob } from '@/api/events'
 import { IMAGES_KEY } from '@/api/queryKeys'
 import { useServerEvents } from '@/hooks/useServerEvents'
 import { activityCompact, activityText, phaseText, stageLabel } from '@/i18n'
@@ -18,17 +18,18 @@ export interface JobStatusView {
   text: string | null
   detail: string | null
   progress: number | null
+  batchProgress: { current: number; total: number } | null
 }
 
 interface UseGenerationJobOptions {
   initialJobId: string | undefined
-  onJobImage: (image: ImageMeta | null) => void
+  onJobImages: (images: ImageMeta[]) => void
   onImageDeleted: (id: string) => void
 }
 
 export function useGenerationJob({
   initialJobId,
-  onJobImage,
+  onJobImages,
   onImageDeleted,
 }: UseGenerationJobOptions) {
   const { t } = useTranslation()
@@ -41,20 +42,21 @@ export function useGenerationJob({
   const [restoringJobId, setRestoringJobId] = useState(initialJobId)
 
   const submittingRef = useRef(false)
-  const createdJobIdRef = useRef<string | null>(null) // set before the render that shows the job
+  const trackedJobIdRef = useRef<string | null>(null) // set before the render that shows the job
   const resumeSeqRef = useRef(0) // a newer snapshot supersedes an earlier one's pending resume
 
   const unfinished = job !== null && !isFinal(job)
   const activeJobId = unfinished ? job.id : restoringJobId
 
-  // Full state of this tab's job, from a snapshot or a fetch; shows its image once done
+  // Full state of this tab's job, from a snapshot or a fetch; shows any saved images
   function adoptJob(j: Job) {
+    trackedJobIdRef.current = j.id
     setJob((cur) => (cur === null || cur.id === j.id ? mergeJob(cur ?? undefined, j) : cur))
-    const image = j.status === 'done' ? j.image : null
-    if (!image) return
-    onJobImage(image)
-    // it may have finished after the history was fetched, with no stream open to report it
-    qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImage(list, image))
+    const images = j.images ?? []
+    if (images.length === 0) return
+    onJobImages(lastRoundImages(images, j.params.batch_size ?? 1))
+    // they may have finished after the history was fetched, with no stream open to report them
+    qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImages(list, images))
   }
 
   // a pending resume of an earlier job must not take over the screen once the user moved on
@@ -67,8 +69,8 @@ export function useGenerationJob({
     onJob: (u) => {
       // the updater, not the rendered `job`: a message may come between createJob's response and the next render
       setJob((cur) => (cur?.id === u.id ? mergeJob(cur, u) : cur))
-      if (u.status === 'done' && u.image && (u.id === job?.id || u.id === createdJobIdRef.current)) {
-        onJobImage(u.image)
+      if (u.images !== undefined && (u.id === job?.id || u.id === trackedJobIdRef.current)) {
+        onJobImages(lastRoundImages(u.images, u.params.batch_size ?? 1))
       }
     },
     // On every (re)connect: resume the job this tab tracks, also one running before a reload (e.g. a tab
@@ -113,6 +115,11 @@ export function useGenerationJob({
   function describeJob(j: Job): JobStatusView {
     const stages = (j.stages ?? []) as JobStage[]
     const durations = (j.stage_durations ?? {}) as Partial<Record<JobStage, number>>
+    const batchCount = j.params.batch_count ?? 1
+    const batchProgress =
+      batchCount > 1
+        ? { current: Math.min((j.batch_index ?? 0) + 1, batchCount), total: batchCount }
+        : null
     const base = {
       stage: j.stage,
       stageLabel: stageLabel(j.stage),
@@ -121,6 +128,7 @@ export function useGenerationJob({
       stageStartedAt: j.stage_started_at ?? null,
       clockOffset: serverEvents.clockOffset,
       progress: jobProgress(j),
+      batchProgress,
     }
 
     if (j.status === 'queued') {
@@ -161,11 +169,12 @@ export function useGenerationJob({
   // outside submit's try: React Compiler skips hooks/components with conditionals inside try/catch
   function showCreatedJob(created: Job) {
     stopResume()
-    createdJobIdRef.current = created.id
+    trackedJobIdRef.current = created.id
     // its first messages (state, previews) may have arrived before this response
     const known = serverEvents.knownJob(created.id)
-    setJob(known ? mergeJob(created, known) : created)
-    onJobImage(known?.status === 'done' && known.image ? known.image : null)
+    const merged = known ? mergeJob(created, known) : created
+    setJob(merged)
+    onJobImages(lastRoundImages(merged.images ?? [], merged.params.batch_size ?? 1))
   }
 
   async function submit(params: GenerateParams): Promise<void> {

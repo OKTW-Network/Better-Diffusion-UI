@@ -158,10 +158,26 @@ describe('profile group tri-state selection', () => {
 
 describe('captureProfilePayload', () => {
   it('omits unchecked fields, preserves explicit nulls, and drops unsupported arch options', () => {
-    const gen: GenerationSettings = { ...BASE_GEN, seed: null, shift: 3 }
+    const gen: GenerationSettings = {
+      ...BASE_GEN,
+      seed: null,
+      shift: 3,
+      batch_size: 4,
+      batch_count: 3,
+      batch_seed_mode: 'random',
+    }
     const sys: SystemSettings = { ...BASE_SYS, device_index: null }
     const payload = captureProfilePayload(
-      new Set<ProfileFieldKey>(['base_model', 'seed', 'shift', 'device_index', 'vae_tiling']),
+      new Set<ProfileFieldKey>([
+        'base_model',
+        'seed',
+        'shift',
+        'batch_size',
+        'batch_count',
+        'batch_seed_mode',
+        'device_index',
+        'vae_tiling',
+      ]),
       gen,
       'ignored prompt',
       'ignored neg',
@@ -172,6 +188,9 @@ describe('captureProfilePayload', () => {
       architecture: 'sdxl',
       components: { checkpoint: 'base.safetensors' },
       seed: null,
+      batch_size: 4,
+      batch_count: 3,
+      batch_seed_mode: 'random',
     })
     assert.deepEqual(payload.system, {
       device_index: null,
@@ -243,16 +262,22 @@ describe('applyProfileToGeneration and applyProfileToSystem', () => {
         components: { diffusion_model: 'anima.safetensors' },
         steps: 42,
         cfg: 5.5,
+        batch_size: 4,
+        batch_count: 3,
+        batch_seed_mode: 'random',
       },
     }
     const next = applyProfileToGeneration(
       { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
       profile,
-      new Set<ProfileFieldKey>(['base_model', 'steps', 'cfg']),
+      new Set<ProfileFieldKey>(['base_model', 'steps', 'cfg', 'batch_size', 'batch_count', 'batch_seed_mode']),
       CATALOG,
     )
     assert.equal(next.genParams.steps, 42)
     assert.equal(next.genParams.cfg, 5.5)
+    assert.equal(next.genParams.batch_size, 4)
+    assert.equal(next.genParams.batch_count, 3)
+    assert.equal(next.genParams.batch_seed_mode, 'random')
   })
 
   it('applies partial dimensions (width only) clamped to arch multiple', () => {
@@ -504,6 +529,9 @@ describe('savedFieldsOf and computeProfileDiff', () => {
         components: { diffusion_model: 'missing-model.safetensors' },
         width: 1024, // unchanged
         seed: null, // fixed '12345' -> random null
+        batch_size: 4,
+        batch_count: 3,
+        batch_seed_mode: 'random',
       },
       system: {
         cpu_offload: 'streaming',
@@ -526,6 +554,9 @@ describe('savedFieldsOf and computeProfileDiff', () => {
     assert.deepEqual(byField.get('base_model')?.missingFiles, ['missing-model.safetensors'])
     assert.equal(byField.get('seed')?.before, '12345')
     assert.equal(byField.get('seed')?.after, null)
+    assert.equal(byField.get('batch_size')?.after, 4)
+    assert.equal(byField.get('batch_count')?.after, 3)
+    assert.equal(byField.get('batch_seed_mode')?.after, 'random')
     assert.equal(byField.get('steps')?.reason, 'reset')
     assert.equal(byField.get('loras')?.reason, 'reset')
     assert.equal(byField.get('cpu_offload')?.after, 'streaming')

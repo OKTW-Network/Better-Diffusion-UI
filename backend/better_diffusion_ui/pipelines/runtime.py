@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from functools import wraps
@@ -34,7 +34,18 @@ class PipelineRunner(Protocol):
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, dict[str, Any]]: ...
+        seeds: list[int] | None = None,
+    ) -> tuple[list[Image.Image], dict[str, Any]]: ...
+
+
+GeneratorArg = torch.Generator | list[torch.Generator]
+
+
+def make_generators(seeds: Sequence[int], device: str) -> GeneratorArg:
+    """One Generator for a single image, or one per image in a parallel batch for individual reproducibility."""
+    if len(seeds) == 1:
+        return torch.Generator(device).manual_seed(seeds[0])
+    return [torch.Generator(device).manual_seed(s) for s in seeds]
 
 
 _SIDE_STREAMS: dict[torch.device, torch.Stream] = {}
@@ -75,14 +86,15 @@ def async_randn_tensor(
 ) -> torch.Tensor:
     """Create random tensors asynchronously on device when using a CPU generator."""
     dev = torch.device(device) if device is not None else torch.device("cpu")
+    gens = generator if isinstance(generator, list) else [generator]
     if (
-        isinstance(generator, torch.Generator)
-        and generator.device.type == "cpu"
-        and dev.type in ("cuda", "xpu")
+        dev.type in ("cuda", "xpu")
         and torch.accelerator.is_available()
         and layout in (None, torch.strided)
+        and gens
+        and all(isinstance(g, torch.Generator) and g.device.type == "cpu" for g in gens)
     ):
-        cpu = torch.randn(shape, generator=generator, device="cpu", dtype=dtype, layout=layout)
+        cpu = _orig_randn_tensor(tuple(shape), generator=generator, device="cpu", dtype=dtype, layout=layout)
         return to_device_unqueued(cpu, dev)
     return _orig_randn_tensor(shape, generator=generator, device=device, dtype=dtype, layout=layout)
 

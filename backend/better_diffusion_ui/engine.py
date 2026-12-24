@@ -274,19 +274,25 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
 
 
 def generate(
-    p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings
-) -> tuple[Image.Image, dict[str, Any]]:
-    """Return (image, resolved_meta). Blocking; call it from a thread."""
+    p: GenerateParams,
+    r: schemas.JobReporter,
+    s: settings.SystemSettings,
+    seeds: list[int] | None = None,
+) -> tuple[list[Image.Image], dict[str, Any]]:
+    """Return (images, resolved_meta). Blocking; call it from a thread."""
     # indexless "cuda" (torch.cuda.synchronize, is_bf16_supported, streams) follows the thread's current device.
     # Load in inference mode too: matmul folds strided inputs differently for weights that require grad, so weights
     # made outside it (offload off) gave other images than offload's onloaded copies
     with torch.accelerator.device_index(_device_index(s)), torch.inference_mode():
-        return _generate(p, r, s)
+        return _generate(p, r, s, seeds=seeds)
 
 
 def _generate(
-    p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings
-) -> tuple[Image.Image, dict[str, Any]]:
+    p: GenerateParams,
+    r: schemas.JobReporter,
+    s: settings.SystemSettings,
+    seeds: list[int] | None = None,
+) -> tuple[list[Image.Image], dict[str, Any]]:
     pipe = _load(p, r, s)
     cancelled = r.cancelled
     if cancelled():
@@ -314,7 +320,7 @@ def _generate(
                 # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
                 with pipelines.runtime.side_stream(image.device):
                     image = image.cpu()
-            r.preview(preview.to_data_url(image))
+            r.previews(preview.to_data_urls(image))
         except Exception:  # a broken preview must never fail the generation itself
             log.exception("preview failed")
 
@@ -345,10 +351,11 @@ def _generate(
                 on_total_steps=r.total_steps,
                 on_latents=on_latents,
                 rng_device="cpu" if s.cpu_rng else device,
+                seeds=seeds,
             )
     finally:
         if previews is not None:
-            previews.shutdown()  # jobs clears job.preview after we return; don't let a late preview land after that
+            previews.shutdown()  # jobs clears job.previews after we return; don't let a late preview land after that
         pipelines.offload.reset_streamed_blocks()
 
 
@@ -472,14 +479,15 @@ def _tunable_op(enabled: bool, p: GenerateParams, cancelled: Callable[[], bool])
     folder.mkdir(parents=True, exist_ok=True)
     tag = hashlib.sha1(repr(sorted(tunable.get_validators())).encode()).hexdigest()[:8]
     tunable.set_filename(str(folder / f"results_{tag}.csv"), insert_device_ordinal=True)
-    key = (_loaded_key, p.width, p.height)
+    key = (_loaded_key, p.width, p.height, p.batch_size)
     fresh = key not in _tuned
     log.info(
-        "TunableOp %s for %s %dx%d (results_%s.csv)",
+        "TunableOp %s for %s %dx%d batch=%d (results_%s.csv)",
         "tuning" if fresh else "using cached results",
         p.architecture,
         p.width,
         p.height,
+        p.batch_size,
         tag,
     )
     tunable.tuning_enable(fresh)

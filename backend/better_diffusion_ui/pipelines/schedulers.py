@@ -24,7 +24,7 @@ from diffusers import (
 )
 from diffusers.schedulers.scheduling_utils import SchedulerOutput
 
-from .runtime import async_randn_tensor, to_device_unqueued
+from .runtime import GeneratorArg, async_randn_tensor, to_device_unqueued
 
 _ER_INTEGRATION_POINTS = 200
 
@@ -41,7 +41,7 @@ class ERSDEMixin:
     Subclasses map sigmas to (alpha, lambda = sigma / alpha) and the model output to x0.
     """
 
-    generator: torch.Generator | None = None
+    generator: GeneratorArg | None = None
 
     def er_alphas_lambdas(self, sigmas: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]: ...
 
@@ -60,7 +60,7 @@ class ERSDEMixin:
         model_output: torch.Tensor,
         timestep: Any,
         sample: torch.Tensor,
-        generator: torch.Generator | None = None,
+        generator: GeneratorArg | None = None,
         return_dict: bool = True,
     ) -> Any:
         sched: Any = self
@@ -144,7 +144,7 @@ class RESMixin:
     c: tuple[float, ...] = (0.0,)
     history = 2
     eta = 0.0
-    generator: torch.Generator | None = None
+    generator: GeneratorArg | None = None
 
     def res_denoised(self, model_output: torch.Tensor, sample: torch.Tensor, sigma: float) -> torch.Tensor: ...
 
@@ -202,7 +202,7 @@ class RESMixin:
         model_output: torch.Tensor,
         timestep: Any,
         sample: torch.Tensor,
-        generator: torch.Generator | None = None,
+        generator: GeneratorArg | None = None,
         return_dict: bool = True,
         **_: Any,
     ) -> Any:
@@ -338,7 +338,7 @@ class GridSigmasMixin:
     """Runs a flow-matching scheduler on the sigmas (terminal 0 included) produced by a separate `grid` scheduler."""
 
     grid: Any
-    generator: torch.Generator | None = None
+    generator: GeneratorArg | None = None
     terminal_sigma = 0.0
 
     def set_timesteps(
@@ -425,7 +425,7 @@ FLOW_SAMPLERS: dict[str, tuple[type, dict[str, Any]]] = {
 }
 
 
-def make_flow_scheduler(sampler: str, grid: Any, generator: torch.Generator | None = None) -> Any:
+def make_flow_scheduler(sampler: str, grid: Any, generator: GeneratorArg | None = None) -> Any:
     """`generator` should be the pipeline's own: a fresh one with the same seed would re-add the initial noise."""
     cls, kwargs = FLOW_SAMPLERS[sampler]
     params = inspect.signature(cls.__init__).parameters
@@ -459,7 +459,7 @@ class ShiftedBetaGrid(FlowMatchEulerDiscreteScheduler):
 
 
 def make_shifted_flow_scheduler(
-    sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None
+    sampler: str, schedule: str, shift: float, generator: GeneratorArg | None = None
 ) -> Any:
     """A FLOW_SAMPLERS sampler on a static-shift grid spaced by `schedule`: Simple, Karras, Exponential or Beta."""
     grid = (ShiftedBetaGrid if schedule == "Beta" else FlowMatchEulerDiscreteScheduler)(

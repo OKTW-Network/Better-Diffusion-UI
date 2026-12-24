@@ -49,6 +49,8 @@ export const MIN_DIM = 256
 export const MAX_DIM = 2048
 export const MAX_STEPS = 150
 export const MAX_CFG = 30
+export const MAX_BATCH_SIZE = 16
+export const MAX_BATCH_COUNT = 100
 const MIN_RATIO = MIN_DIM / MAX_DIM
 const MAX_RATIO = MAX_DIM / MIN_DIM
 
@@ -188,7 +190,7 @@ const RESET_SAMPLING_OPTIONS = Object.fromEntries(
   SAMPLING_OPTION_KEYS.map((k) => [k, null]),
 ) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
 
-export const pickSamplingOptions = (m: Partial<GenerateParams>) =>
+export const pickSamplingOptions = (m: Partial<SamplingOptions>) =>
   Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
     GenerateParams,
     (typeof SAMPLING_OPTION_KEYS)[number]

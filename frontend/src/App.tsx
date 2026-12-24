@@ -83,6 +83,7 @@ const FIELD_LABELS = {
   steps: 'steps',
   cfg: 'cfgScale',
   seed: 'seed',
+  batch: 'batch',
 } as const
 
 export default function App() {
@@ -121,7 +122,11 @@ export default function App() {
     insertIntoPrompt: insertPrompt,
     commitForSubmit,
   } = params
-  const [activeImage, setActiveImage] = useState<ImageMeta | null>(null)
+  const [batchView, setBatchView] = useState<{ images: ImageMeta[]; focusedId: string | null }>({
+    images: [],
+    focusedId: null,
+  })
+  const { images: batchImages, focusedId: focusedBatchId } = batchView
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   const [pendingModel, setPendingModel] = useState<{ entry: ModelEntry; arch: ArchitectureInfo } | null>(null)
@@ -146,10 +151,26 @@ export default function App() {
   const [liveInspectorOpen, setLiveInspectorOpen] = useState(false)
   const [mobileToast, showMobileToast] = useTimedFlag<string>(2000)
 
+  function removeBatchImage(id: string) {
+    setBatchView((cur) => {
+      const idx = cur.images.findIndex((m) => m.id === id)
+      if (idx < 0) return cur
+      const nextImages = cur.images.filter((m) => m.id !== id)
+      let focusedId = cur.focusedId
+      if (nextImages.length <= 1) focusedId = null
+      else if (focusedId === id) focusedId = (nextImages[idx] ?? nextImages[idx - 1])?.id ?? null
+      return { images: nextImages, focusedId }
+    })
+  }
+
   const generation = useGenerationJob({
     initialJobId: initialSession.jobId,
-    onJobImage: setActiveImage,
-    onImageDeleted: (id) => setActiveImage((cur) => (cur?.id === id ? null : cur)),
+    onJobImages: (nextImages) =>
+      setBatchView((cur) => ({
+        images: nextImages,
+        focusedId: cur.focusedId && nextImages.some((m) => m.id === cur.focusedId) ? cur.focusedId : null,
+      })),
+    onImageDeleted: removeBatchImage,
   })
   const { reportError } = generation
 
@@ -160,7 +181,7 @@ export default function App() {
       const idx = currentList.findIndex((m) => m.id === id)
       const nextList = currentList.filter((m) => m.id !== id)
       qc.setQueryData(IMAGES_KEY, nextList)
-      setActiveImage((cur) => (cur?.id === id ? null : cur))
+      removeBatchImage(id)
       setSelectedHistoryId((cur) => {
         if (cur !== id) return cur
         const fallback = nextList[idx] ?? nextList[idx - 1]
@@ -192,22 +213,34 @@ export default function App() {
   const selectedHistory = selectedHistoryId
     ? (imageList.find((m) => m.id === selectedHistoryId) ?? null)
     : null
+  const focusedBatchIndex = focusedBatchId
+    ? batchImages.findIndex((m) => m.id === focusedBatchId)
+    : -1
+  const focusedBatchImage =
+    !selectedHistory && batchImages.length > 1 && focusedBatchIndex >= 0
+      ? batchImages[focusedBatchIndex]
+      : null
 
   // Reset open mobile drawer when entering desktop layout
   if (isDesktop && mobilePanel !== 'none') setMobilePanel('none')
 
-  const navigateHistory = useCallback(
+  const navigateStage = useCallback(
     (delta: -1 | 1) => {
-      const idx = imageList.findIndex((m) => m.id === selectedHistoryId)
-      const next = imageList[idx + delta]
-      if (idx >= 0 && next) setSelectedHistoryId(next.id)
+      if (selectedHistory) {
+        const idx = imageList.findIndex((m) => m.id === selectedHistoryId)
+        const next = imageList[idx + delta]
+        if (idx >= 0 && next) setSelectedHistoryId(next.id)
+      } else if (focusedBatchIndex >= 0) {
+        const next = batchImages[focusedBatchIndex + delta]
+        if (next) setBatchView((cur) => ({ ...cur, focusedId: next.id }))
+      }
     },
-    [imageList, selectedHistoryId],
+    [selectedHistory, imageList, selectedHistoryId, focusedBatchIndex, batchImages],
   )
 
-  // Keyboard shortcuts while inspecting history
+  // Keyboard shortcuts while inspecting history or a zoomed batch image
   useEffect(() => {
-    if (!selectedHistory || pendingDeleteId !== null || pendingModel !== null || mobilePanel !== 'none') return
+    if ((!selectedHistory && !focusedBatchImage) || pendingDeleteId !== null || pendingModel !== null || mobilePanel !== 'none') return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]')) return
@@ -221,15 +254,16 @@ export default function App() {
         return
       }
       if (e.key === 'Escape') {
-        setSelectedHistoryId(null)
+        if (selectedHistory) setSelectedHistoryId(null)
+        else setBatchView((cur) => ({ ...cur, focusedId: null }))
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault()
-        navigateHistory(e.key === 'ArrowLeft' ? -1 : 1)
+        navigateStage(e.key === 'ArrowLeft' ? -1 : 1)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedHistory, pendingDeleteId, pendingModel, mobilePanel, navigateHistory])
+  }, [selectedHistory, focusedBatchImage, pendingDeleteId, pendingModel, mobilePanel, navigateStage])
 
   function triggerFeedback(
     key: string,
@@ -344,7 +378,8 @@ export default function App() {
 
   const closeStage = () => {
     if (selectedHistory) setSelectedHistoryId(null)
-    else setActiveImage(null)
+    else if (focusedBatchImage) setBatchView((cur) => ({ ...cur, focusedId: null }))
+    else setBatchView({ images: [], focusedId: null })
   }
 
   const pendingModelProfile =
@@ -390,13 +425,22 @@ export default function App() {
     triggerFeedback('prompt')
   }
 
+  const currentBatchSize =
+    generation.busy && generation.job
+      ? (generation.job.params.batch_size ?? 1)
+      : batchImages.length
+  const isBatchGrid = !selectedHistory && currentBatchSize > 1 && focusedBatchImage === null
+  const singleGeneratedImage =
+    !selectedHistory && !generation.busy && batchImages.length === 1 ? batchImages[0] : null
+  const stageImage = selectedHistory ?? focusedBatchImage ?? singleGeneratedImage
+
   const modelsNode =
     navSection === 'models' ? (
       <Suspense fallback={<Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}>
         <ModelLibrary
           architectures={catalog.data?.architectures ?? []}
           identifyAll={identifyAll}
-          currentImageId={(selectedHistory ?? activeImage)?.id ?? null}
+          currentImageId={stageImage?.id ?? null}
           appliedModelKey={recentlyAppliedModel}
           onUse={requestLibraryModel}
           onDeleted={handleModelDeleted}
@@ -487,14 +531,16 @@ export default function App() {
   )
 
   const activeSummary = `${activeArch?.label ?? genParams.architecture} · ${genParams.width}×${genParams.height}`
-  const stageImage = selectedHistory ?? activeImage
+  const batchTotalSetting = (genParams.batch_size ?? 1) * (genParams.batch_count ?? 1)
   const inspectorOpen = selectedHistory ? historyInspectorOpen : liveInspectorOpen
   const setInspectorOpen = selectedHistory ? setHistoryInspectorOpen : setLiveInspectorOpen
   let inspected: InspectedParams | null = stageImage
-  if (generation.busy && !selectedHistory && generation.job) {
+  if (generation.busy && !selectedHistory && !focusedBatchImage && generation.job) {
     const p = generation.job.params
     const fallbacks = { components: p.components ?? {}, loras: p.loras ?? [] }
     inspected = { ...p, ...fallbacks, seed: p.seed ?? '', sampler: p.sampler ?? '' }
+  } else if (isBatchGrid && batchImages.length > 0) {
+    inspected = { ...batchImages[0], batch_pos: undefined }
   }
   if (mobilePanel === 'inspector' && !inspected) setMobilePanel('none')
 
@@ -504,7 +550,13 @@ export default function App() {
 
       <GenerationStage
         image={stageImage}
+        batchImages={batchImages}
         isHistory={selectedHistory !== null}
+        batchPosition={
+          focusedBatchImage
+            ? { index: focusedBatchIndex, total: batchImages.length }
+            : null
+        }
         busy={generation.busy}
         job={generation.job}
         activeSummary={activeSummary}
@@ -526,9 +578,11 @@ export default function App() {
             />
           )
         }
+        onSelectBatchImage={(id) => setBatchView((cur) => ({ ...cur, focusedId: id }))}
+        onBackToGrid={() => setBatchView((cur) => ({ ...cur, focusedId: null }))}
         onClose={closeStage}
         onDelete={handleDeleteImage}
-        onNavigate={navigateHistory}
+        onNavigate={navigateStage}
         onOpenInspector={() => {
           if (isDesktop) setInspectorOpen((o) => !o)
           else setMobilePanel('inspector')
@@ -553,6 +607,7 @@ export default function App() {
           showNegative,
           onShowNegativeChange: params.setShowNegative,
           busy: generation.busy,
+          batchTotal: batchTotalSetting,
           statusView: generation.statusView,
           error: generation.error,
           onDismissError: generation.dismissError,

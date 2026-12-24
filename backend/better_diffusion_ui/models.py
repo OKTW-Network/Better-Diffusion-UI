@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 
 from . import MODELS, lnk
 from .architectures import ARCHITECTURES, GGUF_FOLDERS, SLOT_FOLDERS, find_default_source
-from .schemas import ArchitectureId, LoraRef, ModelsCatalog, SamplingOptions, Seed
+from .schemas import ArchitectureId, BatchSeedMode, LoraRef, ModelsCatalog, SamplingOptions, Seed
 
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
@@ -47,6 +47,9 @@ class GenerateParams(SamplingOptions):
     sampler: str | None = None
     scheduler: str | None = Field(None, description="Schedule type, e.g. Karras")
     seed: Seed | None = Field(None, description="random if omitted")
+    batch_size: int = Field(1, ge=1, le=16, description="Images generated in parallel per batch")
+    batch_count: int = Field(1, ge=1, le=100, description="Number of sequential batches to run")
+    batch_seed_mode: BatchSeedMode = Field("increment", description="How seeds are assigned across images in a batch")
 
     @model_validator(mode="after")
     def _validate_model_selection(self):

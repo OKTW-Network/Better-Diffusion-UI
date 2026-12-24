@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -394,7 +394,7 @@ class _TrailingFixMixin:
         super().set_timesteps(None, *args, **kwargs, timesteps=trailing.astype(np.int64).tolist())  # type: ignore[misc]
 
 
-def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False, seed: int = 0):
+def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = False, seed: int | Sequence[int] = 0):
     cls, sampler_kwargs = _SAMPLERS[sampler]
     if schedule == "Beta":
         cls = type(f"TimestepBeta{cls.__name__}", (_TimestepBetaMixin, cls), {})
@@ -405,7 +405,10 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     base = {k: v for k, v in _BASE_SCHEDULER_CONFIG.items() if k in params}
     kwargs = {**base, **sampler_kwargs, **_SCHEDULES[schedule]}
     if "noise_sampler_seed" in params:
-        kwargs["noise_sampler_seed"] = seed
+        if isinstance(seed, Sequence):
+            kwargs["noise_sampler_seed"] = list(seed) if len(seed) > 1 else seed[0]
+        else:
+            kwargs["noise_sampler_seed"] = seed
     if v_pred:
         if "rescale_betas_zero_snr" not in params:
             raise ValueError(f"{sampler} does not support v-prediction models")
@@ -495,10 +498,12 @@ class _SDXLAttnProcessor:
         else:
             query = attn.to_q(hidden_states)
             head_dim = query.shape[-1] // heads
-            query = query.view(batch_size, -1, heads, head_dim).transpose(1, 2)
             if kv_cache is not None and self.kv_index is not None:
                 key, value = kv_cache[self.kv_index]
+                # Fold per-prompt batch images into Q sequence dim so standard 4D SDPA shares K/V with zero copy.
+                query = query.reshape(key.shape[0], -1, heads, head_dim).transpose(1, 2)
             else:
+                query = query.view(batch_size, -1, heads, head_dim).transpose(1, 2)
                 src = hidden_states if encoder_hidden_states is None else encoder_hidden_states
                 key = attn.to_k(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
                 value = attn.to_v(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
@@ -591,10 +596,12 @@ class SDXLRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, dict[str, Any]]:
+        seeds: list[int] | None = None,
+    ) -> tuple[list[Image.Image], dict[str, Any]]:
+        batch_seeds = seeds or [p.seed]
         v_pred = self.v_pred if p.prediction in (None, "auto") else p.prediction == "v_prediction"
         actual_prediction = "v_prediction" if v_pred else "epsilon"
-        self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, p.seed)
+        self.pipe.scheduler = scheduler = _make_scheduler(p.sampler, p.scheduler, v_pred, batch_seeds)
         if on_latents is not None:
             _preview_x0(scheduler, on_latents)  # before prepare_async_scheduler, which hands step() a CPU timestep
         runtime.prepare_async_scheduler(scheduler, self.device)
@@ -654,23 +661,24 @@ class SDXLRunner:
                 kv_cache = _precompute_cross_attn_kv(self._cross_attns, kv_input)
             if on_status is not None:
                 on_status("preparing")
-            image = self.pipe(
+            images = self.pipe(
                 width=p.width,
                 height=p.height,
                 num_inference_steps=p.steps,
                 guidance_scale=p.cfg,
                 guidance_rescale=p.cfg_rescale,
-                generator=torch.Generator(rng_device or self.device).manual_seed(p.seed),
+                num_images_per_prompt=len(batch_seeds),
+                generator=runtime.make_generators(batch_seeds, rng_device or self.device),
                 callback_on_step_end=callback,
                 cross_attention_kwargs={"kv_cache": kv_cache} if kv_cache is not None else None,
                 **prompt_kwargs,
-            ).images[0]
+            ).images
             pacer.flush()
         except BaseException:
             pacer.close()
             self.pipe.maybe_free_model_hooks()
             raise
-        return image, {"prediction": actual_prediction}
+        return list(images), {"prediction": actual_prediction}
 
 
 def _build_pipeline(

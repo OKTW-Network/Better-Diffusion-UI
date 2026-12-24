@@ -394,8 +394,8 @@ export interface paths {
          *     refetch), `ping`, and `shutdown` before the server stops. Messages caused by a request carry its X-Client-Id as `origin`.
          *
          *     `client` is the tab's X-Client-Id. Previews of a job only go to the tab that submitted it, or that follows
-         *     it as `job` (a job submitted before a reload); a `job` message only includes `preview` when it changed,
-         *     and clients keep the previous one otherwise.
+         *     it as `job` (a job submitted before a reload); a `job` message omits `previews` and `images` when unchanged
+         *     since the previous message, and clients keep their previous values otherwise.
          */
         get: operations["server_events_api_events_get"];
         put?: never;
@@ -801,6 +801,25 @@ export interface components {
              * @description random if omitted
              */
             seed?: string | null;
+            /**
+             * Batch Size
+             * @description Images generated in parallel per batch
+             * @default 1
+             */
+            batch_size: number;
+            /**
+             * Batch Count
+             * @description Number of sequential batches to run
+             * @default 1
+             */
+            batch_count: number;
+            /**
+             * Batch Seed Mode
+             * @description How seeds are assigned across images in a batch
+             * @default increment
+             * @enum {string}
+             */
+            batch_seed_mode: "increment" | "random";
         };
         /** GpuInfo */
         GpuInfo: {
@@ -963,6 +982,16 @@ export interface components {
             scheduler?: string | null;
             /** Duration Sec */
             duration_sec: number;
+            /** Batch Id */
+            batch_id?: string | null;
+            /** Batch Size */
+            batch_size?: number | null;
+            /** Batch Count */
+            batch_count?: number | null;
+            /** Batch Seed Mode */
+            batch_seed_mode?: ("increment" | "random") | null;
+            /** Batch Pos */
+            batch_pos?: number | null;
         };
         /** Job */
         Job: {
@@ -982,6 +1011,11 @@ export interface components {
             step: number;
             /** Total Steps */
             total_steps?: number | null;
+            /**
+             * Batch Index
+             * @default 0
+             */
+            batch_index: number;
             /**
              * Step Rate
              * @description Denoising speed in steps per second
@@ -1040,11 +1074,12 @@ export interface components {
              */
             progress?: number | null;
             /**
-             * Preview
-             * @description JPEG data URL of the latest denoising step
+             * Previews
+             * @description JPEG data URLs of the latest denoising step
              */
-            preview?: string | null;
-            image?: components["schemas"]["ImageMeta"] | null;
+            previews?: string[];
+            /** Images */
+            images?: components["schemas"]["ImageMeta"][];
             /** Error */
             error?: string | null;
         };
@@ -1229,6 +1264,22 @@ export interface components {
              * @description random if omitted
              */
             seed?: string | null;
+            /**
+             * Batch Size
+             * @description Images generated in parallel per batch
+             */
+            batch_size?: number;
+            /**
+             * Batch Count
+             * @description Number of sequential batches to run
+             */
+            batch_count?: number;
+            /**
+             * Batch Seed Mode
+             * @description How seeds are assigned across images in a batch
+             * @enum {string}
+             */
+            batch_seed_mode?: "increment" | "random";
         };
         /** ProfilePatch */
         ProfilePatch: {
@@ -1510,6 +1561,11 @@ export interface components {
             slg_layers?: number[] | null;
             /** Slg Scale */
             slg_scale?: number | null;
+            /**
+             * Batch Size
+             * @default 1
+             */
+            batch_size: number;
         };
     };
     responses: never;

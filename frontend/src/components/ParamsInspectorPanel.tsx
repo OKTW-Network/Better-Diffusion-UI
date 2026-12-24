@@ -113,6 +113,27 @@ export function ParamsInspectorPanel({
     if (typeof v === 'boolean') return t(v ? 'on' : 'off')
     return String(v)
   }
+  const batchSize = params.batch_size ?? 1
+  const batchCount = params.batch_count ?? 1
+  const batchRows =
+    batchSize > 1 || batchCount > 1
+      ? [
+          { label: t('batchSize'), value: String(batchSize), tabular: true },
+          { label: t('batchCount'), value: String(batchCount), tabular: true },
+          ...(params.batch_seed_mode
+            ? [
+                {
+                  label: t('batchSeedMode'),
+                  value: t(params.batch_seed_mode === 'random' ? 'seedModeRandom' : 'seedModeIncrement'),
+                  tabular: false,
+                },
+              ]
+            : []),
+          ...(params.batch_pos != null
+            ? [{ label: t('batchPos'), value: `#${params.batch_pos + 1} / ${batchSize * batchCount}`, tabular: true }]
+            : []),
+        ]
+      : null
 
   return (
     <aside
@@ -302,6 +323,32 @@ export function ParamsInspectorPanel({
         >
           <p className="font-mono text-xs tabular-nums">{params.seed}</p>
         </ParamCard>
+
+        {batchRows && (
+          <ParamCard
+            label={t('batch')}
+            applied={recentlyApplied === 'batch'}
+            onApply={() =>
+              onApplyFields(
+                {
+                  batch_size: batchSize,
+                  batch_count: batchCount,
+                  ...(params.batch_seed_mode ? { batch_seed_mode: params.batch_seed_mode } : {}),
+                },
+                'batch',
+              )
+            }
+          >
+            <div className="grid gap-0.5 text-xs">
+              {batchRows.map((row) => (
+                <div key={row.label} className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">{row.label}</span>
+                  <span className={cn('font-medium', row.tabular && 'tabular-nums')}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+          </ParamCard>
+        )}
 
         {(!applicableSampler || params.created_at) && (
           <div className="mt-1 grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">

@@ -12,6 +12,7 @@ export type CpuOffloadMode = SystemSettings['cpu_offload']
 export type Precision = SystemSettings['compute_dtype']
 export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
+export type BatchSeedMode = NonNullable<GenerateParams['batch_seed_mode']>
 export type Job = components['schemas']['Job']
 export type JobStage = NonNullable<Job['stage']>
 export type ImageMeta = components['schemas']['ImageMeta']

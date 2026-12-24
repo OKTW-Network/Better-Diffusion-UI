@@ -46,25 +46,72 @@ def _job(job_id: str, **fields) -> jobs.Job:
 
 def test_job_messages_send_each_preview_once_and_stop_after_the_final_state():
     q = _subscriber(job="a")
-    job = _job("a", status="running", step=1, preview="data:a")
+    job = _job("a", status="running", step=1, previews=["data:a"])
 
     def ticked() -> list[dict]:
         events.tick()
         return [m["job"] for m in _drain(q)]
 
     [first] = ticked()
-    assert (first["status"], first["step"], first["preview"]) == ("running", 1, "data:a")
+    assert (first["status"], first["step"], first["previews"]) == ("running", 1, ["data:a"])
     assert ticked() == []
-    job.step = 2  # a step without a new preview must not resend the old one
+    job.step = 2  # a step without new previews must not resend the old ones
     [msg] = ticked()
     assert msg["step"] == 2
-    assert "preview" not in msg
-    job.preview = "data:b"
-    assert ticked()[0]["preview"] == "data:b"
-    job.preview, job.step, job.status = None, 3, "done"  # clearing it is a change too
+    assert "previews" not in msg
+    job.previews = ["data:b1", "data:b2"]
+    assert ticked()[0]["previews"] == ["data:b1", "data:b2"]
+    job.previews, job.step, job.status = [], 3, "done"  # clearing them is a change too
     [final] = ticked()
-    assert (final["status"], final["step"], final["preview"]) == ("done", 3, None)
+    assert (final["status"], final["step"], final["previews"]) == ("done", 3, [])
     assert ticked() == []
+
+
+def test_job_messages_send_images_only_when_changed_and_include_them_in_snapshot():
+    from better_diffusion_ui import store
+
+    def meta(image_id: str) -> store.ImageMeta:
+        return store.ImageMeta(
+            id=image_id,
+            created_at="",
+            model="sdxl: x",
+            architecture="sdxl",
+            components={},
+            prompt="cat",
+            negative_prompt="",
+            width=64,
+            height=64,
+            steps=3,
+            cfg=7.0,
+            seed=1,
+            sampler="Euler",
+            duration_sec=0.1,
+        )
+
+    q = _subscriber(job="a")
+    job = _job("a", status="running", step=1, images=[meta("img1")])
+    events.tick()
+    [first] = [m["job"] for m in _drain(q)]
+    assert [m["id"] for m in first["images"]] == ["img1"]
+
+    job.step = 2  # step-only tick must omit unchanged images
+    events.tick()
+    [step_msg] = [m["job"] for m in _drain(q)]
+    assert step_msg["step"] == 2 and "images" not in step_msg
+
+    # snapshot still carries the full current image list
+    snap = events.snapshot(events.Subscriber(job="a"))
+    assert [m["id"] for m in snap["jobs"][0]["images"]] == ["img1"]
+
+    job.images = [meta("img1"), meta("img2")]
+    events.tick()
+    [append_msg] = [m["job"] for m in _drain(q)]
+    assert [m["id"] for m in append_msg["images"]] == ["img1", "img2"]
+
+    job.images = [meta("img2")]  # deletion also sends the updated list
+    events.tick()
+    [del_msg] = [m["job"] for m in _drain(q)]
+    assert [m["id"] for m in del_msg["images"]] == ["img2"]
 
 
 def test_job_that_finishes_between_ticks_still_sends_its_final_state():
@@ -90,26 +137,26 @@ def test_job_cancelled_while_a_tick_reads_it_leaves_no_ghost_in_snapshots(monkey
 
 def test_previews_only_go_to_tabs_following_the_job():
     owner, follower, other = _subscriber(client="tab1"), _subscriber(client="tab2", job="a"), _subscriber()
-    job = _job("a", status="running", step=1, preview="data:1", owner="tab1")
+    job = _job("a", status="running", step=1, previews=["data:1"], owner="tab1")
     events.tick()
-    assert [m["job"]["preview"] for m in _drain(owner) + _drain(follower)] == ["data:1", "data:1"]
+    assert [m["job"]["previews"] for m in _drain(owner) + _drain(follower)] == [["data:1"], ["data:1"]]
     [msg] = _drain(other)
-    assert (msg["job"]["step"], "preview" in msg["job"]) == (1, False)
-    job.preview = "data:2"  # a new preview alone: nothing for the other tab
+    assert (msg["job"]["step"], "previews" in msg["job"]) == (1, False)
+    job.previews = ["data:2"]  # new previews alone: nothing for the other tab
     events.tick()
     assert (len(_drain(owner)), len(_drain(follower)), _drain(other)) == (1, 1, [])
-    snaps = [events.snapshot(events.Subscriber(client=c))["jobs"][0]["preview"] for c in ("tab1", "tab3")]
-    assert snaps == ["data:2", None]
+    snaps = [events.snapshot(events.Subscriber(client=c))["jobs"][0]["previews"] for c in ("tab1", "tab3")]
+    assert snaps == [["data:2"], []]
 
 
 def test_snapshot_lists_unfinished_jobs_in_submission_order_with_their_last_preview():
-    _job("a", status="running", preview="data:a")
+    _job("a", status="running", previews=["data:a"])
     _job("b")
     events.tick()
     _job("c", status="done")
     events.tick()
     snap = events.snapshot(events.Subscriber(job="a"))
-    assert [(j["id"], j["preview"]) for j in snap["jobs"]] == [("a", "data:a"), ("b", None)]
+    assert [(j["id"], j["previews"]) for j in snap["jobs"]] == [("a", ["data:a"]), ("b", [])]
 
 
 def test_finished_download_refreshes_the_model_lists():

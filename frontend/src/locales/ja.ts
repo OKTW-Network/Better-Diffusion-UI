@@ -389,6 +389,19 @@ const ja: Locale = {
   profileExpandAll: 'すべて展開',
   profileCollapseAll: 'すべて折りたたむ',
   profileChangesCount_other: '{{count}} 件の変更',
+
+  batch: 'バッチ',
+  batchSize: 'バッチサイズ',
+  batchCount: 'バッチ回数',
+  batchSeedMode: 'バッチシードモード',
+  seedModeIncrement: '連番',
+  seedModeRandom: 'ランダム',
+  batchTotalImages: '合計 {{count}} 枚',
+  generateCount: '生成 ×{{count}}',
+  batchRound: 'バッチ {{current}}/{{total}}',
+  generatedCount: '{{count}} 枚生成済み',
+  batchPos: '順番',
+  backToGrid: 'グリッドに戻る',
 }
 
 export default ja

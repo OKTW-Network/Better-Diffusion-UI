@@ -787,3 +787,13 @@ def test_moss_runner_progress_cancel_and_restore():
     assert cancel_steps == [1, 2]
     assert pipe.free_calls == 1
     assert pipe.scheduler.step.__func__ is type(pipe.scheduler).step
+
+
+def test_resolve_batch_seeds():
+    from better_diffusion_ui import jobs
+
+    assert jobs.resolve_batch_seeds(10, 4, "increment") == [10, 11, 12, 13]
+    assert jobs.resolve_batch_seeds(2**64 - 2, 4, "increment") == [2**64 - 2, 2**64 - 1, 0, 1]
+    rnd = jobs.resolve_batch_seeds(12345, 4, "random")
+    assert len(rnd) == 4 and rnd[0] == 12345
+    assert all(0 <= s < 2**32 for s in rnd[1:])

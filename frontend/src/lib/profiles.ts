@@ -26,7 +26,7 @@ import {
 } from './generation.ts'
 import { stripSafetensorsExt } from './utils.ts'
 
-export type ProfileGroupId = 'model' | 'lora' | 'prompt' | 'dimensions' | 'sampling' | 'system'
+export type ProfileGroupId = 'model' | 'lora' | 'prompt' | 'dimensions' | 'sampling' | 'batch' | 'system'
 
 export type ProfileFieldKey =
   | 'base_model'
@@ -44,6 +44,9 @@ export type ProfileFieldKey =
   | 'cfg_rescale'
   | 'shift'
   | 'skip_layers'
+  | 'batch_size'
+  | 'batch_count'
+  | 'batch_seed_mode'
   | 'cpu_offload'
   | 'vae_tiling'
   | 'compute_dtype'
@@ -134,6 +137,15 @@ export const PROFILE_GROUPS: readonly ProfileGroupSpec[] = [
       gen('cfg_rescale', 'sampling', 'cfgRescale', ['cfg_rescale'], 'cfg_rescale'),
       gen('shift', 'sampling', 'shift', ['shift'], 'shift'),
       gen('skip_layers', 'sampling', 'skipLayers', SKIP_LAYER_KEYS, 'skip_layers'),
+    ],
+  },
+  {
+    id: 'batch',
+    labelKey: 'batch',
+    fields: [
+      gen('batch_size', 'batch', 'batchSize', ['batch_size']),
+      gen('batch_count', 'batch', 'batchCount', ['batch_count']),
+      gen('batch_seed_mode', 'batch', 'batchSeedMode', ['batch_seed_mode']),
     ],
   },
   {
@@ -282,6 +294,9 @@ function buildNormalizedGenRecord(
     sampler,
     scheduler,
     seed: genParams.seed ?? null,
+    batch_size: genParams.batch_size ?? 1,
+    batch_count: genParams.batch_count ?? 1,
+    batch_seed_mode: genParams.batch_seed_mode ?? 'increment',
   }
   for (const k of SAMPLING_OPTION_KEYS) {
     if (filterByArch) {
@@ -480,6 +495,15 @@ export function applyProfileToGeneration(
   }
   if (selected.has('seed') && Object.hasOwn(g, 'seed')) {
     next = { ...next, seed: g.seed ?? null }
+  }
+  if (selected.has('batch_size') && typeof g.batch_size === 'number') {
+    next = { ...next, batch_size: g.batch_size }
+  }
+  if (selected.has('batch_count') && typeof g.batch_count === 'number') {
+    next = { ...next, batch_count: g.batch_count }
+  }
+  if (selected.has('batch_seed_mode') && g.batch_seed_mode != null) {
+    next = { ...next, batch_seed_mode: g.batch_seed_mode }
   }
 
   // 5. Architecture-conditional options (table-driven)

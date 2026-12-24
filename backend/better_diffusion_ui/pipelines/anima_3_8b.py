@@ -151,6 +151,7 @@ class Anima38BTransformer(CosmosTransformer3DModel):
         self._prompt_slots: list[tuple[torch.Tensor, list[int]]] = []
         # The positive prompt's Qwen3.5 states, set by the runner; _BindSemanticStep attaches them to `prompts`
         self.semantic: list[torch.Tensor] = []
+        self._uniform_timestep = False
 
     def add_prompt(self, **native: torch.Tensor) -> torch.Tensor:
         """Store one prompt's native adapter inputs; returns its index."""
@@ -217,7 +218,11 @@ class Anima38BTransformer(CosmosTransformer3DModel):
         rows = next((r for slot, r in self._prompt_slots if prompt_index is slot), None)
         if rows is None:
             rows = prompt_index[:, 0, 0].long().tolist()
-        context = torch.cat([self.condition(self.prompts[i], timesteps[r : r + 1]) for r, i in enumerate(rows)])
+            self._prompt_slots.append((prompt_index, rows))
+        if len(rows) > 1 and len(set(rows)) == 1 and self._uniform_timestep:
+            context = self.condition(self.prompts[rows[0]], timesteps[:1]).expand(len(rows), -1, -1)
+        else:
+            context = torch.cat([self.condition(self.prompts[i], timesteps[r : r + 1]) for r, i in enumerate(rows)])
         return context.to(prompt_index.dtype)
 
     def forward(
@@ -276,6 +281,8 @@ class _ExactTimestepStep(AnimaLoopBeforeDenoiser):
 
     def __call__(self, components: Any, block_state: Any, i: int, t: torch.Tensor) -> tuple[Any, Any]:
         components, block_state = super().__call__(components, block_state, i, t)
+        if (transformer := getattr(components, "transformer", None)) is not None:
+            transformer._uniform_timestep = True
         timestep = t.expand(block_state.latents.shape[0]).float()
         block_state.timestep = timestep / components.scheduler.config.num_train_timesteps
         return components, block_state
@@ -347,9 +354,10 @@ class Anima38BRunner(anima.AnimaRunner):
 
     def generate(
         self, p: GenerateParams, on_step: Callable[[int], None], cancelled: Callable[[], bool], **kwargs: Any
-    ) -> tuple[Image.Image, dict[str, Any]]:
+    ) -> tuple[list[Image.Image], dict[str, Any]]:
         transformer = self.pipe.transformer
         transformer.prompts, transformer._prompt_slots = [], []
+        transformer._uniform_timestep = False
         on_status = kwargs.get("on_status")
         try:
             try:
@@ -375,6 +383,7 @@ class Anima38BRunner(anima.AnimaRunner):
             return super().generate(p, on_step, cancelled, **kwargs)
         finally:
             transformer.prompts, transformer.semantic, transformer._prompt_slots = [], [], []
+            transformer._uniform_timestep = False
 
 
 def load(spec: loading.LoadSpec) -> Anima38BRunner:

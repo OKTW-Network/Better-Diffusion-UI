@@ -14,6 +14,7 @@ import {
 } from '@/api/client'
 import { ProfileGroupCard } from '@/components/profiles/ProfileGroupCard'
 import { ProfileNameFields } from '@/components/profiles/ProfileNameFields'
+import { BatchSection } from '@/components/settings/BatchSection'
 import { DimensionsSection } from '@/components/settings/DimensionsSection'
 import { LoraList, ModelSection } from '@/components/settings/ModelSection'
 import { ProfileFieldContext } from '@/components/settings/profileFieldContext'
@@ -302,6 +303,14 @@ function EditDialogBody({
           <SamplingSection
             params={displayGen}
             activeArch={activeArch}
+            onChange={setGen}
+            highlightedField={null}
+          />
+        )
+      case 'batch':
+        return (
+          <BatchSection
+            params={genDraft}
             onChange={setGen}
             highlightedField={null}
           />

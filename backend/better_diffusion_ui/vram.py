@@ -90,6 +90,7 @@ class VramRequest(BaseModel):
     cfg: float
     slg_layers: list[int] | None = None
     slg_scale: float | None = None
+    batch_size: int = Field(1, ge=1)
 
 
 class VramEstimate(BaseModel):
@@ -247,10 +248,19 @@ def estimate(p: VramRequest, s: settings.SystemSettings) -> VramEstimate:
     pixels = p.width * p.height
     per_pixel, per_branch, fixed = _DENOISE[arch]
     tile = s.vae_tile_size if s.vae_tiling else max(p.width, p.height)
+    generating_px = (
+        (per_pixel + per_branch * (_branches(p) * p.batch_size - 1)) * pixels + fixed
+        if arch == "moss_image"
+        else ((per_pixel + per_branch * (_branches(p) - 1)) * pixels + fixed) * p.batch_size
+    )
+    rgb = 3 * pixels * vae
+    tile_decode = _DECODE_PER_PIXEL[arch] * min(tile, p.width) * min(tile, p.height) * vae // 2
     activations = {
         "encoding": _ENCODE[arch] * compute // 2,
-        "generating": int((per_pixel + per_branch * (_branches(p) - 1)) * pixels + fixed) * compute // 2,
-        "finishing": _DECODE_PER_PIXEL[arch] * min(tile, p.width) * min(tile, p.height) * vae // 2,
+        "generating": int(generating_px) * compute // 2,
+        "finishing": max(tile_decode + (p.batch_size - 1) * rgb, 2 * p.batch_size * rgb)
+        if p.batch_size > 1
+        else tile_decode,
     }
     everything = sum(m.total.bytes(width(name)) for name, m in weights.items())
     # shortcut: with fast_safetensors off, model and sequential offload leave unconverted weights in the file cache, which

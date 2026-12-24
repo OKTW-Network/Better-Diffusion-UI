@@ -1,4 +1,5 @@
 import type { ArchitectureInfo, ModelsCatalog } from '@/api/client'
+import { BatchSection } from '@/components/settings/BatchSection'
 import { DimensionsSection } from '@/components/settings/DimensionsSection'
 import { ModelSection } from '@/components/settings/ModelSection'
 import { SamplingSection } from '@/components/settings/SamplingSection'
@@ -63,6 +64,12 @@ export function GenerationSettingsTab({
         activeArch={activeArch}
         onChange={onChange}
         highlightedField={highlightedField}
+      />
+
+      <BatchSection
+        params={params}
+        onChange={onChange}
+        highlightedField={highlightedField === 'all' ? null : highlightedField}
       />
     </>
   )

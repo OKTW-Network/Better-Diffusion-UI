@@ -25,6 +25,8 @@ def load_pipeline(architecture: schemas.ArchitectureId, spec: LoadSpec) -> Pipel
     """Load and configure the pipeline runner for the given model architecture."""
     runner = _LOADERS[architecture](spec)
     runner.pipe.set_progress_bar_config(disable=True)
+    if (vae := getattr(runner.pipe, "vae", None)) is not None and hasattr(vae, "enable_slicing"):
+        vae.enable_slicing()
     return runner
 
 

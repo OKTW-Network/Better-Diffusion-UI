@@ -1,6 +1,7 @@
 """Single-GPU job queue: runs one generation job at a time."""
 
 import asyncio
+import itertools
 import logging
 import secrets
 import time
@@ -22,6 +23,7 @@ class Job(BaseModel):
     status: Status = "queued"
     step: int = 0
     total_steps: int | None = None
+    batch_index: int = 0
     step_rate: float | None = Field(None, description="Denoising speed in steps per second")
     stage: schemas.Stage | None = Field("queued", description="Current macro stage of the job")
     stages: list[schemas.Stage] = Field(
@@ -44,8 +46,8 @@ class Job(BaseModel):
     progress: float | None = Field(
         None, ge=0, le=1, description="Progress (0-1) of the current non-step phase, e.g. model download"
     )
-    preview: str | None = Field(None, description="JPEG data URL of the latest denoising step")
-    image: store.ImageMeta | None = None
+    previews: list[str] = Field(default_factory=list, description="JPEG data URLs of the latest denoising step")
+    images: list[store.ImageMeta] = Field(default_factory=list)
     error: str | None = None
     cancel: bool = Field(False, exclude=True)
     owner: str | None = Field(None, exclude=True, description="Tab that submitted it; it gets the previews")
@@ -56,6 +58,12 @@ class Job(BaseModel):
 # add cleanup only if the server runs for very long periods
 jobs: dict[str, Job] = {}
 _queue: asyncio.Queue[Job] = asyncio.Queue()
+
+
+def resolve_batch_seeds(base_seed: int, total: int, mode: schemas.BatchSeedMode) -> list[int]:
+    if mode == "random":
+        return [base_seed, *(secrets.randbelow(2**32) for _ in range(max(total - 1, 0)))]
+    return [(base_seed + i) % (2**64) for i in range(max(total, 1))]
 
 
 def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
@@ -70,7 +78,8 @@ def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
     )
     jobs[job.id] = job
     _queue.put_nowait(job)
-    log.info("Job %s queued: %s, seed=%s", job.id, params.model_summary(), params.seed)
+    batch = f", batch={params.batch_count}x{params.batch_size}" if params.batch_count * params.batch_size > 1 else ""
+    log.info("Job %s queued: %s, seed=%s%s", job.id, params.model_summary(), params.seed, batch)
     return job
 
 
@@ -121,6 +130,14 @@ def _progress_logger(job_id: str):
     return log_progress
 
 
+def _clear_transient(job: Job) -> None:
+    job.phase, job.phase_args = None, {}
+    job.activity, job.activity_args = None, {}
+    job.progress = None
+    job.stage_started_at = None
+    job.previews = []
+
+
 class _JobReporter:
     """JobReporter that updates a Job from the worker thread and logs its progress."""
 
@@ -156,6 +173,10 @@ class _JobReporter:
             job.progress = None
         return True
 
+    def _prefix(self) -> str:
+        count = self._job.params.batch_count
+        return f"[Batch {self._job.batch_index + 1}/{count}] " if count > 1 else ""
+
     def step(self, s: int, /) -> None:
         job = self._job
         self._enter_stage("generating")
@@ -177,10 +198,11 @@ class _JobReporter:
             if left := (job.total_steps or s) - s:
                 msg += f", ~{left / rate:.1f}s left"
             msg += ")"
+        prefixed = f"{self._prefix()}{msg}"
         if s == job.total_steps:  # bypass throttling so the total denoising time is always logged
-            log.info("Job %s: %s", job.id, msg)
+            log.info("Job %s: %s", job.id, prefixed)
         else:
-            self._log("step", msg)
+            self._log("step", prefixed)
 
     def total_steps(self, total: int, /) -> None:
         self._job.total_steps = total
@@ -188,7 +210,7 @@ class _JobReporter:
     def status(self, phase: schemas.Phase, /, **args: str | int) -> None:
         if phase in _ACTIVITIES:
             self._job.activity, self._job.activity_args = phase, args
-            self._log(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
+            self._log(phase, self._prefix() + " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
             return
         target = _PHASE_STAGE[phase]
         if not self._enter_stage(target):
@@ -197,13 +219,24 @@ class _JobReporter:
         if phase in ("decoding", "saving"):
             self._job.activity, self._job.activity_args = None, {}
             self._job.progress = None
-        self._log(phase, " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
+        self._log(phase, self._prefix() + " ".join([phase, *(f"{k}={v}" for k, v in args.items())]))
 
     def progress(self, fraction: float | None, /) -> None:
         self._job.progress = None if fraction is None else min(1.0, max(0.0, fraction))
 
-    def preview(self, data_url: str, /) -> None:
-        self._job.preview = data_url
+    def previews(self, data_urls: list[str], /) -> None:
+        self._job.previews = data_urls
+
+    def start_batch(self, batch_index: int) -> None:
+        job = self._job
+        job.batch_index = batch_index
+        if batch_index == 0:
+            return
+        # Reset stage monotonicity so subsequent rounds can enter generating/finishing cleanly.
+        _clear_transient(job)
+        job.step, job.step_rate = 0, None
+        job.stage, job.stages, job.stage_durations = None, [], {}
+        self._step_s0, self._step_t0, self._stage_t0 = None, 0.0, None
 
 
 async def worker() -> None:
@@ -224,6 +257,9 @@ def _log_job_start(job: Job) -> None:
     if p.scheduler:
         parts.append(f"scheduler={p.scheduler}")
     parts.append(f"seed={p.seed}")
+    if p.batch_count * p.batch_size > 1:
+        parts.append(f"batch={p.batch_count}x{p.batch_size}")
+        parts.append(f"seed_mode={p.batch_seed_mode}")
     for name in schemas.SamplingOptions.model_fields:
         if (val := getattr(p, name)) is not None:
             parts.append(f"{name}={val}")
@@ -251,31 +287,53 @@ async def _run_job(job: Job) -> None:
     waited = queued_sec >= QUEUE_RECORD_THRESHOLD
     job.status = "running"
     job.stage = None
-    job.stage_started_at = None
     job.stages = ["queued"] if waited else []
     job.stage_durations = {"queued": round(queued_sec, 2)} if waited else {}
-    job.phase, job.phase_args = None, {}
-    job.activity, job.activity_args = None, {}
-    job.progress = None
+    _clear_transient(job)
     p = job.params
+    total_images = p.batch_count * p.batch_size
+    is_batch = total_images > 1
+    base_seed = p.seed if p.seed is not None else secrets.randbelow(2**32)
+    all_seeds = resolve_batch_seeds(base_seed, total_images, p.batch_seed_mode)
+    base_fields = p.model_dump(exclude=None if is_batch else {"batch_size", "batch_count", "batch_seed_mode"}) | {
+        "model": p.model_summary(),
+        **({"batch_id": job.id} if is_batch else {}),
+    }
     _log_job_start(job)
     reporter = _JobReporter(job)
     meta: dict[str, object] = {}
     try:
-        image, meta = await asyncio.to_thread(worker_process.generate, job.params, reporter)
-        if job.cancel:  # diffusers still returns a half-denoised image after an interrupt; drop it
-            job.status = "cancelled"
-            return
-        reporter.status("saving")
-        fields = (
-            job.params.model_dump()
-            | meta
-            | {
-                "model": job.params.model_summary(),
-                "duration_sec": round(time.perf_counter() - start, 2),
-            }
-        )
-        job.image = await asyncio.to_thread(store.save, image, fields)
+        for batch_idx, round_seeds in enumerate(itertools.batched(all_seeds, p.batch_size, strict=True)):
+            if job.cancel:
+                job.status = "cancelled"
+                return
+            reporter.start_batch(batch_idx)
+            if p.batch_count > 1:
+                log.info(
+                    "Job %s: Batch %d/%d (seeds=%s)",
+                    job.id,
+                    batch_idx + 1,
+                    p.batch_count,
+                    ", ".join(map(str, round_seeds)),
+                )
+            round_start = time.perf_counter()
+            images, meta = await asyncio.to_thread(worker_process.generate, p, reporter, list(round_seeds))
+            if job.cancel:  # diffusers still returns half-denoised images after an interrupt; drop them
+                job.status = "cancelled"
+                return
+            reporter.status("saving")
+            round_fields = base_fields | meta | {"duration_sec": round(time.perf_counter() - round_start, 2)}
+            offset = batch_idx * p.batch_size
+            saved = [
+                await asyncio.to_thread(
+                    store.save,
+                    img,
+                    round_fields | {"seed": seed, **({"batch_pos": offset + idx} if is_batch else {})},
+                )
+                for idx, (img, seed) in enumerate(zip(images, round_seeds, strict=True))
+            ]
+            job.images = [*job.images, *saved]
+            job.previews = []
         job.status = "done"
     except Exception as e:  # one failed job must not kill the worker
         if job.cancel:
@@ -285,14 +343,12 @@ async def _run_job(job: Job) -> None:
             job.error = f"{type(e).__name__}: {e}"
             job.status = "error"
     finally:
-        job.phase, job.phase_args = None, {}
-        job.activity, job.activity_args = None, {}
-        job.progress = None
-        job.stage_started_at = None
-        job.preview = None  # finished jobs stay in memory; don't keep their preview JPEGs
+        _clear_transient(job)  # finished jobs stay in memory; don't keep their preview JPEGs
         details: list[str] = []
-        if job.image is not None:
-            details.append(f"image {job.image.id}")
+        if len(job.images) == 1:
+            details.append(f"image {job.images[0].id}")
+        elif job.images:
+            details.append(f"{len(job.images)} images ({job.images[0].id}..{job.images[-1].id})")
         for k, v in meta.items():
             if getattr(p, k, None) != v:
                 details.append(f"{k}={v}")

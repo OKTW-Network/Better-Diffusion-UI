@@ -196,8 +196,10 @@ class Krea2Runner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, dict[str, Any]]:
-        generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
+        seeds: list[int] | None = None,
+    ) -> tuple[list[Image.Image], dict[str, Any]]:
+        batch_seeds = seeds or [p.seed]
+        generator = runtime.make_generators(batch_seeds, rng_device or self.device)
         shift = shift_for(p.architecture, p.width, p.height)
         # Krea2Pipeline's mu reaches set_timesteps, which the grid schedulers ignore, so the shift is set here
         self.pipe.scheduler = make_shifted_flow_scheduler(p.sampler, p.scheduler, shift, generator)
@@ -218,7 +220,7 @@ class Krea2Runner:
                     on_latents=unpacked,
                 ),
             ):
-                image = self.pipe(
+                images = self.pipe(
                     prompt=p.prompt,
                     negative_prompt=p.negative_prompt,
                     width=p.width,
@@ -226,13 +228,14 @@ class Krea2Runner:
                     num_inference_steps=p.steps,
                     # Krea 2 guides with cond + g * (cond - uncond), the usual CFG scale minus one; 0 disables it
                     guidance_scale=max(p.cfg - 1.0, 0.0),
+                    num_images_per_prompt=len(batch_seeds),
                     generator=generator,
                     max_sequence_length=self._text_length([p.prompt, p.negative_prompt] if p.cfg > 1 else [p.prompt]),
-                ).images[0]
+                ).images
         except BaseException:
             self.pipe.maybe_free_model_hooks()
             raise
-        return image, {}
+        return list(images), {}
 
 
 def load(spec: loading.LoadSpec) -> Krea2Runner:

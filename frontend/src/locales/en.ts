@@ -397,6 +397,19 @@ const en = {
   profileCollapseAll: 'Collapse all',
   profileChangesCount_one: '{{count}} change',
   profileChangesCount_other: '{{count}} changes',
+
+  batch: 'Batch',
+  batchSize: 'Batch Size',
+  batchCount: 'Batch Count',
+  batchSeedMode: 'Batch Seed Mode',
+  seedModeIncrement: 'Increment',
+  seedModeRandom: 'Random',
+  batchTotalImages: '{{count}} total',
+  generateCount: 'Generate ×{{count}}',
+  batchRound: 'Batch {{current}}/{{total}}',
+  generatedCount: 'Generated {{count}} images',
+  batchPos: 'Position',
+  backToGrid: 'Grid',
 }
 
 export type Locale = Record<Exclude<keyof typeof en, `${string}_one`>, string>

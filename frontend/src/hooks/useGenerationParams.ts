@@ -6,6 +6,8 @@ import {
   clampDimension,
   cleanComponents,
   matchHistorySampler,
+  MAX_BATCH_COUNT,
+  MAX_BATCH_SIZE,
   MAX_CFG,
   MAX_STEPS,
   pickSamplingOptions,
@@ -168,6 +170,9 @@ export function useGenerationParams(
       steps: Math.round(clampNumber(genParams.steps, 1, MAX_STEPS, 1)),
       cfg: clampNumber(genParams.cfg, 0, MAX_CFG, 0),
       seed: genParams.seed == null ? null : String(genParams.seed),
+      batch_size: Math.round(clampNumber(genParams.batch_size ?? 1, 1, MAX_BATCH_SIZE, 1)),
+      batch_count: Math.round(clampNumber(genParams.batch_count ?? 1, 1, MAX_BATCH_COUNT, 1)),
+      batch_seed_mode: genParams.batch_seed_mode ?? 'increment',
     }
     setGenParams({ ...sanitized, scheduler: genParams.scheduler })
     setPrompt(tidiedPrompt)

@@ -42,7 +42,7 @@ def _reporter(**overrides) -> SimpleNamespace:
     def noop(*_a, **_k) -> None:
         pass
 
-    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "preview"), noop)
+    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "previews"), noop)
     return SimpleNamespace(**(methods | {"cancelled": lambda: False} | overrides))
 
 
@@ -1306,7 +1306,7 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
         job_cancel = jobs.submit(base_params.model_copy(update={"seed": 2}))
         job_err = jobs.submit(base_params.model_copy(update={"seed": 3}))
 
-        def _fake_generate(p, r):
+        def _fake_generate(p, r, seeds=None):
             if p.seed == 1:
                 r.status("preparing")
                 assert job_ok.phase == "preparing"
@@ -1327,14 +1327,14 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
                 r.step(3)
                 assert job_ok.phase is None
                 assert job_ok.progress is None
-                r.preview("data:image/jpeg;base64,AA==")
-                assert job_ok.preview == "data:image/jpeg;base64,AA=="
-                return Image.new("RGB", (8, 8)), {"prediction": "v_prediction"}
+                r.previews(["data:image/jpeg;base64,AA=="])
+                assert job_ok.previews == ["data:image/jpeg;base64,AA=="]
+                return [Image.new("RGB", (8, 8))], {"prediction": "v_prediction"}
             if p.seed == 2:
                 r.progress(0.4)
                 r.status("decoding")
                 job_cancel.cancel = True
-                return Image.new("RGB", (8, 8)), {}
+                return [Image.new("RGB", (8, 8))], {}
             r.progress(0.4)
             r.status("compiling", graphs=3)
             assert (job_err.activity, job_err.activity_args) == ("compiling", {"graphs": 3})
@@ -1364,8 +1364,8 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
     assert job_ok.stage_started_at is None
     assert job_ok.stage == "finishing"
     assert "generating" in job_ok.stage_durations
-    assert job_ok.image == saved[0]
-    assert (job_ok.image.sampler, job_ok.image.prediction, job_ok.image.steps, job_ok.image.model) == (
+    assert job_ok.images == [saved[0]]
+    assert (job_ok.images[0].sampler, job_ok.images[0].prediction, job_ok.images[0].steps, job_ok.images[0].model) == (
         "Euler a",
         "v_prediction",
         5,
@@ -1373,13 +1373,13 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
     )
     assert job_ok.step == 3
     assert job_ok.total_steps == 3
-    assert job_ok.preview is None
+    assert job_ok.previews == []
 
     assert job_cancel.status == "cancelled"
     assert job_cancel.phase is None and job_cancel.phase_args == {} and job_cancel.progress is None
     assert job_cancel.activity is None and job_cancel.activity_args == {}
     assert job_cancel.stage_started_at is None
-    assert job_cancel.image is None
+    assert job_cancel.images == []
 
     assert job_err.status == "error"
     assert job_err.phase is None and job_err.phase_args == {} and job_err.progress is None
@@ -1443,17 +1443,19 @@ def test_run_job_queue_threshold_records_only_real_wait(tmp_path, monkeypatch) -
     monkeypatch.setattr(
         jobs.worker_process,
         "generate",
-        lambda *_a, **_k: (Image.new("RGB", (8, 8)), {}),
+        lambda *_a, **_k: ([Image.new("RGB", (8, 8))], {}),
     )
     fast = jobs.Job(id="j-fast", params=engine.GenerateParams(prompt="a", steps=1, seed=1))
     fast.queued_at = jobs.time.perf_counter()
     asyncio.run(jobs._run_job(fast))
+    assert fast.status == "done"
     assert "queued" not in fast.stages
     assert "queued" not in fast.stage_durations
 
     waited = jobs.Job(id="j-wait", params=engine.GenerateParams(prompt="b", steps=1, seed=2))
     waited.queued_at = jobs.time.perf_counter() - 2.0
     asyncio.run(jobs._run_job(waited))
+    assert waited.status == "done"
     assert waited.stages[0] == "queued"
     assert waited.stage_durations["queued"] >= 2.0
 
@@ -1735,7 +1737,7 @@ def test_job_run_logs_params_models_prompts_and_outcome(tmp_path, monkeypatch, c
     monkeypatch.setattr(
         jobs.worker_process,
         "generate",
-        lambda _p, _r: (Image.new("RGB", (8, 8)), {"prediction": "v_prediction"}),
+        lambda _p, _r, _seeds=None: ([Image.new("RGB", (8, 8))], {"prediction": "v_prediction"}),
     )
     params = models.GenerateParams(
         architecture="sdxl",
@@ -1757,14 +1759,14 @@ def test_job_run_logs_params_models_prompts_and_outcome(tmp_path, monkeypatch, c
     with caplog.at_level("INFO", logger=jobs.log.name):
         asyncio.run(jobs._run_job(job))
 
-    assert job.status == "done" and job.image is not None
+    assert job.status == "done" and len(job.images) == 1
     messages = "\n".join(r.getMessage() for r in caplog.records)
     assert "arch=sdxl, size=512x768, steps=12, cfg=5.5, sampler=Euler, scheduler=Karras, seed=42" in messages
     assert "clip_skip=2" in messages and "prediction=auto" in messages
     assert "checkpoint=model.safetensors | loras: style.safetensors (0.75)" in messages
     assert "prompt: '貓咪\\n陽光'" in messages
     assert "negative_prompt: 'blurry'" in messages
-    assert f"image {job.image.id}, prediction=v_prediction" in messages
+    assert f"image {job.images[0].id}, prediction=v_prediction" in messages
 
 
 @pytest.mark.parametrize(("shift", "steps"), [(5.0, 150), (10.0, 100)])
@@ -1842,7 +1844,7 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
 
         def generate(self, p, on_step, cancelled, rng_device=None, **_kw):
             seen["rng_device"] = rng_device
-            return Image.new("RGB", (8, 8)), {}
+            return [Image.new("RGB", (8, 8))], {}
 
     def fake_load_pipeline(_arch, spec):
         seen["load_dtype"] = spec.dtype
@@ -1919,7 +1921,7 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
 
         def generate(self, p, on_step, cancelled, on_latents=None, **_kw):
             on_latents(torch.zeros(1, 4, 8, 8))
-            return Image.new("RGB", (8, 8)), {}
+            return [Image.new("RGB", (8, 8))], {}
 
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
@@ -1927,12 +1929,12 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
         engine.preview, "decoder", lambda *_a, **_k: lambda _latents: (_ for _ in ()).throw(RuntimeError("oom"))
     )
 
-    img, meta = engine._generate(
+    imgs, meta = engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
         _reporter(),
         settings.SystemSettings(),
     )
-    assert img.size == (8, 8) and meta == {}
+    assert len(imgs) == 1 and imgs[0].size == (8, 8) and meta == {}
     assert "preview failed" in caplog.text
 
 
@@ -1955,7 +1957,7 @@ def test_int8_attention_setting_applies_to_the_next_image(monkeypatch):
         def generate(self, *_a, **_k):
             seen.append(attention())
             assert torch.equal(compiled(), seen[-1])
-            return Image.new("RGB", (8, 8)), {}
+            return [Image.new("RGB", (8, 8))], {}
 
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
     monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: None)
@@ -1990,18 +1992,18 @@ def test_generate_drops_queued_preview_once_cancelled(monkeypatch):
         def generate(self, p, on_step, cancelled, on_latents=None, **_kw):
             on_latents(torch.zeros(1, 4, 8, 8))
             cancel[0] = True
-            return Image.new("RGB", (8, 8)), {}
+            return [Image.new("RGB", (8, 8))], {}
 
-    published: list[str] = []
+    published: list[list[str]] = []
     monkeypatch.setattr(torch, "Event", FakeEvent)
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
     monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: lambda latents: latents)
-    monkeypatch.setattr(engine.preview, "to_data_url", lambda _image: "data:")
+    monkeypatch.setattr(engine.preview, "to_data_urls", lambda _images: ["data:"])
 
     engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
-        _reporter(cancelled=lambda: cancel[0], preview=published.append),
+        _reporter(cancelled=lambda: cancel[0], previews=published.append),
         settings.SystemSettings(),
     )
     assert published == []
@@ -2031,7 +2033,7 @@ def test_preview_publishes_while_the_next_step_runs(monkeypatch):
             while not published.wait(0.005) and not step_done.query():
                 pass
             in_time.append(published.is_set() and not step_done.query())
-            return Image.new("RGB", (8, 8)), {}
+            return [Image.new("RGB", (8, 8))], {}
 
     monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
     monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings())
@@ -2039,7 +2041,7 @@ def test_preview_publishes_while_the_next_step_runs(monkeypatch):
 
     engine._generate(
         engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
-        _reporter(preview=lambda _url: published.set()),
+        _reporter(previews=lambda _urls: published.set()),
         settings.SystemSettings(),
     )
     assert in_time == [True]
@@ -2099,6 +2101,40 @@ def test_sdxl_optimize_unet_qkv_fusion_and_kv_cache():
         )[0]
     torch.testing.assert_close(out_nocache, expected, atol=1e-5, rtol=1e-5)
     torch.testing.assert_close(out_cached, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_sdxl_kv_cache_zero_copy_folding_matches_repeated_kv():
+    from diffusers.models.attention_processor import Attention
+
+    torch.manual_seed(0)
+    attn = Attention(query_dim=16, cross_attention_dim=12, heads=2, dim_head=8).eval()
+    attn.set_processor(sdxl._SDXLAttnProcessor(0))
+    # c=2 guidance branches, batch_size=3 images per branch -> 6 queries sharing 2 K/V entries
+    hidden = torch.randn(6, 5, 16)
+    kv_input = torch.randn(2, 4, 12)
+    kv_cache = sdxl._precompute_cross_attn_kv((attn,), kv_input)
+    with torch.no_grad():
+        actual = attn(hidden, encoder_hidden_states=kv_input.repeat_interleave(3, dim=0), kv_cache=kv_cache)
+        expected = attn(hidden, encoder_hidden_states=kv_input.repeat_interleave(3, dim=0), kv_cache=None)
+    torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_sdxl_dpmpp_sde_batch_seeds_match_single_runs():
+    def run(seeds: list[int]) -> torch.Tensor:
+        sched = sdxl._make_scheduler("DPM++ SDE", "Automatic", False, seeds)
+        sched.set_timesteps(3)
+        gens = pipelines.runtime.make_generators(seeds, "cpu")
+        x = pipelines.runtime.async_randn_tensor((len(seeds), 4, 4, 4), gens, "cpu", torch.float32)
+        for t in sched.timesteps:
+            model_out = torch.zeros_like(x)
+            x = sched.step(model_out, t, x).prev_sample
+        return x
+
+    batched = run([1, 2])
+    single_1 = run([1])
+    single_2 = run([2])
+    torch.testing.assert_close(batched[0:1], single_1, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(batched[1:2], single_2, atol=1e-6, rtol=1e-6)
 
 
 def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch, tmp_path):

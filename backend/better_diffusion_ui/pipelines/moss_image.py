@@ -79,7 +79,7 @@ def adapt_transformer_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, t
     return adapted
 
 
-def _make_scheduler(sampler: str, schedule: str, shift: float, generator: torch.Generator | None = None) -> Any:
+def _make_scheduler(sampler: str, schedule: str, shift: float, generator: runtime.GeneratorArg | None = None) -> Any:
     if schedule == "Automatic":
         return make_flow_scheduler(sampler, MOSSImageScheduler(shift=shift), generator)
     if schedule == "Simple":
@@ -107,8 +107,10 @@ class MOSSImageRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, dict[str, Any]]:
-        generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
+        seeds: list[int] | None = None,
+    ) -> tuple[list[Image.Image], dict[str, Any]]:
+        batch_seeds = seeds or [p.seed]
+        generator = runtime.make_generators(batch_seeds, rng_device or self.device)
         self.pipe.scheduler = _make_scheduler(p.sampler, p.scheduler, p.shift, generator)
         try:
             with (
@@ -124,24 +126,25 @@ class MOSSImageRunner:
                     on_latents=on_latents,
                 ),
             ):
-                image = self.pipe(
+                images = self.pipe(
                     prompt=p.prompt,
                     negative_prompt=p.negative_prompt,
                     width=p.width,
                     height=p.height,
                     num_inference_steps=p.steps,
                     guidance_scale=p.cfg,
+                    num_images_per_prompt=len(batch_seeds),
                     generator=generator,
                     uncond_skip_layers=p.skip_layers,
                     slg_layers=p.slg_layers,
                     slg_scale=p.slg_scale,
                     slg_start=p.skip_layer_start,
                     slg_stop=p.skip_layer_stop,
-                ).images[0]
+                ).images
         except BaseException:
             self.pipe.maybe_free_model_hooks()
             raise
-        return image, {}
+        return list(images), {}
 
 
 def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:

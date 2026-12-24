@@ -3,6 +3,7 @@ import {
   Cpu,
   FileText,
   Layers,
+  LayoutGrid,
   Maximize2,
   SlidersHorizontal,
   type LucideIcon,
@@ -15,6 +16,7 @@ export const PROFILE_GROUP_ICONS: Record<ProfileGroupId, LucideIcon> = {
   prompt: FileText,
   dimensions: Maximize2,
   sampling: SlidersHorizontal,
+  batch: LayoutGrid,
   system: Cpu,
 }
 
@@ -29,6 +31,8 @@ export const MONO_PREVIEW_FIELDS: ReadonlySet<ProfileFieldKey> = new Set<Profile
   'cfg_rescale',
   'shift',
   'skip_layers',
+  'batch_size',
+  'batch_count',
   'vae_tiling',
   'compute_dtype',
   'vae_dtype',

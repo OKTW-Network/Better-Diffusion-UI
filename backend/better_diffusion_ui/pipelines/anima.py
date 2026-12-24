@@ -320,8 +320,10 @@ class AnimaRunner:
         on_total_steps: Callable[[int], None] | None = None,
         on_latents: Callable[[torch.Tensor], None] | None = None,
         rng_device: str | None = None,
-    ) -> tuple[Image.Image, dict[str, Any]]:
-        generator = torch.Generator(rng_device or self.device).manual_seed(p.seed)
+        seeds: list[int] | None = None,
+    ) -> tuple[list[Image.Image], dict[str, Any]]:
+        batch_seeds = seeds or [p.seed]
+        generator = runtime.make_generators(batch_seeds, rng_device or self.device)
         prompt, negative_prompt = p.prompt, p.negative_prompt or ""
         self._t5_step.weighted = {}
         if p.a1111_prompt:  # Qwen3 gets the text without syntax, the T5 tokens the weights
@@ -356,13 +358,14 @@ class AnimaRunner:
                     width=p.width,
                     height=p.height,
                     num_inference_steps=p.steps,
+                    num_images_per_prompt=len(batch_seeds),
                     generator=generator,
                     output="images",
                 )
         finally:
             for hook in self._offload_hooks:
                 hook.offload()
-        return images[0], {}
+        return list(images), {}
 
 
 def load(spec: loading.LoadSpec) -> AnimaRunner:

@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
+  PROFILE_GROUPS,
   missingFilesForField,
   readProfileField,
   savedFieldsOf,
@@ -38,6 +39,8 @@ import {
   type ProfileGroupId,
 } from '@/lib/profiles'
 import { cn } from '@/lib/utils'
+
+const ALL_GROUP_IDS = PROFILE_GROUPS.map((g) => g.id)
 
 interface ProfileDetailProps {
   profile: Profile
@@ -247,7 +250,7 @@ export function ProfileDetail({
               selectedFields={activeSelected}
               onToggleField={toggleField}
               onToggleGroup={toggleGroup}
-              defaultExpandedGroups={['model', 'lora', 'prompt', 'dimensions', 'sampling', 'system']}
+              defaultExpandedGroups={ALL_GROUP_IDS}
               renderPreview={(field) =>
                 formatProfileFieldValue(
                   field,

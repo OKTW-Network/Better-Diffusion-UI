@@ -1,19 +1,36 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ImageMeta, Job } from '../src/api/client.ts'
-import { addImage, applyJobUpdate, jobsAhead, mergeJob, removeImage, type JobUpdate } from '../src/api/events.ts'
+import {
+  addImages,
+  applyJobUpdate,
+  jobsAhead,
+  lastRoundImages,
+  mergeJob,
+  newJobImages,
+  removeImage,
+  type JobUpdate,
+} from '../src/api/events.ts'
 
-const job = (id: string, fields: Partial<Job> = {}) => ({ id, status: 'queued', step: 0, preview: null, ...fields }) as Job
+const job = (id: string, fields: Partial<Job> = {}) =>
+  ({ id, status: 'queued', step: 0, previews: [], images: [], ...fields }) as Job
 const update = (id: string, fields: Partial<JobUpdate> = {}) => {
-  const { preview: _, ...rest } = job(id)
+  const { previews: _, images: __, ...rest } = job(id)
   return { ...rest, ...fields } as JobUpdate
 }
 
 describe('job updates', () => {
-  it('keeps the shown preview when a message omits it, and takes a cleared one', () => {
-    const cur = job('a', { status: 'running', preview: 'data:a' })
-    assert.equal(mergeJob(cur, update('a', { status: 'running', step: 2 })).preview, 'data:a')
-    assert.equal(mergeJob(cur, update('a', { status: 'done', preview: null })).preview, null)
+  it('keeps the shown previews and images when a message omits them, and takes updated ones', () => {
+    const img1 = { id: '20260101-000000-0001' } as ImageMeta
+    const img2 = { id: '20260101-000000-0002' } as ImageMeta
+    const cur = job('a', { status: 'running', previews: ['data:a1', 'data:a2'], images: [img1] })
+    const stepOnly = mergeJob(cur, update('a', { status: 'running', step: 2 }))
+    assert.deepEqual(stepOnly.previews, ['data:a1', 'data:a2'])
+    assert.deepEqual(stepOnly.images, [img1])
+    assert.deepEqual(newJobImages(cur, update('a', { status: 'running', step: 2 })), [])
+    assert.deepEqual(newJobImages(cur, update('a', { images: [img1, img2] })), [img2])
+    assert.deepEqual(mergeJob(cur, update('a', { status: 'done', previews: [], images: [img2] })).previews, [])
+    assert.deepEqual(mergeJob(cur, update('a', { status: 'done', images: [img2] })).images, [img2])
   })
 
   it('lists unfinished jobs in submission order and drops finished ones', () => {
@@ -38,20 +55,39 @@ describe('job updates', () => {
 })
 
 const image = (id: string) => ({ id }) as ImageMeta
+const withPos = (id: string, batch_pos: number) => ({ id, batch_pos }) as ImageMeta
 
 describe('gallery cache', () => {
   const list = [image('20260102-000000-bbbb'), image('20260101-000000-aaaa')]
 
-  it('inserts a new image newest first, once', () => {
-    const added = addImage(list, image('20260103-000000-cccc'))
-    assert.deepEqual(added?.map((m) => m.id.slice(0, 8)), ['20260103', '20260102', '20260101'])
-    assert.equal(addImage(added, image('20260103-000000-cccc')), added)
-    assert.deepEqual(addImage(list, image('20251231-000000-dddd'))?.at(-1)?.id, '20251231-000000-dddd')
-    assert.equal(addImage(undefined, image('x')), undefined) // not loaded yet: the first fetch includes it
-  })
-
   it('removes a deleted image', () => {
     assert.deepEqual(removeImage(list, '20260101-000000-aaaa')?.map((m) => m.id), ['20260102-000000-bbbb'])
     assert.equal(removeImage(list, 'missing'), list)
+  })
+
+  it('inserts batches newest first without duplicates and picks the latest round', () => {
+    const m1 = image('20260103-000000-0001')
+    const m2 = image('20260104-000000-0002')
+    const merged = addImages(list, [m2, m1, m2, list[0]])
+    assert.deepEqual(merged?.map((m) => m.id), [
+      '20260104-000000-0002',
+      '20260103-000000-0001',
+      '20260102-000000-bbbb',
+      '20260101-000000-aaaa',
+    ])
+    assert.equal(addImages(merged, [m1]), merged)
+    assert.deepEqual(addImages(list, [image('20251231-000000-dddd')])?.at(-1)?.id, '20251231-000000-dddd')
+    assert.equal(addImages(undefined, [image('x')]), undefined) // not loaded yet: the first fetch includes it
+
+    const sequential = [withPos('a', 0), withPos('b', 1), withPos('c', 2)]
+    assert.deepEqual(lastRoundImages(sequential, 1).map((m) => m.id), ['c'])
+    const round3 = [
+      withPos('a', 0), withPos('b', 1), withPos('c', 2), withPos('d', 3),
+      withPos('e', 4), withPos('f', 5),
+    ]
+    assert.deepEqual(lastRoundImages(round3, 4).map((m) => m.id), ['e', 'f'])
+    // deleted item in the last round keeps only the remaining items of that round
+    assert.deepEqual(lastRoundImages([withPos('a', 0), withPos('c', 2), withPos('d', 3)], 2).map((m) => m.id), ['c', 'd'])
+    assert.deepEqual(lastRoundImages([], 4), [])
   })
 })

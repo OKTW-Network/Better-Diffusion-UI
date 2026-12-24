@@ -45,9 +45,9 @@ _subscribers: set[Subscriber] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _closed = False
 
-# last message per job id: state without preview, and the preview it carried (`_UNSENT` until the first message)
+# last message per job id: state without previews/images, sent previews, sent image ids, and dumped images
 _UNSENT = object()
-_job_state: dict[str, tuple[dict, str | None]] = {}
+_job_state: dict[str, tuple[dict, list[str], tuple[str, ...], list[dict]]] = {}
 # ids whose final state went out. shortcut: never pruned, like jobs.jobs; prune both together if that grows too large
 _finished: set[str] = set()
 _downloads: list[dict] = []
@@ -113,17 +113,29 @@ def _send_jobs() -> None:
     for job in list(jobs.jobs.values()):
         if job.id in _finished:
             continue
-        preview = job.preview
+        previews = list(job.previews)
+        current_images = list(job.images)
         # `final` from the dump, not a separate read: a job cancelled in between would stay in snapshots.
-        # A job finishing on the event loop sets image, status and preview without yielding to this tick
-        state = job.model_dump(mode="json", exclude={"preview"})
-        last, sent = _job_state.get(job.id, (None, _UNSENT))
-        if state != last or preview != sent:
-            # steps and previews arrive separately; resending the JPEG with every step doubled the traffic
-            followers = _encode({"type": "job", "job": state if preview == sent else state | {"preview": preview}})
-            others = _encode({"type": "job", "job": state}) if state != last else None
+        # A job finishing on the event loop sets images, status and previews without yielding to this tick
+        state = job.model_dump(mode="json", exclude={"previews", "images"})
+        last, sent_previews, sent_ids, prev_dumped = _job_state.get(job.id, (None, _UNSENT, _UNSENT, []))
+        image_ids = tuple(m.id for m in current_images)
+        images_changed = image_ids != sent_ids
+        if images_changed:
+            prev_by_id = {d["id"]: d for d in prev_dumped}
+            dumped_images = [prev_by_id.get(m.id) or m.model_dump(mode="json") for m in current_images]
+        else:
+            dumped_images = prev_dumped
+        base = state | {"images": dumped_images} if images_changed else state
+        base_changed = state != last or images_changed
+        if base_changed or previews != sent_previews:
+            # steps, images and previews arrive separately; omitting unchanged previews and images avoids O(N^2) traffic
+            followers = _encode(
+                {"type": "job", "job": base if previews == sent_previews else base | {"previews": previews}}
+            )
+            others = _encode({"type": "job", "job": base}) if base_changed else None
             _send(followers, job, others)
-            _job_state[job.id] = (state, preview)
+            _job_state[job.id] = (state, previews, image_ids, dumped_images)
         if state["status"] in jobs.FINAL:
             _finished.add(job.id)
             _job_state.pop(job.id, None)
@@ -156,9 +168,9 @@ def tick(now: float | None = None) -> None:
 def snapshot(sub: Subscriber) -> dict:
     """Unfinished jobs and downloads as last broadcast, so later diffs apply on top of it."""
     active = []
-    for job_id, (state, sent) in _job_state.items():
+    for job_id, (state, sent_previews, _ids, dumped_images) in _job_state.items():
         job = jobs.jobs.get(job_id)
-        active.append(state | {"preview": sent if job and sub.follows(job) else None})
+        active.append(state | {"images": dumped_images, "previews": sent_previews if job and sub.follows(job) else []})
     return {"type": "snapshot", "jobs": active, "downloads": _downloads, "now": round(time.time(), 2)}
 
 

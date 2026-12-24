@@ -398,8 +398,8 @@ async def server_events(client: str | None = None, job: str | None = None):
     refetch), `ping`, and `shutdown` before the server stops. Messages caused by a request carry its X-Client-Id as `origin`.
 
     `client` is the tab's X-Client-Id. Previews of a job only go to the tab that submitted it, or that follows
-    it as `job` (a job submitted before a reload); a `job` message only includes `preview` when it changed,
-    and clients keep the previous one otherwise.
+    it as `job` (a job submitted before a reload); a `job` message omits `previews` and `images` when unchanged
+    since the previous message, and clients keep their previous values otherwise.
     """
     return StreamingResponse(
         events.stream(client, job),
@@ -439,6 +439,9 @@ def get_thumbnail(image_id: str):
 def delete_image(image_id: str) -> None:
     if not store.delete(image_id):
         raise HTTPException(404, "image not found")
+    for job in list(jobs.jobs.values()):
+        if any(m.id == image_id for m in job.images):
+            job.images = [m for m in job.images if m.id != image_id]
     log.info("Deleted image %s", image_id)
     events.post("image_deleted", id=image_id)
 

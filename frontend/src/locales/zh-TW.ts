@@ -385,6 +385,19 @@ const zhTW: Locale = {
   profileExpandAll: '全部展開',
   profileCollapseAll: '全部收合',
   profileChangesCount_other: '{{count}} 項變更',
+
+  batch: '批次',
+  batchSize: '單批張數（Batch Size）',
+  batchCount: '批次數量（Batch Count）',
+  batchSeedMode: '批次種子模式',
+  seedModeIncrement: '遞增',
+  seedModeRandom: '隨機',
+  batchTotalImages: '共 {{count}} 張',
+  generateCount: '生成 ×{{count}}',
+  batchRound: '批次 {{current}}/{{total}}',
+  generatedCount: '已生成 {{count}} 張',
+  batchPos: '序號',
+  backToGrid: '返回網格',
 }
 
 export default zhTW

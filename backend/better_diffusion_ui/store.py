@@ -34,6 +34,11 @@ class ImageMeta(schemas.SamplingOptions):
     sampler: str
     scheduler: str | None = None
     duration_sec: float
+    batch_id: str | None = None
+    batch_size: int | None = None
+    batch_count: int | None = None
+    batch_seed_mode: schemas.BatchSeedMode | None = None
+    batch_pos: int | None = None
 
 
 def path_of(image_id: str) -> Path | None:
@@ -62,18 +67,29 @@ def a1111_parameters(m: ImageMeta) -> str:
         summary += f", Clip skip: {m.clip_skip}"
     if vae := m.components.get("vae"):
         summary += f", VAE: {vae}"
+    if (m.batch_size or 1) > 1:
+        summary += f", Batch size: {m.batch_size}"
+    if (m.batch_count or 1) > 1:
+        summary += f", Batch count: {m.batch_count}"
+    if m.batch_pos is not None:
+        summary += f", Batch pos: {m.batch_pos}"
     lines.append(summary)
     return "\n".join(lines)
 
 
 def save(image: Image.Image, fields: dict) -> ImageMeta:
     now = datetime.now()
+    stamp = f"{now:%Y%m%d-%H%M%S}"
+    while True:
+        image_id = f"{stamp}-{secrets.token_hex(2)}"
+        path = path_of(image_id)
+        if not path.exists():
+            break
     meta = ImageMeta(
-        id=f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}",
+        id=image_id,
         created_at=now.astimezone().isoformat(timespec="seconds"),
         **fields,
     )
-    path = path_of(meta.id)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     info = PngInfo()

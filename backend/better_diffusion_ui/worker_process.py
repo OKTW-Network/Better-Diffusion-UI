@@ -64,7 +64,7 @@ def _child(conn, cancel, s: settings.SystemSettings) -> None:
             send(("info", engine.device_info(settings.load().model_copy(update={"device_index": args[0]}))))
         else:
             settings.pin(args[1])  # for the pipeline code that reads settings deep inside loading
-            _run(engine, args[0], args[1], send, cancel)
+            _run(engine, args[0], args[1], args[2], send, cancel)
 
 
 class _PipeReporter:
@@ -89,11 +89,18 @@ class _PipeReporter:
     def progress(self, fraction: float | None, /) -> None:
         self._send(("progress", fraction))
 
-    def preview(self, data_url: str, /) -> None:
-        self._send(("preview", data_url))
+    def previews(self, data_urls: list[str], /) -> None:
+        self._send(("previews", data_urls))
 
 
-def _run(engine, p: models.GenerateParams, s: settings.SystemSettings, send: Callable[[tuple], None], cancel) -> None:
+def _run(
+    engine,
+    p: models.GenerateParams,
+    s: settings.SystemSettings,
+    seeds: list[int] | None,
+    send: Callable[[tuple], None],
+    cancel,
+) -> None:
     from huggingface_hub.utils._xet import abort_xet_session
 
     done = threading.Event()
@@ -107,8 +114,8 @@ def _run(engine, p: models.GenerateParams, s: settings.SystemSettings, send: Cal
 
     threading.Thread(target=abort_download, daemon=True).start()
     try:
-        image, meta = engine.generate(p, _PipeReporter(send, cancel), s)
-        send(("done", image, meta))
+        images, meta = engine.generate(p, _PipeReporter(send, cancel), s, seeds=seeds)
+        send(("done", images, meta))
     except Exception as e:  # noqa: BLE001 - the server re-raises and logs it
         tb = traceback.format_exc()
         try:
@@ -196,7 +203,9 @@ def free_memory() -> None:
         _lock.release()
 
 
-def generate(p: models.GenerateParams, r: schemas.JobReporter) -> tuple[Image.Image, dict[str, Any]]:
+def generate(
+    p: models.GenerateParams, r: schemas.JobReporter, seeds: list[int] | None = None
+) -> tuple[list[Image.Image], dict[str, Any]]:
     """engine.generate with the current settings, run in the child. Blocking; call it from a thread."""
     with _lock:
         _ready()
@@ -204,9 +213,9 @@ def generate(p: models.GenerateParams, r: schemas.JobReporter) -> tuple[Image.Im
         s = settings.load()
         log_path = tunable_log.tunable_log_path() if s.tunable_op else None
         tunable = tunable_log.TunableStatusTracker(log_path) if log_path is not None else None
-        handlers = {"step": r.step, "total_steps": r.total_steps, "preview": r.preview, "progress": r.progress}
+        handlers = {"step": r.step, "total_steps": r.total_steps, "previews": r.previews, "progress": r.progress}
         try:
-            _conn.send(("job", p, s))
+            _conn.send(("job", p, s, seeds))
             while True:
                 if r.cancelled():
                     _cancel.set()

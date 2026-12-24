@@ -45,6 +45,7 @@ export interface FloatingPromptBarProps {
   showNegative: boolean
   onShowNegativeChange: (open: boolean) => void
   busy: boolean
+  batchTotal: number
   statusView: JobStatusView | null
   error: string | null
   onDismissError?: () => void
@@ -80,7 +81,11 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
     currentIdx >= 0 && view.stages.length > 1
       ? `${currentIdx + 1}/${view.stages.length} ${view.stageLabel}`
       : view.stageLabel
+  const batchBadge = view.batchProgress
+    ? t('batchRound', { current: view.batchProgress.current, total: view.batchProgress.total })
+    : null
   const tooltip = [
+    batchBadge,
     badge,
     view.text,
     view.detail,
@@ -94,6 +99,11 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
 
   const summaryContent = (
     <>
+      {batchBadge && (
+        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-foreground/85">
+          {batchBadge}
+        </span>
+      )}
       <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-primary">
         {badge}
       </span>
@@ -198,6 +208,7 @@ export function FloatingPromptBar({
   showNegative,
   onShowNegativeChange,
   busy,
+  batchTotal,
   statusView,
   error,
   onDismissError,
@@ -234,7 +245,7 @@ export function FloatingPromptBar({
     }
   }
 
-  let actionLabel = t('generate')
+  let actionLabel = batchTotal > 1 ? t('generateCount', { count: batchTotal }) : t('generate')
   let actionIcon = <Sparkles className="size-4" />
   if (cancelling) {
     actionLabel = t('cancelling')

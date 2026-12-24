@@ -34,6 +34,8 @@ def test_frontend_limits_match_generate_params():
     assert consts["MAX_DIM"] == _bound("width", "le") == _bound("height", "le")
     assert consts["MAX_STEPS"] == _bound("steps", "le")
     assert consts["MAX_CFG"] == _bound("cfg", "le")
+    assert consts["MAX_BATCH_SIZE"] == _bound("batch_size", "le")
+    assert consts["MAX_BATCH_COUNT"] == _bound("batch_count", "le")
 
 
 def test_frontend_version_matches_pyproject():

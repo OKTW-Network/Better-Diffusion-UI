@@ -385,6 +385,19 @@ const zhCN: Locale = {
   profileExpandAll: '全部展开',
   profileCollapseAll: '全部折叠',
   profileChangesCount_other: '{{count}} 项变更',
+
+  batch: '批次',
+  batchSize: '单批张数（Batch Size）',
+  batchCount: '批次数量（Batch Count）',
+  batchSeedMode: '批次种子模式',
+  seedModeIncrement: '递增',
+  seedModeRandom: '随机',
+  batchTotalImages: '共 {{count}} 张',
+  generateCount: '生成 ×{{count}}',
+  batchRound: '批次 {{current}}/{{total}}',
+  generatedCount: '已生成 {{count}} 张',
+  batchPos: '序号',
+  backToGrid: '返回网格',
 }
 
 export default zhCN

@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { CLIENT_ID, type ImageMeta, type Job, type ModelEntry } from '@/api/client'
-import { addImage, applyJobUpdate, isFinal, mergeJob, removeImage, replaceEntry, type JobUpdate, type ServerEvent } from '@/api/events'
+import { addImages, applyJobUpdate, isFinal, mergeJob, removeImage, replaceEntry, newJobImages, type JobUpdate, type ServerEvent } from '@/api/events'
 import {
   CIVITAI_STATUS_KEY,
   DOWNLOADS_KEY,
@@ -79,8 +79,8 @@ export function useServerEvents(handlers: ServerEventHandlers) {
     const remember = (u: JobUpdate) => {
       const merged = mergeJob(known.current.get(u.id), u)
       known.current.delete(u.id) // re-insert as the newest
-      // a finished job's preview is never shown again
-      known.current.set(u.id, isFinal(merged) ? { ...merged, preview: null } : merged)
+      // a finished job's previews are never shown again
+      known.current.set(u.id, isFinal(merged) ? { ...merged, previews: [] } : merged)
       if (known.current.size > KNOWN_JOBS) known.current.delete(known.current.keys().next().value as string)
     }
 
@@ -96,11 +96,13 @@ export function useServerEvents(handlers: ServerEventHandlers) {
           break
         case 'job': {
           const u = msg.job
+          const added = newJobImages(known.current.get(u.id), u)
           setActiveJobIds((a) => applyJobUpdate(a, u))
           remember(u)
+          if (added.length > 0) {
+            qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImages(list, added))
+          }
           if (u.status === 'done') {
-            const image = u.image
-            if (image) qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => addImage(list, image))
             void qc.invalidateQueries({ queryKey: MODELS_KEY }) // the job may have downloaded default components
           }
           // a GPU picked in settings while the job ran shows its real Triton result only now (device_info)
@@ -112,6 +114,10 @@ export function useServerEvents(handlers: ServerEventHandlers) {
           qc.setQueryData(DOWNLOADS_KEY, msg.downloads)
           break
         case 'image_deleted':
+          for (const [jobId, cached] of known.current) {
+            const images = removeImage(cached.images, msg.id)
+            if (images !== cached.images) known.current.set(jobId, { ...cached, images })
+          }
           qc.setQueryData<ImageMeta[]>(IMAGES_KEY, (list) => removeImage(list, msg.id))
           handlersRef.current.onImageDeleted(msg.id)
           break

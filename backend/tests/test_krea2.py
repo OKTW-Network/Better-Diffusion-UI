@@ -139,9 +139,9 @@ def test_runner_maps_cfg_shift_text_length_and_previews(arch, cfg, sampler, shif
     previews: list[torch.Tensor] = []
     runner = krea2.Krea2Runner(pipe, "cpu")
 
-    image, _ = runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_latents=previews.append)
+    images, _ = runner.generate(params, on_step=lambda _: None, cancelled=lambda: False, on_latents=previews.append)
 
-    assert image.size == (512, 256)
+    assert len(images) == 1 and images[0].size == (512, 256)
     assert [p.shape for p in previews] == [(1, 16, 1, 32, 64)] * 3  # unpacked for the Qwen-Image preview decoder
     assert math.isclose(pipe.scheduler.grid.config.shift, shift)
     # Krea's guidance_scale is the usual CFG scale minus one, so CFG 1 runs the positive branch only
@@ -153,3 +153,14 @@ def test_runner_maps_cfg_shift_text_length_and_previews(arch, cfg, sampler, shif
     calls_after_first = encode_calls
     runner.generate(params.model_copy(update={"seed": 2}), on_step=lambda _: None, cancelled=lambda: False)
     assert encode_calls == calls_after_first
+
+    batch_previews: list[torch.Tensor] = []
+    batch_images, _ = runner.generate(
+        params.model_copy(update={"steps": 1}),
+        on_step=lambda _: None,
+        cancelled=lambda: False,
+        on_latents=batch_previews.append,
+        seeds=[1, 2],
+    )
+    assert len(batch_images) == 2 and all(im.size == (512, 256) for im in batch_images)
+    assert [p.shape for p in batch_previews] == [(2, 16, 1, 32, 64)]

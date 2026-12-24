@@ -69,16 +69,28 @@ for arch in catalog["architectures"]:
 
     job = wait(call("POST", "/jobs", params)["id"])
     assert job["status"] == "done", job
-    with Image.open(store.path_of(job["image"]["id"])) as im:
+    assert len(job["images"]) == 1, job
+    with Image.open(store.path_of(job["images"][0]["id"])) as im:
         assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
         meta = json.loads(im.info["better_diffusion_ui"])
         assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
-    assert any(m["id"] == job["image"]["id"] for m in call("GET", "/images"))
+    assert any(m["id"] == job["images"][0]["id"] for m in call("GET", "/images"))
     print(f"smoke {arch['id']} ok")
 
 if first_params is None:
     print(f"No architecture has its local .safetensors files ready in {catalog['models_dir']}.")
     sys.exit(1)
+
+# Batch generation: batch_size=2, batch_count=2 produces 4 images with incrementing seeds and batch metadata
+batch_job = wait(
+    call("POST", "/jobs", first_params | {"batch_size": 2, "batch_count": 2, "batch_seed_mode": "increment"})["id"]
+)
+assert batch_job["status"] == "done" and len(batch_job["images"]) == 4, batch_job
+assert [img["seed"] for img in batch_job["images"]] == ["1", "2", "3", "4"], batch_job["images"]
+assert [img["batch_pos"] for img in batch_job["images"]] == [0, 1, 2, 3], batch_job["images"]
+with Image.open(store.path_of(batch_job["images"][0]["id"])) as im:
+    assert "Batch size: 2, Batch count: 2, Batch pos: 0" in im.info["parameters"], im.info
+print("smoke batch ok")
 
 # Cancel while queued: submit two, cancel the second before it starts; no image should be saved
 blocker = call("POST", "/jobs", first_params | {"steps": 50})
