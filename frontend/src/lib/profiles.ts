@@ -50,6 +50,7 @@ export type ProfileFieldKey =
   | 'vae_dtype'
   | 'torch_compile'
   | 'quant_matmul'
+  | 'int8_attention'
   | 'lora_fuse'
   | 'tunable_op'
   | 'fast_safetensors'
@@ -145,6 +146,7 @@ export const PROFILE_GROUPS: readonly ProfileGroupSpec[] = [
       sys('vae_dtype', 'vaePrecision', ['vae_dtype']),
       sys('torch_compile', 'profileFieldTorchCompile', ['torch_compile']),
       sys('quant_matmul', 'quantMatmul', ['quant_matmul']),
+      sys('int8_attention', 'int8Attention', ['int8_attention']),
       sys('lora_fuse', 'fuseLora', ['lora_fuse']),
       sys('tunable_op', 'profileFieldTunableOp', ['tunable_op']),
       sys('fast_safetensors', 'fastLoading', ['fast_safetensors']),

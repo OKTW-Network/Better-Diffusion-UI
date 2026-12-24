@@ -126,6 +126,9 @@ const ja: Locale = {
   quantMatmul: '量子化モデルの高速化',
   quantMatmulDesc:
     '低精度のまま演算して量子化モデルの生成を高速化しますが、画像の細部がわずかに変わります。W4A4 と FP8 モデル、および Intel GPU では torch.compile も有効にする必要があり、FP8 にはさらに NVIDIA RTX 40 以降または AMD RDNA4 が必要です。MXFP8 と NVFP4 モデルには効果がありません',
+  int8Attention: 'INT8 Attention',
+  int8AttentionDesc:
+    'Attention を INT8 で近似計算して生成を高速化しますが、画像の細部がわずかに変わります。量子化の有無にかかわらず、すべてのモデルで使えます。NVIDIA/AMD のみ',
   fuseLora: 'LoRA をマージ',
   fuseLoraDesc: '読み込み時に LoRA をモデルの重みにマージするため、ステップごとの処理時間が増えません。LoRA の強度を変更するとモデルを再読み込みします',
   tunableOpDesc:

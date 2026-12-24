@@ -11,13 +11,14 @@ from accelerate import cpu_offload_with_hook
 from diffusers import AutoencoderKLQwenImage, Krea2Transformer2DModel
 from diffusers.models.attention_processor import Attention
 from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
-from diffusers.models.transformers.transformer_cosmos import CosmosAttnProcessor2_0
+from diffusers.models.transformers.transformer_cosmos import CosmosAdaLayerNormZero, CosmosAttnProcessor2_0
+from diffusers.models.transformers.transformer_krea2 import Krea2AttnProcessor
 from safetensors import SafetensorError
 from safetensors.torch import save_file
 from torch._dynamo.utils import counters
 
 from better_diffusion_ui import architectures, kitchen, settings
-from better_diffusion_ui.pipelines import loading, runtime
+from better_diffusion_ui.pipelines import anima, krea2, loading, runtime
 from better_diffusion_ui.pipelines.loading import (
     instantiate_and_load,
     load_weights,
@@ -39,7 +40,7 @@ from better_diffusion_ui.pipelines.runtime import (
     prepare_async_scheduler,
     side_stream,
 )
-from better_diffusion_ui.vendor.pipeline_moss_image import _TextBlock
+from better_diffusion_ui.vendor.pipeline_moss_image import _Block as MossBlock
 
 
 @pytest.mark.parametrize("fast", [True, False])
@@ -466,13 +467,17 @@ def test_quant_matmul_only_on_compiled_streamed_blocks() -> None:
 
 
 @pytest.mark.parametrize("arch", ["anima", "krea2", "moss"])
-def test_fused_qk_norm_and_rope_match_the_plain_path(monkeypatch, arch) -> None:
+def test_fused_norms_and_rope_match_the_plain_path(monkeypatch, arch) -> None:
     torch.manual_seed(0)
     x, angles = torch.randn(2, 12, 32), torch.randn(12, 4)
     if arch == "anima":
         attn = Attention(32, heads=4, dim_head=8, qk_norm="rms_norm", processor=CosmosAttnProcessor2_0())
+        adaln, time, lora = CosmosAdaLayerNormZero(32, 16), torch.randn(2, 32), torch.randn(2, 96)
         rope = torch.cat((angles, angles), -1)
-        run = lambda: attn(x, image_rotary_emb=(rope.cos(), rope.sin()))
+
+        def run():
+            y, gate = adaln(x, time, lora)
+            return gate * attn(y, image_rotary_emb=(rope.cos(), rope.sin()))
     elif arch == "krea2":
         attn = Krea2Transformer2DModel(
             in_channels=32,
@@ -495,16 +500,28 @@ def test_fused_qk_norm_and_rope_match_the_plain_path(monkeypatch, arch) -> None:
         mask = torch.arange(5) < torch.tensor([[5], [3]])
         run = lambda: attn(x, text, torch.tensor([0.7, 0.7]), ids, mask).sample
     else:
-        attn = _TextBlock(32, 64, 4)
-        run = lambda: attn([x], [torch.cat((angles.sin(), angles.cos()), -1)[None]])[0]
+        attn, modulation = MossBlock(32, 64, 4), torch.randn(2, 6, 32)
+        run = lambda: attn([x], [torch.cat((angles.sin(), angles.cos()), -1)[None]], [modulation])[0]
     for name, p in attn.named_parameters():
-        if "norm" in name:
+        if "norm" in name or name.endswith("scale_shift_table"):
             torch.nn.init.uniform_(p, 0.5, 2)
     with torch.no_grad():
         monkeypatch.setattr(kitchen, "accelerates", lambda *_: False)
-        expected = run()
+        with monkeypatch.context() as diffusers:
+            diffusers.setattr(CosmosAttnProcessor2_0, "__call__", anima._orig_cosmos_attention)
+            diffusers.setattr(Krea2AttnProcessor, "__call__", krea2._orig_attention)
+            expected = run()
+        torch.testing.assert_close(run(), expected, rtol=1e-4, atol=1e-5)
         monkeypatch.setattr(kitchen, "accelerates", lambda *_: True)  # comfy-kitchen has CPU versions of its kernels
         torch.testing.assert_close(run(), expected, rtol=1e-4, atol=1e-5)
+
+
+def test_fused_rms_adaln_keeps_small_gains_in_bf16() -> None:
+    torch.manual_seed(0)
+    x, weight = torch.randn(4, 64, dtype=torch.bfloat16), torch.logspace(-4, 1, 64, dtype=torch.bfloat16)
+    zero = torch.zeros(64, dtype=torch.bfloat16)
+    expected = torch.nn.functional.rms_norm(x.float(), (64,), weight.float(), 1e-6)
+    torch.testing.assert_close(kitchen.rms_adaln(x, weight, zero, zero, 1e-6).float(), expected, rtol=0.01, atol=0)
 
 
 @pytest.mark.skipif(not torch.accelerator.is_available(), reason="needs a GPU")

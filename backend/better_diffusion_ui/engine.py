@@ -14,6 +14,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+import comfy_kitchen as ck
 import torch
 from PIL import Image
 from torch._dynamo.callback import callback_handler
@@ -138,6 +139,7 @@ def device_info(s: settings.SystemSettings) -> DeviceInfo:
         gpus=found,
         triton=_triton_available(s),
         fused_matmul=_fused_matmul(_device(s)),
+        int8_attention=ck.int8_attention_is_available(torch.device(_device(s))),
     )
 
 
@@ -290,6 +292,10 @@ def _generate(
     if cancelled():
         raise InterruptedError("cancelled")
     device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
+    int8_attention = s.int8_attention and ck.int8_attention_is_available(torch.device(device))
+    if kitchen.int8_attention != int8_attention:
+        kitchen.int8_attention = int8_attention
+        torch.compiler.reset()  # each toggle would otherwise add graphs until the model hits its recompile_limit
     if p.loras:
         pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:

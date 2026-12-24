@@ -27,6 +27,7 @@ def _info(index, triton=True):
         gpus=gpus,
         triton=triton,
         fused_matmul=False,
+        int8_attention=False,
     )
 
 

@@ -43,6 +43,7 @@ const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   vae_tile_size: 512,
   torch_compile: false,
   quant_matmul: false,
+  int8_attention: false,
   lora_fuse: false,
   tunable_op: false,
   fast_safetensors: true,

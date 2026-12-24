@@ -106,6 +106,7 @@ def test_cli_ignores_unknown_args(monkeypatch, tmp_path):
             gpus=[],
             triton=False,
             fused_matmul=False,
+            int8_attention=False,
         ),
     )
 

@@ -125,6 +125,9 @@ const zhTW: Locale = {
   quantMatmul: '加速量化模型',
   quantMatmulDesc:
     '直接以低精度運算加快量化模型的生成，但圖片細節會略有不同。W4A4、FP8 模型與 Intel GPU 須同時啟用 torch.compile，FP8 另需 NVIDIA RTX 40 系列以上或 AMD RDNA4。對 MXFP8 與 NVFP4 模型無效',
+  int8Attention: 'INT8 Attention',
+  int8AttentionDesc:
+    '以 INT8 近似計算 Attention 來加快生成，但圖片細節會略有不同。無論模型是否量化都適用。僅限 NVIDIA/AMD',
   fuseLora: '融合 LoRA',
   fuseLoraDesc: '載入時將 LoRA 合併進模型權重，因此不會增加每步的生成時間。調整 LoRA 強度會重新載入模型',
   tunableOpDesc:

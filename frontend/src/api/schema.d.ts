@@ -860,6 +860,11 @@ export interface components {
              * @description INT8 matmul works on this GPU without torch.compile
              */
             fused_matmul: boolean;
+            /**
+             * Int8 Attention
+             * @description this GPU can run the int8_attention setting
+             */
+            int8_attention: boolean;
             /** Version */
             version: string;
         };
@@ -1268,6 +1273,11 @@ export interface components {
              */
             quant_matmul?: boolean;
             /**
+             * Int8 Attention
+             * @description approximate self-attention in INT8
+             */
+            int8_attention?: boolean;
+            /**
              * Lora Fuse
              * @description add LoRAs into the model weights at load: no per-step cost, but a strength change reloads
              */
@@ -1395,6 +1405,12 @@ export interface components {
              * @default false
              */
             quant_matmul: boolean;
+            /**
+             * Int8 Attention
+             * @description approximate self-attention in INT8
+             * @default false
+             */
+            int8_attention: boolean;
             /**
              * Lora Fuse
              * @description add LoRAs into the model weights at load: no per-step cost, but a strength change reloads

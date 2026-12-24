@@ -152,6 +152,7 @@ class DeviceInfo(BaseModel):
     gpus: list[GpuInfo]
     triton: bool = Field(description="Triton usable on this GPU; torch.compile needs it")
     fused_matmul: bool = Field(description="INT8 matmul works on this GPU without torch.compile")
+    int8_attention: bool = Field(description="this GPU can run the int8_attention setting")
 
 
 class HealthInfo(DeviceInfo):

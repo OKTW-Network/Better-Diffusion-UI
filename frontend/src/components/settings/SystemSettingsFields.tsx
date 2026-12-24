@@ -42,6 +42,7 @@ export function SystemSettingsFields({
   const noTriton = deviceInfo?.triton === false
   const torchCompile = profileMode ? settings.torch_compile : settings.torch_compile && !noTriton
   const canQuantMatmul = profileMode || torchCompile || deviceInfo?.fused_matmul !== false
+  const canInt8Attention = profileMode || deviceInfo?.int8_attention !== false
   const err = (field: keyof SystemSettings) => (fieldError ? fieldError(field) : null)
   const vaeTilingError = err('vae_tiling') ?? err('vae_tile_size')
 
@@ -63,7 +64,14 @@ export function SystemSettingsFields({
   const heading = (label: string) => (profileMode ? null : <GroupHeading>{label}</GroupHeading>)
 
   const renderSwitchField = (
-    field: 'torch_compile' | 'quant_matmul' | 'lora_fuse' | 'tunable_op' | 'fast_safetensors' | 'cpu_rng',
+    field:
+      | 'torch_compile'
+      | 'quant_matmul'
+      | 'int8_attention'
+      | 'lora_fuse'
+      | 'tunable_op'
+      | 'fast_safetensors'
+      | 'cpu_rng',
     label: string,
     checked: boolean,
     isDisabled: boolean,
@@ -198,6 +206,14 @@ export function SystemSettingsFields({
         canQuantMatmul && settings.quant_matmul,
         disabled || !canQuantMatmul,
         t('quantMatmulDesc'),
+      )}
+
+      {renderSwitchField(
+        'int8_attention',
+        t('int8Attention'),
+        canInt8Attention && settings.int8_attention,
+        disabled || !canInt8Attention,
+        t('int8AttentionDesc'),
       )}
 
       {renderSwitchField('lora_fuse', t('fuseLora'), settings.lora_fuse, disabled, t('fuseLoraDesc'))}

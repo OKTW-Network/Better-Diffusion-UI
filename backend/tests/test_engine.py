@@ -7,6 +7,7 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import comfy_kitchen as ck
 import numpy as np
 import pytest
 import torch
@@ -24,6 +25,7 @@ from better_diffusion_ui import (
     engine,
     hf_downloads,
     jobs,
+    kitchen,
     models,
     pipelines,
     prompt_syntax,
@@ -1914,6 +1916,40 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
     )
     assert img.size == (8, 8) and meta == {}
     assert "preview failed" in caplog.text
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA or AMD GPU")
+def test_int8_attention_setting_applies_to_the_next_image(monkeypatch):
+    if not ck.int8_attention_is_available(torch.device("cuda")):
+        pytest.skip("needs a GPU with INT8 attention")
+    torch.manual_seed(0)
+    q, k, v = torch.randn(3, 2, 4, 256, 64, device="cuda", dtype=torch.bfloat16)
+    mask = torch.rand(2, 1, 1, 256, device="cuda") > 0.3
+    exact = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+    seen = []
+    attention = lambda: kitchen.attention(q, k, v, mask)
+    compiled = torch.compile(attention, backend="eager", fullgraph=True)
+
+    class FakeRunner:
+        pipe = SimpleNamespace()
+        device = "cuda"
+
+        def generate(self, *_a, **_k):
+            seen.append(attention())
+            assert torch.equal(compiled(), seen[-1])
+            return Image.new("RGB", (8, 8)), {}
+
+    monkeypatch.setattr(engine, "_load", lambda *_a, **_k: FakeRunner())
+    monkeypatch.setattr(engine.preview, "decoder", lambda *_a, **_k: None)
+    for on in (True, False):
+        engine._generate(
+            engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1),
+            _reporter(),
+            settings.SystemSettings(int8_attention=on),
+        )
+    assert not torch.equal(seen[0], exact)
+    torch.testing.assert_close(seen[0], exact, rtol=0, atol=0.1)
+    torch.testing.assert_close(seen[1], exact)
 
 
 def test_generate_drops_queued_preview_once_cancelled(monkeypatch):

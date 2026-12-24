@@ -81,6 +81,7 @@ export function formatProfileFieldValue(
     case 'a1111_prompt':
     case 'torch_compile':
     case 'quant_matmul':
+    case 'int8_attention':
     case 'lora_fuse':
     case 'tunable_op':
     case 'fast_safetensors':

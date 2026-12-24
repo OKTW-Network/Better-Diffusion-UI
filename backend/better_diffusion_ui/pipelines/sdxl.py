@@ -47,7 +47,7 @@ from transformers import (
     CLIPTokenizer,
 )
 
-from .. import architectures, prompt_syntax, schemas, settings
+from .. import architectures, kitchen, prompt_syntax, schemas, settings
 from ..models import GenerateParams
 from . import loading, lora, runtime
 from . import offload as offload_mod
@@ -503,7 +503,8 @@ class _SDXLAttnProcessor:
                 key = attn.to_k(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
                 value = attn.to_v(src).view(batch_size, -1, heads, head_dim).transpose(1, 2)
 
-        hidden_states = F.scaled_dot_product_attention(query, key, value, dropout_p=0.0, is_causal=False)
+        attention = kitchen.attention if encoder_hidden_states is None else F.scaled_dot_product_attention
+        hidden_states = attention(query, key, value)
         hidden_states = hidden_states.transpose(1, 2).reshape(batch_size, -1, heads * head_dim)
         return attn.to_out[0](hidden_states)
 

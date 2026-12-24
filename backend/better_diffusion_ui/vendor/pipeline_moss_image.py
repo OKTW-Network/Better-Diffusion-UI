@@ -69,6 +69,12 @@ class _RMSNorm(nn.Module):
         return y.to(x.dtype) * self.weight
 
 
+def _modulated_norm(norm, x, scale, shift):
+    if kitchen.accelerates('rms_adaln', x.device):
+        return kitchen.rms_adaln(x, norm.weight, scale[:, None], shift[:, None], 1e-6)
+    return norm(x) * (1 + scale[:, None]) + shift[:, None]
+
+
 def _situ(hidden, gate):
     return (4.0 * torch.tanh(gate / 4.0) * torch.sigmoid(gate)) * (25.0 * torch.tanh(hidden / 25.0))
 
@@ -107,7 +113,7 @@ def _attention(q, k, v, rope, q_norm, k_norm, heads):
     else:
         q, k = _rotate(q_norm(q), rope).transpose(1, 2), _rotate(k_norm(k), rope).transpose(1, 2)
     v = v.transpose(1, 2)
-    return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
+    return kitchen.attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
 
 
 class _TextBlock(nn.Module):
@@ -161,12 +167,12 @@ class _Block(nn.Module):
 
     def _forward(self, x, rope, modulation):
         shift_a, scale_a, gate_a, shift_f, scale_f, gate_f = modulation.unbind(1)
-        y = self.norm1(x) * (1 + scale_a[:, None]) + shift_a[:, None]
+        y = _modulated_norm(self.norm1, x, scale_a, shift_a)
         dtype = self.q_norm.weight.dtype  # reading it from a quantized proj would decode the whole weight
         y = y.to(dtype)
         q, k, v = (self.proj[name](y) for name in 'qkv')
         x = x + self.proj['o'](_attention(q, k, v, rope, self.q_norm, self.k_norm, self.heads)) * gate_a[:, None]
-        y = self.norm2(x) * (1 + scale_f[:, None]) + shift_f[:, None]
+        y = _modulated_norm(self.norm2, x, scale_f, shift_f)
         hidden, gate = self.proj['ffn_up_gate'](y.to(dtype)).chunk(2, -1)
         return x + self.proj['ffn_down'](_situ(hidden, gate)) * gate_f[:, None]
 

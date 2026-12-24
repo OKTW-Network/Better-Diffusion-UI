@@ -7,10 +7,14 @@ from collections.abc import Callable
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 from diffusers import FlowMatchEulerDiscreteScheduler, Krea2Pipeline, Krea2Transformer2DModel
 from diffusers.loaders.single_file_utils import convert_krea2_transformer_checkpoint_to_diffusers
-from diffusers.models.transformers.transformer_krea2 import Krea2AttnProcessor, Krea2RotaryPosEmbed
+from diffusers.models.embeddings import apply_rotary_emb
+from diffusers.models.transformers.transformer_krea2 import (
+    Krea2AttnProcessor,
+    Krea2RotaryPosEmbed,
+    Krea2TransformerBlock,
+)
 from diffusers.pipelines.krea2.pipeline_krea2 import calculate_shift
 from PIL import Image
 from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
@@ -66,21 +70,54 @@ def _attention(
     image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """diffusers' attention, with the QK norm and rotary embedding in one kernel where it exists."""
-    if image_rotary_emb is None or not kitchen.accelerates("rms_rope", hidden_states.device):
+    if image_rotary_emb is None:
         return _orig_attention(self, attn, hidden_states, attention_mask, image_rotary_emb)
     q, k, v = (
         proj(hidden_states).unflatten(-1, (-1, attn.head_dim)).transpose(1, 2)
         for proj in (attn.to_q, attn.to_k, attn.to_v)
     )
-    cos, sin = (freqs[:, ::2] for freqs in image_rotary_emb)
-    q, k = kitchen.rms_rope(q, k, cos, sin, attn.norm_q.weight + 1, attn.norm_k.weight + 1, attn.norm_q.eps, "rms_rope")
+    if kitchen.accelerates("rms_rope", q.device):
+        cos, sin = (freqs[:, ::2] for freqs in image_rotary_emb)
+        q, k = kitchen.rms_rope(
+            q, k, cos, sin, attn.norm_q.weight + 1, attn.norm_k.weight + 1, attn.norm_q.eps, "rms_rope"
+        )
+    else:
+        # separate steps, so each frees its input before the next runs
+        q = attn.norm_q(q)
+        k = attn.norm_k(k)
+        q = apply_rotary_emb(q, image_rotary_emb)
+        k = apply_rotary_emb(k, image_rotary_emb)
     groups = attn.num_heads // attn.num_kv_heads
     k, v = k.repeat_interleave(groups, dim=1), v.repeat_interleave(groups, dim=1)
-    out = F.scaled_dot_product_attention(q, k, v, attn_mask=attention_mask).transpose(1, 2).flatten(2)
+    out = kitchen.attention(q, k, v, attention_mask).transpose(1, 2).flatten(2)
     return attn.to_out[0](out * torch.sigmoid(attn.to_gate(hidden_states)))
 
 
 Krea2AttnProcessor.__call__ = _attention
+
+_orig_block_forward = Krea2TransformerBlock.forward
+
+
+def _block_forward(
+    self: Krea2TransformerBlock,
+    hidden_states: torch.Tensor,
+    temb: torch.Tensor,
+    image_rotary_emb: tuple[torch.Tensor, torch.Tensor],
+    attention_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """diffusers' block, with each norm and its modulation in one kernel where it exists."""
+    if not kitchen.accelerates("rms_adaln", hidden_states.device):
+        return _orig_block_forward(self, hidden_states, temb, image_rotary_emb, attention_mask)
+    modulation = temb.unflatten(-1, (6, -1)) + self.scale_shift_table
+    scale_a, shift_a, gate_a, scale_f, shift_f, gate_f = modulation.unbind(-2)
+    x = kitchen.rms_adaln(hidden_states, self.norm1.weight + 1, scale_a, shift_a, self.norm1.eps)
+    x = self.attn(x, attention_mask=attention_mask, image_rotary_emb=image_rotary_emb)
+    hidden_states = hidden_states + gate_a * x
+    x = kitchen.rms_adaln(hidden_states, self.norm2.weight + 1, scale_f, shift_f, self.norm2.eps)
+    return hidden_states + gate_f * self.ff(x)
+
+
+Krea2TransformerBlock.forward = _block_forward
 
 
 def shift_for(arch: str, width: int, height: int) -> float:

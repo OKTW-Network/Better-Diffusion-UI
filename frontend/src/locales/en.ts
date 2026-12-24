@@ -125,6 +125,9 @@ const en = {
   quantMatmul: 'Faster Quantized Models',
   quantMatmulDesc:
     'Speed up quantized models by computing directly in low precision, with slightly different image details. W4A4 and FP8 models, and all models on Intel GPUs, also need torch.compile. FP8 also needs NVIDIA RTX 40 or newer, or AMD RDNA4. No effect on MXFP8 and NVFP4 models',
+  int8Attention: 'INT8 Attention',
+  int8AttentionDesc:
+    'Approximate attention in INT8 for faster generation, with slightly different image details. Works with any model, quantized or not. NVIDIA/AMD only',
   fuseLora: 'Fuse LoRA',
   fuseLoraDesc:
     'Merge LoRAs into the model weights when it loads, so they add no time per step. Changing a LoRA strength reloads the model',

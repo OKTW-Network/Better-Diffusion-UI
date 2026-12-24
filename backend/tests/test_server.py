@@ -137,6 +137,7 @@ def test_health_includes_backend_version(monkeypatch, fixed_token):
         gpus=[],
         triton=False,
         fused_matmul=False,
+        int8_attention=False,
     )
     monkeypatch.setattr(worker_process, "device_info", lambda: info)
     res = _client().get("/api/health")
