@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 from accelerate import cpu_offload_with_hook
-from diffusers import Krea2Transformer2DModel
+from diffusers import AutoencoderKLQwenImage, Krea2Transformer2DModel
 from diffusers.models.attention_processor import Attention
+from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
 from diffusers.models.transformers.transformer_cosmos import CosmosAttnProcessor2_0
 from safetensors import SafetensorError
 from safetensors.torch import save_file
@@ -272,6 +273,23 @@ def test_vae_image_channels_finds_rgba_in_any_key_format_and_defaults_to_rgb() -
     }
     assert vae_image_channels(decoder_only_alpha) == {"in_channels": 3, "out_channels": 4}
     assert vae_image_channels({}) == {"in_channels": 3, "out_channels": 3}
+
+
+@pytest.mark.parametrize("frames", [1, 5])
+def test_qwen_image_vae_matches_diffusers_for_images_and_cached_frames(monkeypatch, frames) -> None:
+    torch.manual_seed(0)
+    vae = AutoencoderKLQwenImage(base_dim=8, z_dim=4, dim_mult=[1, 1, 1, 1], num_res_blocks=1).eval()
+    video = torch.randn(1, 3, frames, 32, 48)
+
+    def round_trip() -> tuple[torch.Tensor, torch.Tensor]:
+        with torch.no_grad():
+            latents = vae.encode(video).latent_dist.mode()
+            return latents, vae.decode(latents).sample
+
+    actual = round_trip()
+    monkeypatch.setattr(QwenImageCausalConv3d, "forward", loading._orig_causal_conv3d)
+    for got, expected in zip(actual, round_trip()):
+        torch.testing.assert_close(got, expected, atol=1e-5, rtol=1e-4)
 
 
 def test_instantiate_and_load_warns_on_unused_weights(caplog) -> None:

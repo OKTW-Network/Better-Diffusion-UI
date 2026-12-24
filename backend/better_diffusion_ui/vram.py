@@ -62,11 +62,11 @@ _DENOISE: dict[schemas.ArchitectureId, tuple[float, float, int]] = {
 _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "sdxl": 1536,
     "sdxl_split": 1536,
-    "anima": 3458,
-    "anima_3_8b": 3458,
+    "anima": 3269,
+    "anima_3_8b": 3269,
     "moss_image": 1153,
-    "krea2": 3458,
-    "krea2_turbo": 3458,
+    "krea2": 3269,
+    "krea2_turbo": 3269,
 }
 _ENCODE: dict[schemas.ArchitectureId, int] = {  # at 512 tokens; CLIP at 77
     "sdxl": 16 << 20,

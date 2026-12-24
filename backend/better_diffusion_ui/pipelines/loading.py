@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 from accelerate import init_empty_weights
 from diffusers import AutoencoderKLQwenImage
 from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
+from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
 from gguf import GGMLQuantizationType
 from safetensors import safe_open
 from safetensors.torch import _getdtype
@@ -337,6 +339,20 @@ def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str
     if "encoder.down_blocks.0.conv1.weight" in stripped:
         return stripped
     return convert_wan_vae_to_diffusers(stripped)
+
+
+_orig_causal_conv3d = QwenImageCausalConv3d.forward
+
+
+def _causal_conv3d(self: QwenImageCausalConv3d, x: torch.Tensor, cache_x: torch.Tensor | None = None) -> torch.Tensor:
+    """diffusers' causal convolution, in 2D for images: before a lone frame there is only zero padding."""
+    if x.shape[2] != 1 or cache_x is not None:
+        return _orig_causal_conv3d(self, x, cache_x)
+    padding = (self._padding[2], self._padding[0])
+    return F.conv2d(x.squeeze(2), self.weight[:, :, -1], self.bias, self.stride[1:], padding).unsqueeze(2)
+
+
+QwenImageCausalConv3d.forward = _causal_conv3d
 
 
 def load_qwen_image_vae(path: Path, dtype: torch.dtype, label: str) -> AutoencoderKLQwenImage:
