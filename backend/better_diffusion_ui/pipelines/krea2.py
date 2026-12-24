@@ -177,6 +177,16 @@ class Krea2Runner:
             lambda: pipe._execution_device,
         )
 
+    def _text_length(self, prompts: list[str]) -> int:
+        """Tokens the longest prompt takes in Krea2Pipeline's template, up to its default max_sequence_length of 512.
+
+        Both guidance branches share one length because the pipeline passes them the same position_ids.
+        """
+        pipe = self.pipe
+        ids = pipe.tokenizer([pipe.prompt_template_encode_prefix + prompt for prompt in prompts]).input_ids
+        template = pipe.prompt_template_encode_num_suffix_tokens - pipe.prompt_template_encode_start_idx
+        return min(max(map(len, ids)) + template, 512)
+
     def generate(
         self,
         p: GenerateParams,
@@ -217,6 +227,7 @@ class Krea2Runner:
                     # Krea 2 guides with cond + g * (cond - uncond), the usual CFG scale minus one; 0 disables it
                     guidance_scale=max(p.cfg - 1.0, 0.0),
                     generator=generator,
+                    max_sequence_length=self._text_length([p.prompt, p.negative_prompt] if p.cfg > 1 else [p.prompt]),
                 ).images[0]
         except BaseException:
             self.pipe.maybe_free_model_hooks()

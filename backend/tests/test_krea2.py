@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -97,14 +98,18 @@ def test_lora_bias_on_a_layer_without_lora_weights_is_rejected(tmp_path) -> None
 
 
 @pytest.mark.parametrize(
-    ("arch", "cfg", "sampler", "shift"),
+    ("arch", "cfg", "sampler", "shift", "text_length"),
     [
-        ("krea2", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256))),
-        ("krea2_turbo", 1.0, "Euler", math.exp(1.15)),
+        ("krea2", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256)), len("blurry") + 5),
+        ("krea2_turbo", 1.0, "Euler", math.exp(1.15), len("cat") + 5),
     ],
 )
-def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
+def test_runner_maps_cfg_shift_text_length_and_previews(arch, cfg, sampler, shift, text_length) -> None:
     pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
+    # one token per prompt character after the template's 34 prefix tokens
+    pipe.tokenizer = lambda texts: SimpleNamespace(
+        input_ids=[[0] * (34 + len(text.removeprefix(pipe.prompt_template_encode_prefix))) for text in texts]
+    )
     branches: list[torch.Tensor] = []
     encode_calls = 0
     forward = pipe.transformer.forward
@@ -114,14 +119,22 @@ def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
         nonlocal encode_calls
         encode_calls += 1
         return (
-            torch.full((1, 5, 3, 16), float(prompt not in ("cat", ["cat"]))),
-            torch.ones(1, 5, dtype=torch.bool),
+            torch.full((1, max_len, 3, 16), float(prompt not in ("cat", ["cat"]))),
+            torch.ones(1, max_len, dtype=torch.bool),
         )
 
     # the negative prompt's states are ones, so a nonzero branch is the CFG one
     pipe.get_text_hidden_states = fake_encode
     params = engine.GenerateParams(
-        architecture=arch, prompt="cat", width=512, height=256, steps=3, cfg=cfg, sampler=sampler, seed=1
+        architecture=arch,
+        prompt="cat",
+        negative_prompt="blurry",
+        width=512,
+        height=256,
+        steps=3,
+        cfg=cfg,
+        sampler=sampler,
+        seed=1,
     )
     previews: list[torch.Tensor] = []
     runner = krea2.Krea2Runner(pipe, "cpu")
@@ -134,6 +147,8 @@ def test_runner_maps_cfg_shift_and_previews(arch, cfg, sampler, shift) -> None:
     # Krea's guidance_scale is the usual CFG scale minus one, so CFG 1 runs the positive branch only
     assert len(branches) == (6 if cfg > 1 else 3)
     assert any(b.any() for b in branches) == (cfg > 1)
+    assert {b.shape[1] for b in branches} == {text_length}
+    assert runner._text_length(["a" * 600]) == 512
 
     calls_after_first = encode_calls
     runner.generate(params.model_copy(update={"seed": 2}), on_step=lambda _: None, cancelled=lambda: False)
