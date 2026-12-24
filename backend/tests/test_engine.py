@@ -1777,6 +1777,24 @@ def test_flow_ersde_beta_high_shift_and_steps_stays_finite(shift: float, steps: 
     assert torch.isfinite(latents).all()
 
 
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+@pytest.mark.parametrize("sampler", ["DEIS", "UniPC"])
+def test_flow_samplers_keep_precision_on_half_latents(sampler: str, dtype: torch.dtype):
+    def sample(dtype: torch.dtype) -> torch.Tensor:
+        sched = schedulers.make_shifted_flow_scheduler(sampler, "Exponential", 3.16)
+        retrieve_timesteps(sched, sigmas=np.linspace(1.0, 1 / 28, 28))
+        latents = torch.randn(1, 4, 32, 32, generator=torch.Generator().manual_seed(0)).to(dtype)
+        for t in sched.timesteps:
+            sigma = t.item() / 1000
+            x = latents.float()
+            x0 = (1 - sigma) * 0.25 / ((1 - sigma) ** 2 * 0.25 + sigma**2) * x  # exact for x0 ~ N(0, 0.5^2)
+            latents = sched.step(((x - x0) / sigma).to(dtype), t, latents, return_dict=False)[0]
+            assert latents.dtype == dtype
+        return latents.float()
+
+    assert (sample(dtype) - sample(torch.float32)).square().mean().sqrt() < 0.01
+
+
 def test_generate_snapshots_settings_before_download(monkeypatch):
     found = [
         engine.GpuInfo(index=0, name="gpu0", memory=8 << 30, integrated=False),

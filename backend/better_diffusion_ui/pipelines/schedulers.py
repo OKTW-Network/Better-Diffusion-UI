@@ -363,7 +363,9 @@ class GridSigmasMixin:
         # pipelines may not pass their generator to step()
         if kwargs.get("generator") is None and "generator" in inspect.signature(super().step).parameters:  # type: ignore[misc]
             kwargs["generator"] = self.generator
-        return super().step(model_output, timestep, sample, **kwargs)  # type: ignore[misc]
+        # DEIS, UniPC, SA-Solver and DPM++ 2S otherwise step in the latents' dtype, which Krea2Pipeline keeps in half
+        prev_sample = super().step(model_output, timestep, sample.float(), **kwargs)[0].to(sample.dtype)  # type: ignore[misc]
+        return SchedulerOutput(prev_sample=prev_sample) if kwargs.get("return_dict", True) else (prev_sample,)
 
 
 class _GridHeunScheduler(GridSigmasMixin, FlowMatchHeunDiscreteScheduler):
