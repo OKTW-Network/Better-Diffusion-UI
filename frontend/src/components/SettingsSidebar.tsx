@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { version } from '../../package.json'
 import type { ArchitectureInfo, HealthInfo, ModelsCatalog } from '@/api/client'
 import { GenerationSettingsTab } from '@/components/GenerationSettingsTab'
+import type { CacheCalibrationControl } from '@/components/settings/CacheCalibration'
 import { SystemSettingsTab } from '@/components/SystemSettingsTab'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -23,6 +24,7 @@ interface SettingsSidebarProps {
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
+  cacheCalibration: CacheCalibrationControl
   deviceInfo: HealthInfo | undefined
   serverOffline: boolean
   highlightedField: HighlightTarget
@@ -48,6 +50,7 @@ export function SettingsSidebar({
   isRefreshingModels,
   onArchitectureChange,
   onComponentChange,
+  cacheCalibration,
   deviceInfo,
   serverOffline,
   highlightedField,
@@ -155,6 +158,7 @@ export function SettingsSidebar({
             isRefreshingModels={isRefreshingModels}
             onArchitectureChange={onArchitectureChange}
             onComponentChange={onComponentChange}
+            cacheCalibration={cacheCalibration}
             highlightedField={highlightedField}
           />
         </TabsContent>

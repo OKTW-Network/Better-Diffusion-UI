@@ -19,7 +19,19 @@ import torch
 from PIL import Image
 from torch._dynamo.callback import callback_handler
 
-from . import DATA, architectures, hf_downloads, kitchen, models, pipelines, preview, schemas, settings, tunable_log
+from . import (
+    DATA,
+    architectures,
+    hf_downloads,
+    kitchen,
+    library,
+    models,
+    pipelines,
+    preview,
+    schemas,
+    settings,
+    tunable_log,
+)
 from .models import GenerateParams
 from .schemas import DeviceInfo, GpuInfo
 
@@ -287,6 +299,23 @@ def generate(
         return _generate(p, r, s, seeds=seeds)
 
 
+def calibrate(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings) -> schemas.CacheCalibration:
+    """Fit the calibrated caches to the model and settings of `p`. Blocking; call it from a thread."""
+    recorder = pipelines.calibration.Recorder()
+    with torch.accelerator.device_index(_device_index(s)), torch.inference_mode():
+        denoiser_cache = _load(p, r, s).denoiser_cache
+        denoiser_cache.recorder = recorder
+        try:
+            for i, prompt in enumerate(schemas.CALIBRATION_PROMPTS):
+                r.start_batch(i)
+                _generate(p.model_copy(update={"prompt": prompt}), r, s, seeds=[i])
+                if r.cancelled():  # diffusers still returns after an interrupt
+                    raise InterruptedError("cancelled")
+        finally:
+            denoiser_cache.recorder = None
+        return recorder.fit()
+
+
 def _generate(
     p: GenerateParams,
     r: schemas.JobReporter,
@@ -302,6 +331,9 @@ def _generate(
     if kitchen.int8_attention != int8_attention:
         kitchen.int8_attention = int8_attention
         torch.compiler.reset()  # each toggle would otherwise add graphs until the model hits its recompile_limit
+    if (denoiser_cache := getattr(pipe, "denoiser_cache", None)) is not None:
+        denoiser_cache.prepare(p.cache)  # may reset torch.compile, which drops the callbacks registered below
+        denoiser_cache.calibration = library.read_meta(library.denoiser(p)).calibration if p.cache else None
     if p.loras:
         pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
     if (vae := getattr(pipe.pipe, "vae", None)) is not None:

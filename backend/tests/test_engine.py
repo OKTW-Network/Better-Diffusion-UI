@@ -2181,6 +2181,7 @@ def test_sdxl_denoiser_dtype_and_mixed_vae_decode(monkeypatch, tmp_path):
     unet = torch.nn.Module()
     unet.config = SimpleNamespace(sample_size=16)
     unet.dtype = torch.bfloat16
+    unet.time_proj = unet.time_embedding = torch.nn.Identity()
     runner = sdxl._build_pipeline(unet, None, None, vae, pipelines.LoadSpec({}, tmp_path, None, None, "cpu"), False)
     for dtype in (torch.bfloat16, torch.float32):  # diffusers upcasts an fp16 VAE after it is wrapped
         with torch.no_grad():

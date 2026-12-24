@@ -4,9 +4,15 @@ import json
 import re
 import tomllib
 from pathlib import Path
+from typing import get_args
 
-from better_diffusion_ui import events
+import numpy as np
+import torch
+
+from better_diffusion_ui import architectures, events
 from better_diffusion_ui.models import GenerateParams
+from better_diffusion_ui.pipelines import schedulers, sdxl
+from better_diffusion_ui.schemas import CacheOptions
 from better_diffusion_ui.settings import SystemSettings
 
 SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
@@ -36,6 +42,55 @@ def test_frontend_limits_match_generate_params():
     assert consts["MAX_CFG"] == _bound("cfg", "le")
     assert consts["MAX_BATCH_SIZE"] == _bound("batch_size", "le")
     assert consts["MAX_BATCH_COUNT"] == _bound("batch_count", "le")
+
+
+def test_sampler_menu_groups_match_which_samplers_draw_noise():
+    def sample(sched, seed: int) -> torch.Tensor:
+        torch.manual_seed(seed)  # for the schedulers that were not given a generator
+        latents = torch.ones(1, 4, 8, 8) * sched.init_noise_sigma
+        for t in sched.timesteps:
+            latents = sched.step(0.1 * sched.scale_model_input(latents, t), t, latents).prev_sample
+        return latents
+
+    def sdxl_sample(name: str, seed: int) -> torch.Tensor:
+        sched = sdxl._make_scheduler(name, seed=seed)
+        sched.set_timesteps(10)
+        return sample(sched, seed)
+
+    def flow_sample(name: str, seed: int) -> torch.Tensor:
+        sched = schedulers.make_shifted_flow_scheduler(name, "Simple", 3.0, torch.Generator().manual_seed(seed))
+        sched.set_timesteps(sigmas=np.linspace(1.0, 0.1, 10))
+        sched.init_noise_sigma, sched.scale_model_input = 1.0, lambda x, _t: x
+        return sample(sched, seed)
+
+    noisy = {
+        name
+        for names, run in ((architectures.SDXL_SAMPLERS, sdxl_sample), (architectures.FLOW_SAMPLERS, flow_sample))
+        for name in names
+        if not torch.equal(run(name, 1), run(name, 2))
+    }
+    source = (SRC / "lib" / "generation.ts").read_text(encoding="utf-8")
+    listed = re.search(r"SDE_SAMPLERS[^=]*= new Set\(\[(.*?)\]\)", source, re.DOTALL).group(1)
+    assert set(re.findall(r"'([^']+)'", listed)) == noisy
+
+
+def test_cache_parameters_match_the_backend():
+    source = (SRC / "lib" / "cache.ts").read_text(encoding="utf-8")
+    block = re.search(r"export const CACHE_PARAMS[^=]*= \{\n(.*?)\n\}", source, re.DOTALL).group(1)
+    frontend = {
+        method: {
+            key: (float(low), float(high))
+            for key, low, high in re.findall(r"key: '(\w+)', min: ([\d.]+), max: ([\d.]+)", params)
+        }
+        for method, params in re.findall(r"^  (\w+): \[\n(.*?)^  \]", block, re.DOTALL | re.MULTILINE)
+    }
+    bounds = lambda info: tuple(next(getattr(m, b) for m in info.metadata if hasattr(m, b)) for b in ("ge", "le"))
+    backend = {
+        method: {name: bounds(info) for name, info in cls.model_fields.items() if name != "method"}
+        for cls in get_args(get_args(CacheOptions)[0])
+        for method in get_args(cls.model_fields["method"].annotation)
+    }
+    assert frontend == backend
 
 
 def test_frontend_version_matches_pyproject():

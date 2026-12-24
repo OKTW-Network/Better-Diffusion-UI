@@ -26,6 +26,22 @@ export function availableSamplers(
   return samplers.filter((s) => !unsupported.includes(s))
 }
 
+/** Samplers that add new noise between steps; test_frontend_contract.py checks the list against the real ones. */
+export const SDE_SAMPLERS: ReadonlySet<string> = new Set([
+  'Euler a',
+  'DPM2 a',
+  'DPM++ SDE',
+  'DPM++ 2M SDE',
+  'DPM++ 2M SDE Heun',
+  'DPM++ 3M SDE',
+  'SA-Solver',
+  'ER SDE',
+  'RES Multistep SDE',
+  'DDPM',
+  'LCM',
+  'TCD',
+])
+
 export function availableSchedules(
   arch: ArchitectureInfo | undefined,
   sampler: string | null | undefined,
@@ -205,6 +221,7 @@ export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
     scheduler: null,
     ...RESET_SAMPLING_OPTIONS,
     a1111_prompt: p.a1111_prompt,
+    cache: arch.caches?.find((c) => c.method === p.cache?.method) ?? null,
     width: clampDimension(p.width, arch.dimension_multiple),
     height: clampDimension(p.height, arch.dimension_multiple),
   }

@@ -62,6 +62,7 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
     slg_layers: params.slg_layers,
     slg_scale: params.slg_scale,
     batch_size: params.batch_size ?? 1,
+    cache: params.cache,
   }
   const { data: estimate } = useQuery({
     queryKey: vramEstimateKey(request, settings),

@@ -23,7 +23,7 @@ from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
 from .. import prompt_syntax
 from ..models import GenerateParams
-from . import anima, loading, lora, quant, runtime
+from . import anima, cache, loading, lora, quant, runtime
 
 QWEN35_LAYERS = (7, 15, 23, 31)
 _QWEN35_PAD = 151643
@@ -346,8 +346,9 @@ class Anima38BRunner(anima.AnimaRunner):
         text_encoder_2: Qwen3_5TextModel,
         tokenizer: Any,
         t5_step: anima.T5WeightsStep,
+        denoiser_cache: cache.DenoiserCache | None = None,
     ) -> None:
-        super().__init__(pipe, device, offload_hooks, t5_step)
+        super().__init__(pipe, device, offload_hooks, t5_step, denoiser_cache)
         self.text_encoder_2 = text_encoder_2
         self.tokenizer = tokenizer
         self._semantic_cache = runtime.PromptCache()
@@ -400,6 +401,7 @@ def load(spec: loading.LoadSpec) -> Anima38BRunner:
         "Anima 3.8B Transformer",
     )
     del transformer_sd
+    denoiser_cache = cache.DenoiserCache(transformer, anima.CACHE_SEAM, "anima_3_8b")
     text_encoder_2 = loading.instantiate_and_load(
         build_qwen35_encoder,
         adapt_qwen35_state_dict(loading.load_weights(spec.paths["text_encoder_2"])),
@@ -414,4 +416,4 @@ def load(spec: loading.LoadSpec) -> Anima38BRunner:
         core.sub_blocks["text_conditioning"] = t5_step
         core.sub_blocks["denoise"].sub_blocks["before_denoiser"] = _ExactTimestepStep()
     tokenizer = loading.load_qwen_tokenizer(spec.tokenizer_dir / "text_encoder_2")
-    return Anima38BRunner(pipe, spec.device, hooks, text_encoder_2, tokenizer, t5_step)
+    return Anima38BRunner(pipe, spec.device, hooks, text_encoder_2, tokenizer, t5_step, denoiser_cache)

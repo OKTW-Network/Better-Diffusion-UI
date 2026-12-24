@@ -32,6 +32,7 @@ def test_crud_and_null_vs_omitted_roundtrip(env):
                 "width": 832,
                 "height": 1216,
                 "seed": None,
+                "cache": {"method": "teacache", "threshold": 0.3},
             },
             "system": {"device_index": None},
         },
@@ -47,6 +48,7 @@ def test_crud_and_null_vs_omitted_roundtrip(env):
         "width": 832,
         "height": 1216,
         "seed": None,
+        "cache": {"method": "teacache", "threshold": 0.3},
     }
     assert created["system"] == {"device_index": None}
     assert "prompt" not in created["generation"]

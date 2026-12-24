@@ -19,7 +19,7 @@ import psutil
 from pydantic import BaseModel, Field
 
 from . import gguf_header, models, schemas, settings
-from .architectures import find_default_source
+from .architectures import ARCHITECTURES, find_default_source
 from .schemas import ModuleWeights, Size
 
 _FLOAT = ("F64", "F32", "F16", "BF16")
@@ -59,6 +59,17 @@ _DENOISE: dict[schemas.ArchitectureId, tuple[float, float, int]] = {
     "krea2": _KREA2,
     "krea2_turbo": _KREA2,
 }
+# Bytes per pixel, at 2 bytes per value, of the features a denoiser cache keeps for one image and guidance branch: a DiT
+# holds its hidden size per 16x16 px token, SDXL 320 channels per 8x8 px latent
+_CACHED_FEATURES: dict[schemas.ArchitectureId, float] = {
+    "sdxl": 10,
+    "sdxl_split": 10,
+    "anima": 16,
+    "anima_3_8b": 16,
+    "moss_image": 24,
+    "krea2": 48,
+    "krea2_turbo": 48,
+}
 _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "sdxl": 1536,
     "sdxl_split": 1536,
@@ -91,6 +102,7 @@ class VramRequest(BaseModel):
     slg_layers: list[int] | None = None
     slg_scale: float | None = None
     batch_size: int = Field(1, ge=1)
+    cache: schemas.CacheOptions | None = None
 
 
 class VramEstimate(BaseModel):
@@ -207,10 +219,24 @@ def _weights(arch: schemas.ArchitectureId, slot: str, path: Path) -> dict[str, M
 
 
 def _branches(p: VramRequest) -> int:
-    """Guidance branches the denoiser evaluates at once, where it batches them."""
-    if p.architecture == "moss_image":
-        return 1 + (p.cfg != 1) + bool(p.slg_layers and p.slg_scale)
-    return 1 + (p.cfg > 1)
+    """Guidance branches the denoiser evaluates per step, at once or one after another."""
+    guided = p.cfg != 1 if ARCHITECTURES[p.architecture].negative_guides_below_one else p.cfg > 1
+    return 1 + guided + bool(p.architecture == "moss_image" and p.slg_layers and p.slg_scale)
+
+
+def _cached_copies(cache: schemas.CacheOptions | None) -> int:
+    """Past steps whose features the denoiser cache keeps on the GPU."""
+    match cache:
+        case None | schemas.SpecKCastCache():  # SpecKCast forecasts the latents, which are tiny
+            return 0
+        case schemas.TaylorSeerCache() | schemas.HiCacheCache() | schemas.SeaCache():
+            return cache.order + 1
+        case schemas.SpectrumCache():
+            return cache.degree + 4
+        case schemas.DeepCacheCache(branch=2):  # its features have twice the channels
+            return 2
+        case _:
+            return 1
 
 
 def _resident(m: ModuleWeights, offload: schemas.CpuOffloadMode, width: int) -> int:
@@ -253,6 +279,7 @@ def estimate(p: VramRequest, s: settings.SystemSettings) -> VramEstimate:
         if arch == "moss_image"
         else ((per_pixel + per_branch * (_branches(p) - 1)) * pixels + fixed) * p.batch_size
     )
+    generating_px += _cached_copies(p.cache) * _CACHED_FEATURES[arch] * pixels * _branches(p) * p.batch_size
     rgb = 3 * pixels * vae
     tile_decode = _DECODE_PER_PIXEL[arch] * min(tile, p.width) * min(tile, p.height) * vae // 2
     activations = {

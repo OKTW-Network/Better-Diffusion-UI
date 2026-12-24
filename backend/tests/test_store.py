@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -70,6 +71,23 @@ def test_a1111_parameters_sampling_options():
 
     batched = meta.model_copy(update={"batch_size": 2, "batch_count": 3, "batch_pos": 4})
     assert store.a1111_parameters(batched).endswith(", Batch size: 2, Batch count: 3, Batch pos: 4")
+
+
+def test_cache_is_written_only_when_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+
+    def saved(**fields):
+        meta = store.save(Image.new("RGB", (8, 8)), FIELDS | fields)
+        with Image.open(store.path_of(meta.id)) as im:
+            return store.read(store.path_of(meta.id)), json.loads(im.info["better_diffusion_ui"]), im.info["parameters"]
+
+    off, off_json, off_parameters = saved(cache=None)
+    assert off.cache is None and "cache" not in off_json and "Cache" not in off_parameters
+
+    cache = {"method": "seacache", "warmup": 5, "tail": 2, "threshold": 0.35, "beta": 1.5, "order": 1}
+    on, on_json, on_parameters = saved(cache=cache)
+    assert on.cache.model_dump() == on_json["cache"] == cache
+    assert on_parameters.endswith(", Cache: seacache warmup=5 tail=2 threshold=0.35 beta=1.5 order=1")
 
 
 def test_save_retries_on_same_second_id_collision(tmp_path, monkeypatch):

@@ -14,7 +14,7 @@ A web UI for running AI image generation models locally, designed to work comfor
 
 - **Self-contained environment**: First launch automatically sets up everything inside one folder without cluttering your system. Pick a model and click **Generate** to auto-download and start generating.
 - **NVIDIA, AMD, and Intel GPU support**: Automatically detects your hardware and installs the matching PyTorch environment.
-- **Fast and memory-friendly**: Supports parallel fast model loading, `torch.compile`, and low-precision acceleration, alongside CPU offload and quantized models so high-end GPUs run faster and lower-VRAM GPUs can still generate comfortably.
+- **Fast and memory-friendly**: Supports parallel fast model loading, `torch.compile`, and low-precision acceleration, alongside CPU offload and quantized models so high-end GPUs run faster and lower-VRAM GPUs can still generate comfortably. An optional **Cache** reuses work between neighboring steps, trading small changes in the image for faster generation (best with ODE samplers such as Euler or DPM++ 2M).
 - **Multiple architectures and LoRAs**: Supports SDXL, Anima, Anima 3.8B, MOSS-Image, and Krea 2, and lets you drop in your own models and LoRAs.
 - **Desktop and mobile friendly**: Connect from a phone or tablet on your LAN by scanning a QR code, with live generation previews. The UI supports English, Traditional Chinese, Simplified Chinese, and Japanese, with Danbooru tag autocomplete (and A1111 prompt weighting syntax for SDXL and Anima). Generated PNGs embed full parameters for one-click restore from history.
 

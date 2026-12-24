@@ -1,5 +1,7 @@
 import type { ArchitectureInfo, ModelsCatalog } from '@/api/client'
 import { BatchSection } from '@/components/settings/BatchSection'
+import type { CacheCalibrationControl } from '@/components/settings/CacheCalibration'
+import { CacheSection } from '@/components/settings/CacheSection'
 import { DimensionsSection } from '@/components/settings/DimensionsSection'
 import { ModelSection } from '@/components/settings/ModelSection'
 import { SamplingSection } from '@/components/settings/SamplingSection'
@@ -17,6 +19,7 @@ interface GenerationSettingsTabProps {
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
   onComponentChange: (slotKey: string, value: string) => void
+  cacheCalibration: CacheCalibrationControl
   highlightedField: HighlightTarget
 }
 
@@ -31,6 +34,7 @@ export function GenerationSettingsTab({
   isRefreshingModels,
   onArchitectureChange,
   onComponentChange,
+  cacheCalibration,
   highlightedField,
 }: GenerationSettingsTabProps) {
   const activeArch = catalog?.architectures.find((a) => a.id === params.architecture)
@@ -62,6 +66,14 @@ export function GenerationSettingsTab({
       <SamplingSection
         params={params}
         activeArch={activeArch}
+        onChange={onChange}
+        highlightedField={highlightedField}
+      />
+
+      <CacheSection
+        params={params}
+        activeArch={activeArch}
+        calibration={cacheCalibration}
         onChange={onChange}
         highlightedField={highlightedField}
       />

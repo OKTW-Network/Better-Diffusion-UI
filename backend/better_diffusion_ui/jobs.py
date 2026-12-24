@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from . import models, schemas, store, worker_process
+from . import architectures, library, models, schemas, store, worker_process
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ class Job(BaseModel):
     previews: list[str] = Field(default_factory=list, description="JPEG data URLs of the latest denoising step")
     images: list[store.ImageMeta] = Field(default_factory=list)
     error: str | None = None
+    calibrate: bool = Field(False, description="Fits the model's cache calibration instead of saving images")
     cancel: bool = Field(False, exclude=True)
     owner: str | None = Field(None, exclude=True, description="Tab that submitted it; it gets the previews")
     queued_at: float = Field(default_factory=time.perf_counter, exclude=True)
@@ -66,8 +67,27 @@ def resolve_batch_seeds(base_seed: int, total: int, mode: schemas.BatchSeedMode)
     return [(base_seed + i) % (2**64) for i in range(max(total, 1))]
 
 
-def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
-    if params.seed is None:
+def _calibration_params(p: models.GenerateParams) -> models.GenerateParams:
+    schedules = architectures.ARCHITECTURES[p.architecture].schedulers["Euler"]
+    return p.model_copy(
+        update={
+            "sampler": "Euler",  # adds no noise, so the outputs change only because the timestep does
+            "scheduler": p.scheduler if p.scheduler in schedules else schedules[0],
+            # the result is the model's, whatever it is later combined with
+            "loras": [],
+            "negative_prompt": "",
+            "cache": None,
+            "seed": 0,
+            "batch_size": 1,
+            "batch_count": len(schemas.CALIBRATION_PROMPTS),
+        }
+    )
+
+
+def submit(params: models.GenerateParams, owner: str | None = None, *, calibrate: bool = False) -> Job:
+    if calibrate:
+        params = _calibration_params(params)
+    elif params.seed is None:
         params = params.model_copy(update={"seed": secrets.randbelow(2**32)})
     job = Job(
         id=secrets.token_hex(8),
@@ -75,6 +95,7 @@ def submit(params: models.GenerateParams, owner: str | None = None) -> Job:
         total_steps=params.steps,
         owner=owner,
         stage_started_at=round(time.time(), 2),
+        calibrate=calibrate,
     )
     jobs[job.id] = job
     _queue.put_nowait(job)
@@ -263,6 +284,8 @@ def _log_job_start(job: Job) -> None:
     for name in schemas.SamplingOptions.model_fields:
         if (val := getattr(p, name)) is not None:
             parts.append(f"{name}={val}")
+    if p.cache is not None:
+        parts.append(f"cache=({p.cache})")
     log.info("Job %s started: %s", job.id, ", ".join(parts))
 
     if p.components or p.loras:
@@ -303,6 +326,14 @@ async def _run_job(job: Job) -> None:
     reporter = _JobReporter(job)
     meta: dict[str, object] = {}
     try:
+        if job.calibrate:
+            calibration = await asyncio.to_thread(worker_process.calibrate, p, reporter)
+            if job.cancel:
+                job.status = "cancelled"
+                return
+            await asyncio.to_thread(library.update_meta, library.denoiser(p), calibration=calibration)
+            job.status = "done"
+            return
         for batch_idx, round_seeds in enumerate(itertools.batched(all_seeds, p.batch_size, strict=True)):
             if job.cancel:
                 job.status = "cancelled"

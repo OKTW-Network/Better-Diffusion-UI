@@ -259,6 +259,15 @@ def delete_model_cover(folder: str, name: str) -> library.ModelEntry:
     return _changed_entry(folder, target)
 
 
+@app.delete("/api/models/calibration")
+def delete_model_calibration(folder: str, name: str) -> library.ModelEntry:
+    """Go back to the built-in cache calibration."""
+    target = _model(folder, name)
+    library.update_meta(target, calibration=None)
+    log.info("Removed cache calibration for %s/%s", folder, name)
+    return _changed_entry(folder, target)
+
+
 @app.post("/api/models/identify")
 def identify_model(folder: str, name: str) -> civitai.IdentifyResult:
     target = _model(folder, name)
@@ -369,14 +378,17 @@ def refresh_danbooru_tags() -> tags.TagList:
 
 # async so they run on the event loop, the only thread that touches jobs.jobs and its queue
 @app.post("/api/jobs")
-async def create_job(params: models.GenerateParams) -> jobs.Job:
+async def create_job(params: models.GenerateParams, calibrate: bool = False) -> jobs.Job:
+    """Queue a generation, or with `calibrate` one that fits the model's cache calibration to these settings."""
+    if calibrate and params.steps < schemas.MIN_CALIBRATION_STEPS:
+        raise HTTPException(400, f"calibration needs at least {schemas.MIN_CALIBRATION_STEPS} steps")
     try:
         await asyncio.to_thread(
             models.resolve_components, params.architecture, params.components, allow_missing_defaults=True
         )
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
-    return jobs.submit(params, owner=events.origin.get())
+    return jobs.submit(params, owner=events.origin.get(), calibrate=calibrate)
 
 
 @app.get("/api/jobs/{job_id}")

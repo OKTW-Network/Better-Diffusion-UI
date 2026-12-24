@@ -215,6 +215,15 @@ class _RoPE(nn.Module):
         return torch.cat((phase.sin(), phase.cos()), -2).flatten(-2).unsqueeze(0)
 
 
+def timestep_sinusoid(times, dim):
+    # Training computes the sinusoid in float64 and feeds float32 into its MLP. Intel Arc A-Series lacks float64.
+    wide = (times.cpu() if times.device.type == 'xpu' else times).double()
+    half = dim // 2
+    freq = 10000 ** (-torch.arange(half, device=wide.device, dtype=torch.float64) / half)
+    phase = wide[:, None] * freq
+    return torch.cat((phase.cos(), phase.sin()), -1).float().to(times.device)
+
+
 class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
     """MOSSImage DiT with training-compatible state-dict names and SDPA attention.
 
@@ -247,11 +256,13 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
 
     def forward(self, hidden_states, timestep, encoder_hidden_states,
                 encoder_attention_mask=None, return_dict=True, skip_layers=None, sample_skip_layers=None,
-                text_lengths=None):
+                text_lengths=None, run_blocks=True):
         """sample_skip_layers optionally gives each sample its own skip_layers.
 
         Each block runs every sample before the next block starts, so whole-block offload loads its
         weights once per forward while activation memory stays at one sample's.
+
+        run_blocks=False passes the image embeddings straight to the output head.
         """
         skip_layers = _validate_skip_layers(skip_layers, len(self.layers))
         if hidden_states.ndim != 4 or hidden_states.shape[1] != self.config.latent_channels:
@@ -274,13 +285,8 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
             skips = [_validate_skip_layers(s, len(self.layers), 'sample_skip_layers') for s in sample_skip_layers]
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
         times = times.expand(batch)
-        # Training computes the sinusoid in float64 and feeds float32 into its MLP. Intel Arc A-Series lacks float64.
-        wide = (times.cpu() if times.device.type == 'xpu' else times).double()
-        half = self.config.freq_dim // 2
-        freq = 10000 ** (-torch.arange(half, device=wide.device, dtype=torch.float64) / half)
-        phase = wide[:, None] * freq
-        embedding = torch.cat((phase.cos(), phase.sin()), -1).float().to(times.device)
-        time = self.time_embedding(embedding.to(self.time_embedding[0].weight.dtype)).float()
+        embedding = timestep_sinusoid(times, self.config.freq_dim)
+        time =self.time_embedding(embedding.to(self.time_embedding[0].weight.dtype)).float()
         mod = self.shared_block_modulation(time.to(self.shared_block_modulation.weight.dtype)).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self.video_head_modulation.weight.dtype)).view(batch, 2, -1)
         videos, contexts, ropes = [], [], []
@@ -297,15 +303,18 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin):
             contexts.append(context)
             # Match the reference activation dtype under fp32 weights + autocast.
             ropes.append(self.rope(height, width, context.shape[1], hidden_states.device).to(videos[-1].dtype))
-        texts = self.text_embedder(contexts, [rope[:, height * width:] for rope in ropes])
-        xs = [torch.cat(pair, 1) for pair in zip(videos, texts)]
-        del videos, texts
-        mods = list(mod.split(1))
-        for layer_index, layer in enumerate(self.layers):
-            active = [index for index in range(batch) if layer_index not in skips[index]]
-            outs = layer([xs[i] for i in active], [ropes[i] for i in active], [mods[i] for i in active])
-            for index, x in zip(active, outs):
-                xs[index] = x
+        if run_blocks:
+            texts = self.text_embedder(contexts, [rope[:, height * width:] for rope in ropes])
+            xs = [torch.cat(pair, 1) for pair in zip(videos, texts)]
+            del videos, texts
+            mods = list(mod.split(1))
+            for layer_index, layer in enumerate(self.layers):
+                active = [index for index in range(batch) if layer_index not in skips[index]]
+                outs = layer([xs[i] for i in active], [ropes[i] for i in active], [mods[i] for i in active])
+                for index, x in zip(active, outs):
+                    xs[index] = x
+        else:
+            xs = videos
         outputs = []
         for index, x in enumerate(xs):
             x = self.final_norm_video(x[:, :height * width].to(self.final_norm_video.weight.dtype))

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
+from pydantic import Field
 
 from . import DATA, schemas
 
@@ -39,6 +40,7 @@ class ImageMeta(schemas.SamplingOptions):
     batch_count: int | None = None
     batch_seed_mode: schemas.BatchSeedMode | None = None
     batch_pos: int | None = None
+    cache: schemas.CacheOptions | None = Field(None, exclude_if=lambda v: v is None)
 
 
 def path_of(image_id: str) -> Path | None:
@@ -73,6 +75,10 @@ def a1111_parameters(m: ImageMeta) -> str:
         summary += f", Batch count: {m.batch_count}"
     if m.batch_pos is not None:
         summary += f", Batch pos: {m.batch_pos}"
+    if m.cache is not None:
+        options = m.cache.model_dump()
+        # A1111 parsers split on commas, so the values are separated by spaces
+        summary += f", Cache: {options.pop('method')} " + " ".join(f"{k}={v}" for k, v in options.items())
     lines.append(summary)
     return "\n".join(lines)
 

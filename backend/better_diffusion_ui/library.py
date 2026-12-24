@@ -13,7 +13,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 from safetensors import SafetensorError, safe_open
 
-from . import architectures, models
+from . import architectures, models, schemas
 
 SIDECAR_SUFFIX = ".bdui.json"
 # .preview.<ext> is the common cover-image sidecar convention, so existing covers next to weights show up as-is
@@ -43,6 +43,7 @@ class ModelMeta(BaseModel):
     preferred_weight: float | None = Field(None, ge=-4, le=4)
     notes: str = ""
     cover_nsfw: bool = Field(False, description="Cover came from Civitai with an R or higher rating")
+    calibration: schemas.CacheCalibration | None = Field(None, description="Replaces the built-in cache calibration")
 
 
 class ModelMetaUpdate(BaseModel):
@@ -78,6 +79,12 @@ def resolve(folder: str, name: str) -> Path:
     if not models.component_ready(weights):
         raise FileNotFoundError(f"model not found in {folder}: {name}")
     return target
+
+
+def denoiser(p: models.GenerateParams) -> Path:
+    """The model a cache calibration belongs to."""
+    slot = architectures.ARCHITECTURES[p.architecture].slots[0]
+    return models.model_path(slot.folder, p.components[slot.key])
 
 
 def _stem(target: Path) -> Path:

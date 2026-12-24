@@ -5,11 +5,20 @@ from __future__ import annotations
 from .schemas import (
     ArchitectureId,
     ArchitectureInfo,
+    CacheOptions,
     ComponentSlot,
+    DeepCacheCache,
     DefaultWeightSource,
+    EasyCache,
+    HiCacheCache,
     ModuleWeights,
     SamplingOptions,
+    SeaCache,
     Size,
+    SpecKCastCache,
+    SpectrumCache,
+    TaylorSeerCache,
+    TeaCache,
     TokenizerSource,
 )
 
@@ -367,6 +376,35 @@ def _slot(
 
 _SDXL_DEFAULTS = SamplingOptions(clip_skip=2, prediction="auto", cfg_rescale=0.0, a1111_prompt=True)
 
+
+def _caches(
+    *, warmup: int = 6, teacache: float, seacache: float, easycache: float, speckcast: float
+) -> list[CacheOptions]:
+    """Cache methods every denoiser supports; the warm-up and thresholds depend on the model and its default steps.
+
+    The UI starts with the first one, which keeps its pace across finetunes because it only looks at the latents.
+    """
+    return [
+        SeaCache(method="seacache", warmup=warmup, threshold=seacache),
+        EasyCache(method="easycache", warmup=warmup, threshold=easycache),
+        SpecKCastCache(method="speckcast", warmup=warmup, threshold=speckcast),
+        TeaCache(method="teacache", warmup=warmup, threshold=teacache),
+        SpectrumCache(method="spectrum", warmup=warmup),
+        HiCacheCache(method="hicache", warmup=warmup),
+        TaylorSeerCache(method="taylorseer", warmup=warmup),
+    ]
+
+
+_SDXL_CACHES = [
+    *_caches(teacache=0.1, seacache=0.12, easycache=0.12, speckcast=0.4),
+    DeepCacheCache(method="deepcache"),
+]
+_ANIMA_CACHES = _caches(teacache=0.1, seacache=0.2, easycache=0.08, speckcast=0.3)
+_ANIMA_3_8B_CACHES = _caches(teacache=0.4, seacache=0.3, easycache=0.3, speckcast=1.5)
+_MOSS_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.12, easycache=0.12, speckcast=0.2)
+_KREA2_CACHES = _caches(teacache=0.15, seacache=0.2, easycache=0.12, speckcast=0.5)
+_KREA2_TURBO_CACHES = _caches(warmup=3, teacache=0.15, seacache=0.3, easycache=0.12, speckcast=0.8)
+
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
         id="sdxl",
@@ -384,6 +422,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler=DEFAULT_SDXL_SAMPLER,
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
+        caches=_SDXL_CACHES,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
         v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
@@ -405,6 +444,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler=DEFAULT_SDXL_SAMPLER,
         schedulers=SDXL_SAMPLERS,
         defaults=_SDXL_DEFAULTS,
+        caches=_SDXL_CACHES,
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
         v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
@@ -425,6 +465,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler="ER SDE",
         schedulers=SHIFTED_FLOW_SAMPLERS,
         defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
+        caches=_ANIMA_CACHES,
         negative_guides_below_one=True,
     ),
     "anima_3_8b": ArchitectureInfo(
@@ -445,6 +486,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         default_sampler="RES Multistep",
         schedulers=ANIMA_3_8B_SAMPLERS,
         defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
+        caches=_ANIMA_3_8B_CACHES,
         negative_guides_below_one=True,
     ),
     "moss_image": ArchitectureInfo(
@@ -471,6 +513,7 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             skip_layer_start=0.0,
             skip_layer_stop=1.0,
         ),
+        caches=_MOSS_CACHES,
         dit_layers=42,
         negative_guides_below_one=True,
     ),
@@ -491,11 +534,12 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
             samplers=list(SHIFTED_FLOW_SAMPLERS),
             default_sampler="Euler",
             schedulers=SHIFTED_FLOW_SAMPLERS,
+            caches=caches,
         )
         # no shift option: the runner sets the shift each checkpoint was distilled / trained with
-        for arch_id, label, steps, cfg in (
-            ("krea2", "Krea 2 Raw", 28, 5.5),
-            ("krea2_turbo", "Krea 2 Turbo", 8, 1.0),
+        for arch_id, label, steps, cfg, caches in (
+            ("krea2", "Krea 2 Raw", 28, 5.5, _KREA2_CACHES),
+            ("krea2_turbo", "Krea 2 Turbo", 8, 1.0, _KREA2_TURBO_CACHES),
         )
     },
 }

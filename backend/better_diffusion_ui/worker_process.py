@@ -64,7 +64,7 @@ def _child(conn, cancel, s: settings.SystemSettings) -> None:
             send(("info", engine.device_info(settings.load().model_copy(update={"device_index": args[0]}))))
         else:
             settings.pin(args[1])  # for the pipeline code that reads settings deep inside loading
-            _run(engine, args[0], args[1], args[2], send, cancel)
+            _run(engine, *args, send, cancel, calibrate=kind == "calibrate")
 
 
 class _PipeReporter:
@@ -92,6 +92,9 @@ class _PipeReporter:
     def previews(self, data_urls: list[str], /) -> None:
         self._send(("previews", data_urls))
 
+    def start_batch(self, batch_index: int, /) -> None:
+        self._send(("start_batch", batch_index))
+
 
 def _run(
     engine,
@@ -100,6 +103,8 @@ def _run(
     seeds: list[int] | None,
     send: Callable[[tuple], None],
     cancel,
+    *,
+    calibrate: bool = False,
 ) -> None:
     from huggingface_hub.utils._xet import abort_xet_session
 
@@ -114,8 +119,11 @@ def _run(
 
     threading.Thread(target=abort_download, daemon=True).start()
     try:
-        images, meta = engine.generate(p, _PipeReporter(send, cancel), s, seeds=seeds)
-        send(("done", images, meta))
+        reporter = _PipeReporter(send, cancel)
+        if calibrate:
+            send(("done", engine.calibrate(p, reporter, s)))
+        else:
+            send(("done", *engine.generate(p, reporter, s, seeds=seeds)))
     except Exception as e:  # noqa: BLE001 - the server re-raises and logs it
         tb = traceback.format_exc()
         try:
@@ -207,15 +215,25 @@ def generate(
     p: models.GenerateParams, r: schemas.JobReporter, seeds: list[int] | None = None
 ) -> tuple[list[Image.Image], dict[str, Any]]:
     """engine.generate with the current settings, run in the child. Blocking; call it from a thread."""
+    images, meta = _run_in_child("job", p, r, seeds)
+    return images, meta
+
+
+def calibrate(p: models.GenerateParams, r: schemas.JobReporter) -> schemas.CacheCalibration:
+    """engine.calibrate, run like `generate`."""
+    (calibration,) = _run_in_child("calibrate", p, r)
+    return calibration
+
+
+def _run_in_child(kind: str, p: models.GenerateParams, r: schemas.JobReporter, seeds: list[int] | None = None) -> list:
     with _lock:
         _ready()
         _cancel.clear()
         s = settings.load()
         log_path = tunable_log.tunable_log_path() if s.tunable_op else None
         tunable = tunable_log.TunableStatusTracker(log_path) if log_path is not None else None
-        handlers = {"step": r.step, "total_steps": r.total_steps, "previews": r.previews, "progress": r.progress}
         try:
-            _conn.send(("job", p, s, seeds))
+            _conn.send((kind, p, s, seeds))
             while True:
                 if r.cancelled():
                     _cancel.set()
@@ -227,22 +245,22 @@ def generate(
                     tunable.poll(r.status)
                 if not ready:
                     continue
-                kind, *args = _recv()
-                if kind == "done":
-                    return args[0], args[1]
-                if kind == "error":
+                event, *args = _recv()
+                if event == "done":
+                    return args
+                if event == "error":
                     e, tb = args
                     e.add_note(f"In the generation process:\n{tb}")
                     raise e
-                if kind == "compile_end":
+                if event == "compile_end":
                     if tunable is not None:
                         tunable.compile_end(r.status)
-                elif kind == "status":
+                elif event == "status":
                     if tunable is not None and args[0] == "compiling":
                         tunable.compile_start(int(args[1].get("graphs", 1)))
                     r.status(args[0], **args[1])
                 else:
-                    handlers[kind](*args)
+                    getattr(r, event)(*args)  # step, total_steps, previews, progress or start_batch
         finally:
             if tunable is not None:
                 tunable.close()

@@ -74,7 +74,15 @@ for arch in catalog["architectures"]:
         assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
         meta = json.loads(im.info["better_diffusion_ui"])
         assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
+        assert "cache" not in meta, meta
     assert any(m["id"] == job["images"][0]["id"] for m in call("GET", "/images"))
+
+    for cache in arch["caches"]:
+        cache["warmup"] = 3  # leaves some of the 8 steps to skip
+        job = wait(call("POST", "/jobs", params | {"sampler": "Euler", "steps": 8, "cache": cache})["id"])
+        assert job["status"] == "done", job
+        with Image.open(store.path_of(job["images"][0]["id"])) as im:
+            assert json.loads(im.info["better_diffusion_ui"])["cache"] == cache, im.info
     print(f"smoke {arch['id']} ok")
 
 if first_params is None:

@@ -49,7 +49,7 @@ from transformers import (
 
 from .. import architectures, kitchen, prompt_syntax, schemas, settings
 from ..models import GenerateParams
-from . import loading, lora, runtime
+from . import cache, loading, lora, runtime
 from . import offload as offload_mod
 from .schedulers import (
     AsyncUniPCMultistepScheduler,
@@ -420,23 +420,71 @@ def _make_scheduler(sampler: str, schedule: str = "Automatic", v_pred: bool = Fa
     return cls(**kwargs)
 
 
+def _latent_space(scheduler: Any) -> cache.Space:
+    alphas_cumprod = scheduler.alphas_cumprod.double().numpy()
+
+    def levels(t: float) -> tuple[float, float]:
+        alpha = float(np.interp(t, np.arange(len(alphas_cumprod)), alphas_cumprod))
+        return alpha**0.5, (1 - alpha) ** 0.5
+
+    # scaled to what the UNet saw, every sampler's latents are sqrt(alpha) * x0 + sqrt(1 - alpha) * noise
+    return cache.Space(levels, scheduler.scale_model_input, scheduler.config.prediction_type)
+
+
 def _preview_x0(scheduler: Any, on_latents: Callable[[torch.Tensor], None]) -> None:
     """Report the clean latents predicted at each step; the stepped ones stay mostly noise until the last steps."""
     orig_step = scheduler.step
-    alphas_cumprod = scheduler.alphas_cumprod.double().numpy()
+    space = _latent_space(scheduler)
 
     @functools.wraps(orig_step)  # the pipeline inspects the signature for `eta` and `generator`
     def step(model_output, timestep, sample, *args, **kwargs):
-        # scaled to what the UNet saw, every sampler's latents are sqrt(alpha) * x0 + sqrt(1 - alpha) * noise
-        x = scheduler.scale_model_input(sample, timestep).float()
-        alpha = float(np.interp(float(timestep), np.arange(len(alphas_cumprod)), alphas_cumprod))
-        if scheduler.config.prediction_type == "v_prediction":
-            on_latents(alpha**0.5 * x - (1 - alpha) ** 0.5 * model_output)
-        else:
-            on_latents((x - (1 - alpha) ** 0.5 * model_output) / alpha**0.5)
+        on_latents(space.clean(model_output, space.scale(sample, timestep), float(timestep)))
         return orig_step(model_output, timestep, sample, *args, **kwargs)
 
     scheduler.step = step
+
+
+def _tap_unet(unet: UNet2DConditionModel, tap: cache.Tap) -> list[Any]:
+    """Record the hidden state entering the last 1 + branch resnets, without the skip connection joined to it."""
+    skip_channels = unet.config.block_out_channels[0]
+
+    def record(_resnet: torch.nn.Module, args: Any) -> None:
+        tap.recorded.append(args[0][:, :-skip_channels].clone())
+
+    return [unet.up_blocks[-1].resnets[-1 - tap.branch].register_forward_pre_hook(record)]
+
+
+def _shallow_unet(
+    unet: UNet2DConditionModel,
+    tap: cache.Tap,
+    sample: torch.Tensor,
+    timestep: Any,
+    encoder_hidden_states: torch.Tensor,
+    timestep_cond: torch.Tensor | None = None,
+    added_cond_kwargs: dict[str, torch.Tensor] | None = None,
+    **_: Any,
+) -> torch.Tensor:
+    """Only the UNet's shallowest layers, on the cached or forecast hidden state from below them.
+
+    Follows branches 0-2 of horseee/DeepCache (Apache-2.0, see THIRD_PARTY_NOTICES.md).
+    """
+    emb = unet.time_embedding(unet.get_time_embed(sample, timestep), timestep_cond)
+    emb = emb + unet.get_aug_embed(emb, encoder_hidden_states, added_cond_kwargs)
+    skips = [unet.conv_in(sample)]
+    for resnet in unet.down_blocks[0].resnets[: tap.branch]:
+        skips.append(resnet(skips[-1], emb))
+    hidden = tap.forecast.pop().to(sample.dtype)
+    for resnet in unet.up_blocks[-1].resnets[-1 - tap.branch :]:
+        hidden = resnet(torch.cat([hidden, skips.pop()], 1), emb)
+    return unet.conv_out(unet.conv_act(unet.conv_norm_out(hidden)))
+
+
+_SEAM = cache.Seam(
+    tap=_tap_unet,
+    shallow=_shallow_unet,
+    time_module=lambda unet: torch.nn.ModuleList([unet.time_proj, unet.time_embedding]),
+    time_embedding=lambda embed, t: embed[1](embed[0](t)),
+)
 
 
 _UNET_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
@@ -580,7 +628,9 @@ class SDXLRunner:
         v_pred: bool = False,
         *,
         cross_attns: tuple[Attention, ...] = (),
+        denoiser_cache: cache.DenoiserCache | None = None,
     ) -> None:
+        self.denoiser_cache = denoiser_cache
         self.pipe = pipe
         self.device = device
         self.v_pred = v_pred  # detected from the checkpoint, used when prediction is "auto"
@@ -661,18 +711,19 @@ class SDXLRunner:
                 kv_cache = _precompute_cross_attn_kv(self._cross_attns, kv_input)
             if on_status is not None:
                 on_status("preparing")
-            images = self.pipe(
-                width=p.width,
-                height=p.height,
-                num_inference_steps=p.steps,
-                guidance_scale=p.cfg,
-                guidance_rescale=p.cfg_rescale,
-                num_images_per_prompt=len(batch_seeds),
-                generator=runtime.make_generators(batch_seeds, rng_device or self.device),
-                callback_on_step_end=callback,
-                cross_attention_kwargs={"kv_cache": kv_cache} if kv_cache is not None else None,
-                **prompt_kwargs,
-            ).images
+            with cache.attach(self.denoiser_cache, p.cache, scheduler, space=_latent_space(scheduler)):
+                images = self.pipe(
+                    width=p.width,
+                    height=p.height,
+                    num_inference_steps=p.steps,
+                    guidance_scale=p.cfg,
+                    guidance_rescale=p.cfg_rescale,
+                    num_images_per_prompt=len(batch_seeds),
+                    generator=runtime.make_generators(batch_seeds, rng_device or self.device),
+                    callback_on_step_end=callback,
+                    cross_attention_kwargs={"kv_cache": kv_cache} if kv_cache is not None else None,
+                    **prompt_kwargs,
+                ).images
             pacer.flush()
         except BaseException:
             pacer.close()
@@ -692,6 +743,7 @@ def _build_pipeline(
     device, offload = spec.device, spec.offload
     te_tokenizer_dir = str(spec.tokenizer_dir / "text_encoder")
     _wrap_vae_decode_cast(vae)
+    denoiser_cache = cache.DenoiserCache(unet, _SEAM, "sdxl")
     pipe = StableDiffusionXLPipeline(
         vae=vae,
         text_encoder=text_encoder,
@@ -717,7 +769,9 @@ def _build_pipeline(
             if i < len(attentions):
                 streamed.extend(attentions[i].transformer_blocks)
     offload_mod.apply_diffusion_pipeline_offload(pipe, device, offload, streamed)
-    return SDXLRunner(pipe, device, v_pred, cross_attns=cross_attns if offload == "off" else ())
+    return SDXLRunner(
+        pipe, device, v_pred, cross_attns=cross_attns if offload == "off" else (), denoiser_cache=denoiser_cache
+    )
 
 
 def load(spec: loading.LoadSpec) -> SDXLRunner:

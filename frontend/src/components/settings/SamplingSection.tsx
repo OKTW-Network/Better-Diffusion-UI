@@ -21,6 +21,7 @@ import {
   countChangedOptions,
   MAX_CFG,
   MAX_STEPS,
+  SDE_SAMPLERS,
   type GenerationSettings,
 } from '@/lib/generation'
 import { cn, highlightClass, isFieldHighlighted, type HighlightTarget } from '@/lib/utils'
@@ -240,7 +241,13 @@ export function SamplingSection({
               id={`${id}-sampler`}
               label={t('sampler')}
               value={params.sampler ?? samplerItems[0]}
-              items={samplerItems.map((s) => ({ value: s, label: s }))}
+              items={samplerItems
+                .map((s) => ({
+                  value: s,
+                  label: s,
+                  group: t(SDE_SAMPLERS.has(s) ? 'samplerGroupSde' : 'samplerGroupOde'),
+                }))
+                .toSorted((a, b) => Number(SDE_SAMPLERS.has(a.value)) - Number(SDE_SAMPLERS.has(b.value)))}
               className={highlightClass(highlightedField, 'sampler')}
               onValueChange={(v) => onChange('sampler', v)}
             />

@@ -139,6 +139,8 @@ def _send_jobs() -> None:
         if state["status"] in jobs.FINAL:
             _finished.add(job.id)
             _job_state.pop(job.id, None)
+            if job.calibrate:
+                invalidate("model-library")
 
 
 def _download_message(now: float) -> dict | None:

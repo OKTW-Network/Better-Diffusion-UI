@@ -122,6 +122,7 @@ export function useGenerationParams(
       sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch),
       scheduler: sampling?.scheduler ?? null,
       ...pickSamplingOptions(m),
+      cache: m.cache ?? null,
       seed: m.seed,
     }))
     setPrompt(m.prompt)

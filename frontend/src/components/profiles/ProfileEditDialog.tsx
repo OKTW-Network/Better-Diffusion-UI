@@ -15,6 +15,7 @@ import {
 import { ProfileGroupCard } from '@/components/profiles/ProfileGroupCard'
 import { ProfileNameFields } from '@/components/profiles/ProfileNameFields'
 import { BatchSection } from '@/components/settings/BatchSection'
+import { CacheSection } from '@/components/settings/CacheSection'
 import { DimensionsSection } from '@/components/settings/DimensionsSection'
 import { LoraList, ModelSection } from '@/components/settings/ModelSection'
 import { ProfileFieldContext } from '@/components/settings/profileFieldContext'
@@ -144,6 +145,7 @@ function EditDialogBody({
           patch[k] = Array.isArray(saved[k]) ? [...saved[k]] : saved[k]
         }
       }
+      if (saved.cache !== undefined && !editedKeysRef.current.has('cache')) patch.cache = saved.cache
       return Object.keys(patch).length > 0 ? { ...p, ...patch } : p
     })
   }
@@ -300,12 +302,20 @@ function EditDialogBody({
         )
       case 'sampling':
         return (
-          <SamplingSection
-            params={displayGen}
-            activeArch={activeArch}
-            onChange={setGen}
-            highlightedField={null}
-          />
+          <>
+            <SamplingSection
+              params={displayGen}
+              activeArch={activeArch}
+              onChange={setGen}
+              highlightedField={null}
+            />
+            <CacheSection
+              params={genDraft}
+              activeArch={activeArch}
+              onChange={setGen}
+              highlightedField={null}
+            />
+          </>
         )
       case 'batch':
         return (

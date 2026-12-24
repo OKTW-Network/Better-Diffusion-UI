@@ -83,6 +83,7 @@ const FIELD_LABELS = {
   steps: 'steps',
   cfg: 'cfgScale',
   seed: 'seed',
+  cache: 'cache',
   batch: 'batch',
 } as const
 
@@ -364,6 +365,12 @@ export default function App() {
     void generation.submit(commitForSubmit(tidiedPrompt, tidiedNegative))
   }
 
+  function calibrateCache() {
+    setSelectedHistoryId(null)
+    // the backend brings its own prompts
+    void generation.submit({ ...commitForSubmit(prompt, negativePrompt), prompt: '-' }, true)
+  }
+
   function toggleDarkMode() {
     setDarkMode((prev) => {
       const next = !prev
@@ -518,6 +525,11 @@ export default function App() {
       isRefreshingModels={catalog.isFetching}
       onArchitectureChange={params.changeArchitecture}
       onComponentChange={params.setComponent}
+      cacheCalibration={{
+        run: calibrateCache,
+        running: generation.busy && generation.job?.calibrate === true,
+        disabled: generation.busy || generation.disconnected || generation.submitting,
+      }}
       deviceInfo={health.data}
       serverOffline={generation.connectionStatus === 'offline'}
       highlightedField={highlightedField}
@@ -569,6 +581,7 @@ export default function App() {
               recentlyApplied={recentlyApplied}
               applicableSampler={matchHistorySampler(inspected, activeArch)}
               optionDefaults={activeArch?.defaults}
+              supportedCaches={activeArch?.caches}
               onApplyFields={applyFields}
               onApplyModel={applyModel}
               onApplySize={applySize}
@@ -651,6 +664,7 @@ export default function App() {
                   recentlyApplied={recentlyApplied}
                   applicableSampler={matchHistorySampler(inspected, activeArch)}
                   optionDefaults={activeArch?.defaults}
+                  supportedCaches={activeArch?.caches}
                   onApplyFields={applyFields}
                   onApplyModel={applyModel}
                   onApplySize={applySize}

@@ -17,7 +17,7 @@ from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressRep
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
 
-from better_diffusion_ui import architectures, engine, hf_downloads, library, lnk, models, server
+from better_diffusion_ui import architectures, engine, hf_downloads, library, lnk, models, schemas, server
 from better_diffusion_ui.pipelines import anima, anima_3_8b, loading, moss_image, quant, sdxl
 
 
@@ -230,6 +230,20 @@ def test_rejects_unsafe_paths_and_invalid_params():
             height=1024,
             prompt="cat",
         )
+
+
+def test_omitted_cache_parameters_use_the_architecture_defaults(monkeypatch):
+    krea2 = architectures.ARCHITECTURES["krea2"]
+    tuned = schemas.TeaCache(method="teacache", threshold=0.7, warmup=6)
+    monkeypatch.setattr(krea2, "caches", [tuned])
+    params = lambda **cache: engine.GenerateParams(architecture="krea2", prompt="cat", cache=cache)
+
+    p = params(method="teacache", warmup=3, tail=4)  # 3 is TeaCache's own default, but it was asked for here
+    assert p.cache == schemas.TeaCache(method="teacache", threshold=0.7, warmup=3, tail=4)
+    assert engine.GenerateParams.model_validate_json(p.model_dump_json()).cache == p.cache
+    assert tuned.warmup == 6  # the shared default is copied, not changed
+    with pytest.raises(ValueError, match="does not support the taylorseer cache"):
+        params(method="taylorseer")
 
 
 def test_resolve_components_and_create_job_validation(model_root):

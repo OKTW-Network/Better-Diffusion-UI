@@ -13,6 +13,7 @@ export type Precision = SystemSettings['compute_dtype']
 export type ModelsCatalog = components['schemas']['ModelsCatalog']
 export type GenerateParams = components['schemas']['GenerateParams']
 export type BatchSeedMode = NonNullable<GenerateParams['batch_seed_mode']>
+export type CacheOptions = NonNullable<GenerateParams['cache']>
 export type Job = components['schemas']['Job']
 export type JobStage = NonNullable<Job['stage']>
 export type ImageMeta = components['schemas']['ImageMeta']
@@ -88,7 +89,8 @@ export const getImages = () => api<ImageMeta[]>('/images')
 export const deleteImage = (id: string) => api<void>(`/images/${id}`, { method: 'DELETE' })
 export const getJob = (id: string) => api<Job | null>(`/jobs/${id}`, undefined, true)
 export const cancelJob = (id: string) => api<Job>(`/jobs/${id}`, { method: 'DELETE' })
-export const createJob = (p: GenerateParams) => api<Job>('/jobs', jsonInit('POST', p))
+export const createJob = (p: GenerateParams, calibrate = false) =>
+  api<Job>(`/jobs?calibrate=${calibrate}`, jsonInit('POST', p))
 
 const modelQuery = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
   new URLSearchParams({ folder: m.folder, name: m.name }).toString()
@@ -106,6 +108,8 @@ export const setModelCover = (m: ModelEntry, source: { imageId: string } | { fil
     : api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'PUT', body: source.file })
 export const deleteModelCover = (m: ModelEntry) =>
   api<ModelEntry>(`/models/cover?${modelQuery(m)}`, { method: 'DELETE' })
+export const deleteModelCalibration = (m: ModelEntry) =>
+  api<ModelEntry>(`/models/calibration?${modelQuery(m)}`, { method: 'DELETE' })
 export const deleteModel = (m: Pick<ModelEntry, 'folder' | 'name'>) =>
   api<void>(`/models?${modelQuery(m)}`, { method: 'DELETE' })
 export const identifyModel = (m: ModelEntry) =>

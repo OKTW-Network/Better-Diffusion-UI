@@ -9,7 +9,9 @@ import { NumberField } from '@/components/ui/number-field'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -219,7 +221,7 @@ export function SelectSetting<T extends string>({
   id: string
   label: ReactNode
   value: T
-  items: ReadonlyArray<{ value: T; label: string }>
+  items: ReadonlyArray<{ value: T; label: string; group?: string }>
   disabled?: boolean
   description?: ReactNode
   error?: string | null
@@ -250,10 +252,17 @@ export function SelectSetting<T extends string>({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
+          {[...new Set(items.map((item) => item.group))].map((group) => (
+            <SelectGroup key={group ?? ''}>
+              {group && <SelectLabel>{group}</SelectLabel>}
+              {items
+                .filter((item) => item.group === group)
+                .map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+            </SelectGroup>
           ))}
         </SelectContent>
       </Select>

@@ -221,6 +221,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/calibration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Model Calibration
+         * @description Go back to the built-in cache calibration.
+         */
+        delete: operations["delete_model_calibration_api_models_calibration_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/identify": {
         parameters: {
             query?: never;
@@ -354,7 +374,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create Job */
+        /**
+         * Create Job
+         * @description Queue a generation, or with `calibrate` one that fits the model's cache calibration to these settings.
+         */
         post: operations["create_job_api_jobs_post"];
         delete?: never;
         options?: never;
@@ -512,6 +535,11 @@ export interface components {
             };
             /** @description Default sampling options; unset ones are unsupported */
             defaults?: components["schemas"]["SamplingOptions"];
+            /**
+             * Caches
+             * @description Supported denoiser cache methods, each with this architecture's defaults
+             */
+            caches?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"])[];
             /** V Pred Unsupported Samplers */
             v_pred_unsupported_samplers?: string[];
             /** V Pred Unsupported Schedules */
@@ -532,6 +560,25 @@ export interface components {
         Body_set_civitai_key_api_civitai_key_put: {
             /** Key */
             key?: string | null;
+        };
+        /**
+         * CacheCalibration
+         * @description One model's own constants for TeaCache and SpecKCast; pipelines.cache.Calibration explains them.
+         */
+        CacheCalibration: {
+            /**
+             * Steps
+             * @description Steps of the generations it was fitted to
+             */
+            steps: number;
+            /** Poly */
+            poly: number[];
+            /** Reach */
+            reach: number[];
+            /** Power */
+            power: number[];
+            /** Drift */
+            drift: number[][];
         };
         /** CivitaiFile */
         CivitaiFile: {
@@ -661,6 +708,38 @@ export interface components {
             /** Default Files */
             default_files?: string[];
         };
+        /** DeepCacheCache */
+        DeepCacheCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "deepcache";
+            /**
+             * Interval
+             * @description Run the whole denoiser once every this many steps
+             * @default 3
+             */
+            interval: number;
+            /**
+             * Branch
+             * @description Extra shallow layers recomputed on skipped steps
+             * @default 0
+             */
+            branch: number;
+        };
         /** Download */
         Download: {
             /** Id */
@@ -700,6 +779,32 @@ export interface components {
             file_id: number;
             /** Folder */
             folder: string;
+        };
+        /** EasyCache */
+        EasyCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "easycache";
+            /**
+             * Threshold
+             * @description Accumulated predicted change that triggers a whole run
+             * @default 0.1
+             */
+            threshold: number;
         };
         /**
          * GenerateParams
@@ -820,6 +925,11 @@ export interface components {
              * @enum {string}
              */
             batch_seed_mode: "increment" | "random";
+            /**
+             * Cache
+             * @description Denoiser cache; omitted parameters use the architecture's defaults, null turns it off
+             */
+            cache?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"]) | null;
         };
         /** GpuInfo */
         GpuInfo: {
@@ -886,6 +996,44 @@ export interface components {
             int8_attention: boolean;
             /** Version */
             version: string;
+        };
+        /** HiCacheCache */
+        HiCacheCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "hicache";
+            /**
+             * Interval
+             * @description Run the whole denoiser once every this many steps
+             * @default 3
+             */
+            interval: number;
+            /**
+             * Order
+             * @description Order of the Hermite expansion
+             * @default 2
+             */
+            order: number;
+            /**
+             * Sigma
+             * @description Contraction factor of the Hermite polynomials
+             * @default 0.5
+             */
+            sigma: number;
         };
         /** IdentifyResult */
         IdentifyResult: {
@@ -992,6 +1140,8 @@ export interface components {
             batch_seed_mode?: ("increment" | "random") | null;
             /** Batch Pos */
             batch_pos?: number | null;
+            /** Cache */
+            cache?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"]) | null;
         };
         /** Job */
         Job: {
@@ -1082,6 +1232,12 @@ export interface components {
             images?: components["schemas"]["ImageMeta"][];
             /** Error */
             error?: string | null;
+            /**
+             * Calibrate
+             * @description Fits the model's cache calibration instead of saving images
+             * @default false
+             */
+            calibrate: boolean;
         };
         /** LoraRef */
         LoraRef: {
@@ -1143,6 +1299,8 @@ export interface components {
              * @default false
              */
             cover_nsfw: boolean;
+            /** @description Replaces the built-in cache calibration */
+            calibration?: components["schemas"]["CacheCalibration"] | null;
         };
         /** ModelMetaUpdate */
         ModelMetaUpdate: {
@@ -1280,6 +1438,11 @@ export interface components {
              * @enum {string}
              */
             batch_seed_mode?: "increment" | "random";
+            /**
+             * Cache
+             * @description Denoiser cache; omitted parameters use the architecture's defaults, null turns it off
+             */
+            cache?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"]) | null;
         };
         /** ProfilePatch */
         ProfilePatch: {
@@ -1408,6 +1571,144 @@ export interface components {
              */
             skip_layer_stop?: number | null;
         };
+        /** SeaCache */
+        SeaCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "seacache";
+            /**
+             * Threshold
+             * @description Accumulated filtered change that triggers a whole run
+             * @default 0.2
+             */
+            threshold: number;
+            /**
+             * Beta
+             * @description Power-law exponent of the image spectrum
+             * @default 2
+             */
+            beta: number;
+            /**
+             * Order
+             * @description 0 reuses the cached features, 1 extrapolates them linearly
+             * @default 0
+             */
+            order: number;
+        };
+        /** SpecKCastCache */
+        SpecKCastCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "speckcast";
+            /**
+             * Threshold
+             * @description Forecast risk that triggers a whole run
+             * @default 0.1
+             */
+            threshold: number;
+            /**
+             * Max Skip
+             * @description Most steps skipped in a row
+             * @default 10
+             */
+            max_skip: number;
+            /**
+             * Tau
+             * @description Correlation length of the forecast's velocity
+             * @default 0.1
+             */
+            tau: number;
+            /**
+             * Temperature
+             * @description Width of each frequency band's transition
+             * @default 2
+             */
+            temperature: number;
+            /**
+             * Risk Decay
+             * @description How much more risk later steps accept
+             * @default 0.6
+             */
+            risk_decay: number;
+        };
+        /** SpectrumCache */
+        SpectrumCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "spectrum";
+            /**
+             * Window
+             * @description First interval between whole denoiser runs
+             * @default 2
+             */
+            window: number;
+            /**
+             * Flex
+             * @description How much the interval grows after each whole run
+             * @default 0.75
+             */
+            flex: number;
+            /**
+             * Degree
+             * @description Highest Chebyshev polynomial degree
+             * @default 4
+             */
+            degree: number;
+            /**
+             * Ridge
+             * @description Ridge regularization of the fit
+             * @default 0.1
+             */
+            ridge: number;
+            /**
+             * Blend
+             * @description Weight of the spectral forecast; the rest is linear
+             * @default 1
+             */
+            blend: number;
+        };
         /** SystemSettings */
         SystemSettings: {
             /**
@@ -1497,6 +1798,64 @@ export interface components {
                 number
             ][];
         };
+        /** TaylorSeerCache */
+        TaylorSeerCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "taylorseer";
+            /**
+             * Interval
+             * @description Run the whole denoiser once every this many steps
+             * @default 3
+             */
+            interval: number;
+            /**
+             * Order
+             * @description Order of the Taylor expansion
+             * @default 1
+             */
+            order: number;
+        };
+        /** TeaCache */
+        TeaCache: {
+            /**
+             * Warmup
+             * @description Steps at the start that always run the whole denoiser
+             * @default 6
+             */
+            warmup: number;
+            /**
+             * Tail
+             * @description Steps at the end that always run the whole denoiser
+             * @default 1
+             */
+            tail: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "teacache";
+            /**
+             * Threshold
+             * @description Accumulated predicted change that triggers a whole run
+             * @default 0.2
+             */
+            threshold: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1566,6 +1925,8 @@ export interface components {
              * @default 1
              */
             batch_size: number;
+            /** Cache */
+            cache?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"]) | null;
         };
     };
     responses: never;
@@ -2103,6 +2464,38 @@ export interface operations {
             };
         };
     };
+    delete_model_calibration_api_models_calibration_delete: {
+        parameters: {
+            query: {
+                folder: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     identify_model_api_models_identify_post: {
         parameters: {
             query: {
@@ -2351,7 +2744,9 @@ export interface operations {
     };
     create_job_api_jobs_post: {
         parameters: {
-            query?: never;
+            query?: {
+                calibrate?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

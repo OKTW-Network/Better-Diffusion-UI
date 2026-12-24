@@ -30,6 +30,7 @@ export function loadSessionState(): SessionState {
       batch_size: 1,
       batch_count: 1,
       batch_seed_mode: 'increment',
+      cache: null,
     },
     lockedRatio: null,
     promptMode: 'default',

@@ -3,11 +3,13 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   SAMPLING_OPTION_KEYS,
+  type CacheOptions,
   type GenerateParams,
   type ImageMeta,
   type SamplingOptions,
 } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import { CACHE_METHODS, cacheParamValues } from '@/lib/cache'
 import { cn } from '@/lib/utils'
 
 const OPTION_LABELS = {
@@ -31,6 +33,7 @@ interface ParamsInspectorPanelProps {
   recentlyApplied: string | null
   applicableSampler?: Pick<GenerateParams, 'sampler' | 'scheduler'> | null
   optionDefaults?: SamplingOptions
+  supportedCaches?: CacheOptions[]
   onApplyFields: (patch: Partial<GenerateParams>, feedbackKey: string) => void
   onApplyModel: (params: InspectedParams) => void
   onApplySize: (width: number, height: number) => void
@@ -87,6 +90,7 @@ export function ParamsInspectorPanel({
   recentlyApplied,
   applicableSampler = null,
   optionDefaults,
+  supportedCaches,
   onApplyFields,
   onApplyModel,
   onApplySize,
@@ -113,6 +117,8 @@ export function ParamsInspectorPanel({
     if (typeof v === 'boolean') return t(v ? 'on' : 'off')
     return String(v)
   }
+  const { cache } = params
+  const cacheApplicable = supportedCaches?.some((c) => c.method === cache?.method) ?? false
   const batchSize = params.batch_size ?? 1
   const batchCount = params.batch_count ?? 1
   const batchRows =
@@ -323,6 +329,30 @@ export function ParamsInspectorPanel({
         >
           <p className="font-mono text-xs tabular-nums">{params.seed}</p>
         </ParamCard>
+
+        {cache && (
+          <ParamCard
+            label={t('cache')}
+            applied={isApplied('cache')}
+            onApply={cacheApplicable ? () => onApplyFields({ cache }, 'cache') : undefined}
+          >
+            <div
+              title={cacheApplicable ? undefined : t('notUsedByArch')}
+              className={cn('grid gap-0.5 text-xs', !cacheApplicable && 'opacity-50')}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{t('cacheMethod')}</span>
+                <span className="font-medium">{CACHE_METHODS[cache.method].label}</span>
+              </div>
+              {cacheParamValues(cache).map(({ key, labelKey, value }) => (
+                <div key={key} className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">{t(labelKey)}</span>
+                  <span className="font-medium tabular-nums">{value}</span>
+                </div>
+              ))}
+            </div>
+          </ParamCard>
+        )}
 
         {batchRows && (
           <ParamCard

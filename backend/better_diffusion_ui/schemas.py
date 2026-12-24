@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Annotated, Literal, NamedTuple, Protocol
 
-from pydantic import BaseModel, Field, NonNegativeInt, PlainSerializer, WithJsonSchema
+from pydantic import BaseModel, Field, FiniteFloat, NonNegativeInt, PlainSerializer, WithJsonSchema
 
 # a decimal string in JSON: 64-bit values exceed JavaScript's 2**53 safe integers
 Seed = Annotated[
@@ -53,6 +53,7 @@ class JobReporter(Protocol):
     def status(self, phase: Phase, /, **args: str | int) -> None: ...
     def progress(self, fraction: float | None, /) -> None: ...
     def previews(self, data_urls: list[str], /) -> None: ...
+    def start_batch(self, batch_index: int, /) -> None: ...
     def cancelled(self) -> bool: ...
 
 
@@ -122,6 +123,93 @@ class SamplingOptions(BaseModel):
     skip_layer_stop: float | None = Field(None, ge=0, le=1, description="Fraction of steps where skipping stops")
 
 
+class _Cache(BaseModel):
+    warmup: int = Field(6, ge=1, le=50, description="Steps at the start that always run the whole denoiser")
+    tail: int = Field(1, ge=0, le=50, description="Steps at the end that always run the whole denoiser")
+
+
+class TaylorSeerCache(_Cache):
+    method: Literal["taylorseer"]
+    interval: int = Field(3, ge=2, le=10, description="Run the whole denoiser once every this many steps")
+    order: int = Field(1, ge=1, le=3, description="Order of the Taylor expansion")
+
+
+class HiCacheCache(_Cache):
+    method: Literal["hicache"]
+    interval: int = Field(3, ge=2, le=10, description="Run the whole denoiser once every this many steps")
+    order: int = Field(2, ge=1, le=3, description="Order of the Hermite expansion")
+    sigma: float = Field(0.5, ge=0.1, le=1, description="Contraction factor of the Hermite polynomials")
+
+
+class SpectrumCache(_Cache):
+    method: Literal["spectrum"]
+    window: int = Field(2, ge=2, le=10, description="First interval between whole denoiser runs")
+    flex: float = Field(0.75, ge=0, le=5, description="How much the interval grows after each whole run")
+    degree: int = Field(4, ge=1, le=6, description="Highest Chebyshev polynomial degree")
+    ridge: float = Field(0.1, ge=0.001, le=10, description="Ridge regularization of the fit")
+    blend: float = Field(1, ge=0, le=1, description="Weight of the spectral forecast; the rest is linear")
+
+
+class TeaCache(_Cache):
+    method: Literal["teacache"]
+    threshold: float = Field(0.2, ge=0, le=2, description="Accumulated predicted change that triggers a whole run")
+
+
+class SeaCache(_Cache):
+    method: Literal["seacache"]
+    threshold: float = Field(0.2, ge=0, le=2, description="Accumulated filtered change that triggers a whole run")
+    beta: float = Field(2, ge=0, le=4, description="Power-law exponent of the image spectrum")
+    order: int = Field(0, ge=0, le=1, description="0 reuses the cached features, 1 extrapolates them linearly")
+
+
+class EasyCache(_Cache):
+    method: Literal["easycache"]
+    threshold: float = Field(0.1, ge=0, le=1, description="Accumulated predicted change that triggers a whole run")
+
+
+class SpecKCastCache(_Cache):
+    method: Literal["speckcast"]
+    threshold: float = Field(0.1, ge=0, le=2, description="Forecast risk that triggers a whole run")
+    max_skip: int = Field(10, ge=1, le=20, description="Most steps skipped in a row")
+    tau: float = Field(0.1, ge=0.01, le=1, description="Correlation length of the forecast's velocity")
+    temperature: float = Field(2, ge=0.5, le=5, description="Width of each frequency band's transition")
+    risk_decay: float = Field(0.6, ge=0, le=2, description="How much more risk later steps accept")
+
+
+class DeepCacheCache(_Cache):
+    method: Literal["deepcache"]
+    interval: int = Field(3, ge=2, le=10, description="Run the whole denoiser once every this many steps")
+    branch: int = Field(0, ge=0, le=2, description="Extra shallow layers recomputed on skipped steps")
+
+
+CacheOptions = Annotated[
+    TaylorSeerCache | HiCacheCache | SpectrumCache | TeaCache | SeaCache | EasyCache | SpecKCastCache | DeepCacheCache,
+    Field(discriminator="method"),
+]
+
+
+CALIBRATION_PROMPTS = (
+    "a red fox standing in fresh snow at sunrise, photograph",
+    "anime girl with long silver hair reading a book in a library, detailed background",
+    "wide view of a crowded night market with neon signs and rain reflections",
+    "still life oil painting of fruit and a glass vase on a wooden table",
+    "minimalist poster of a sailboat on a flat blue sea",
+    "close-up portrait of an old fisherman with a grey beard, dramatic light",
+)
+MIN_CALIBRATION_STEPS = 8  # fewer leave too little after the warm-up to fit
+
+
+class CacheCalibration(BaseModel):
+    """One model's own constants for TeaCache and SpecKCast; pipelines.cache.Calibration explains them."""
+
+    steps: int = Field(description="Steps of the generations it was fitted to")
+    # finite: JSON turns NaN into null, which would make the model's whole sidecar unreadable
+    poly: list[FiniteFloat]
+    reach: list[FiniteFloat]
+    power: list[FiniteFloat]
+    drift: list[list[FiniteFloat]]
+
+
 class LoraRef(BaseModel):
     file: str = Field(description="Path relative to the architecture's lora_folder")
     weight: float = Field(1.0, ge=-4, le=4)
@@ -176,6 +264,9 @@ class ArchitectureInfo(BaseModel):
     )
     defaults: SamplingOptions = Field(
         default_factory=SamplingOptions, description="Default sampling options; unset ones are unsupported"
+    )
+    caches: list[CacheOptions] = Field(
+        default_factory=list, description="Supported denoiser cache methods, each with this architecture's defaults"
     )
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
     v_pred_unsupported_schedules: list[str] = Field(default_factory=list)

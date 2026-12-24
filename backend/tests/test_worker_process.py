@@ -10,9 +10,9 @@ import pytest
 from huggingface_hub.utils import _xet
 from PIL import Image
 
-from better_diffusion_ui import jobs, settings, store, worker_process
+from better_diffusion_ui import jobs, library, models, settings, store, worker_process
 from better_diffusion_ui.models import GenerateParams
-from better_diffusion_ui.schemas import DeviceInfo, GpuInfo
+from better_diffusion_ui.schemas import CacheCalibration, DeviceInfo, GpuInfo
 
 
 def _info(index, triton=True):
@@ -240,6 +240,36 @@ def test_run_job_persists_resolved_prediction_from_worker(tmp_path, monkeypatch)
     assert len(job.images) == 1 and job.images[0].prediction == "v_prediction"
     saved = store.read(store.path_of(job.images[0].id))
     assert saved is not None and saved.prediction == "v_prediction"
+
+
+def test_calibration_job_saves_to_the_model_and_keeps_its_notes(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "MODELS", tmp_path)
+    monkeypatch.setattr(jobs, "jobs", {})
+    monkeypatch.setattr(jobs, "_queue", asyncio.Queue())
+    (tmp_path / "sdxl/checkpoint").mkdir(parents=True)
+    params = GenerateParams(
+        components={"checkpoint": "a.safetensors"},
+        loras=[{"file": "fast.safetensors"}],
+        prompt="cat",
+        negative_prompt="dog",
+        sampler="Euler a",
+        cache={"method": "teacache"},
+    )
+    target = library.denoiser(params)
+    library.update_meta(target, notes="mine")
+    fitted = CacheCalibration(steps=25, poly=[1.0], reach=[0.0, 1.0], power=[1.0], drift=[[1.0]])
+
+    def calibrate(p, _reporter):
+        assert (p.sampler, p.cache, p.loras, p.negative_prompt) == ("Euler", None, [], "")
+        job.cancel = cancelled
+        return fitted
+
+    monkeypatch.setattr(worker_process, "calibrate", calibrate)
+    for cancelled, status, saved in ((True, "cancelled", None), (False, "done", fitted)):
+        job = jobs.submit(params, calibrate=True)
+        asyncio.run(jobs._run_job(job))
+        meta = library.read_meta(target)
+        assert (job.status, job.images, meta.notes, meta.calibration) == (status, [], "mine", saved)
 
 
 def test_run_job_batch_saves_each_round_and_preserves_completed_on_cancel(tmp_path, monkeypatch, caplog):

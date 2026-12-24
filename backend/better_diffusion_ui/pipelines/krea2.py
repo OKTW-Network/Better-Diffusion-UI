@@ -21,7 +21,7 @@ from transformers import Qwen3VLTextConfig, Qwen3VLTextModel
 
 from .. import kitchen, schemas
 from ..models import GenerateParams
-from . import loading, lora, quant, runtime
+from . import cache, loading, lora, quant, runtime
 from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
 
@@ -164,12 +164,27 @@ def adapt_lora_state_dict(sd: dict[str, torch.Tensor], module_paths: list[str]) 
     return out
 
 
+def _shallow(
+    dit: Krea2Transformer2DModel, _tap: cache.Tap, hidden_states: torch.Tensor, timestep: torch.Tensor, **_: Any
+) -> torch.Tensor:
+    return dit.final_layer(dit.img_in(hidden_states), dit.time_embed(timestep, dtype=hidden_states.dtype))
+
+
+_SEAM = cache.Seam(
+    tap=cache.tap_between("img_in", "final_layer"),
+    shallow=_shallow,
+    time_module=lambda dit: dit.time_embed,
+    time_embedding=lambda embed, t: embed(t / 1000, dtype=torch.float32),
+)
+
+
 class Krea2Runner:
     """Adapter around Krea2Pipeline adding step progress/cancel via scheduler.step."""
 
-    def __init__(self, pipe: Any, device: str) -> None:
+    def __init__(self, pipe: Any, device: str, denoiser_cache: cache.DenoiserCache | None = None) -> None:
         self.pipe = pipe
         self.device = device
+        self.denoiser_cache = denoiser_cache
         self._prompt_cache = runtime.PromptCache()
         pipe.get_text_hidden_states = self._prompt_cache.wrap(
             pipe.get_text_hidden_states,
@@ -219,6 +234,12 @@ class Krea2Runner:
                     on_total_steps=on_total_steps,
                     on_latents=unpacked,
                 ),
+                cache.attach(
+                    self.denoiser_cache,
+                    p.cache,
+                    self.pipe.scheduler,
+                    grid=cache.Grid(p.height // 16, p.width // 16),
+                ),
             ):
                 images = self.pipe(
                     prompt=p.prompt,
@@ -246,6 +267,7 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
         Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), spec.dtype, "Krea 2 Transformer"
     )
     del raw_sd
+    denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "krea2")
 
     # Prompts are text-only, so the vision tower in the checkpoint is never built
     text_encoder = loading.instantiate_and_load(
@@ -271,4 +293,4 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
     )
     streamed = transformer.transformer_blocks if spec.offload in ("streaming", "sequential") else ()
     offload_mod.apply_diffusion_pipeline_offload(pipe, spec.device, spec.offload, streamed)
-    return Krea2Runner(pipe, spec.device)
+    return Krea2Runner(pipe, spec.device, denoiser_cache)

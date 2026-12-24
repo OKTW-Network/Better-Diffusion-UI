@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ArchitectureInfo, ModelsCatalog, Profile, SystemSettings } from '../src/api/client.ts'
-import { type GenerationSettings } from '../src/lib/generation.ts'
+import { switchArchitecture, type GenerationSettings } from '../src/lib/generation.ts'
 import {
   applyProfileToGeneration,
   applyProfileToSystem,
@@ -40,6 +40,10 @@ const SDXL: ArchitectureInfo = {
   v_pred_unsupported_samplers: ['DPM2'],
   v_pred_unsupported_schedules: ['Karras'],
   negative_guides_below_one: false,
+  caches: [
+    { method: 'deepcache', interval: 3, branch: 0, warmup: 3, tail: 1 },
+    { method: 'teacache', threshold: 0.2, warmup: 3, tail: 1 },
+  ],
 }
 
 const ANIMA: ArchitectureInfo = {
@@ -61,6 +65,7 @@ const ANIMA: ArchitectureInfo = {
   v_pred_unsupported_schedules: [],
   dit_layers: 28,
   negative_guides_below_one: false,
+  caches: [{ method: 'teacache', threshold: 0.4, warmup: 3, tail: 1 }],
 }
 
 const MOSS: ArchitectureInfo = {
@@ -497,6 +502,37 @@ describe('applyProfileToGeneration and applyProfileToSystem', () => {
     assert.equal(stopOnly.genParams.skip_layer_start, 0.05)
     assert.equal(stopOnly.genParams.skip_layer_stop, 0.05)
   })
+
+  it('keeps the cache method across an architecture switch with the new defaults, or turns it off', () => {
+    const switched = (cache: GenerationSettings['cache']) =>
+      switchArchitecture({ ...BASE_GEN, cache }, ANIMA, SDXL, CATALOG).cache
+    assert.deepEqual(switched({ method: 'teacache', threshold: 0.35, warmup: 5, tail: 2 }), ANIMA.caches?.[0])
+    assert.equal(switched({ method: 'deepcache', interval: 3, branch: 0, warmup: 3, tail: 1 }), null)
+    assert.equal(switched(null), null)
+  })
+
+  it('saves and restores a tuned cache and a cache that is off', () => {
+    const only = new Set<ProfileFieldKey>(['cache'])
+    const tuned: GenerationSettings = {
+      ...BASE_GEN,
+      cache: { method: 'teacache', threshold: 0.35, warmup: 5, tail: 2 },
+    }
+    const off: GenerationSettings = { ...BASE_GEN, cache: null }
+    for (const [saved, current] of [
+      [tuned, off],
+      [off, tuned],
+    ]) {
+      const profile = captureProfilePayload(only, saved, 'p', '', BASE_SYS, SDXL)
+      assert.deepEqual([...savedFieldsOf(profile)], ['cache'])
+      const next = applyProfileToGeneration(
+        { genParams: current, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+        profile,
+        only,
+        CATALOG,
+      )
+      assert.deepEqual(next.genParams.cache, saved.cache)
+    }
+  })
 })
 
 function diffOf(genParams: GenerationSettings, generation: Profile['generation']) {
@@ -627,6 +663,19 @@ describe('savedFieldsOf and computeProfileDiff', () => {
     assert.equal(samplerDiff.entries.length, 0)
     assert.equal(samplerDiff.unchangedCount, 0)
     assert.deepEqual(samplerDiff.unsupportedFields, ['sampler'])
+  })
+
+  it('turns the cache off and reports it when the architecture lacks the saved method', () => {
+    const animaGen: GenerationSettings = {
+      ...BASE_GEN,
+      architecture: 'anima',
+      components: { diffusion_model: 'anima.safetensors' },
+      loras: [],
+      cache: { method: 'teacache', threshold: 0.4, warmup: 3, tail: 1 },
+    }
+    const diff = diffOf(animaGen, { cache: { method: 'deepcache', interval: 3, branch: 0, warmup: 3, tail: 1 } })
+    assert.deepEqual(diff.unsupportedFields, ['cache'])
+    assert.equal(diff.entries.find((e) => e.field === 'cache')?.after, null)
   })
 
   it('previews a stored schedule that comes back once the prediction type allows it', () => {

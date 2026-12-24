@@ -22,7 +22,7 @@ from transformers import Qwen3Config, Qwen3Model, T5TokenizerFast
 
 from .. import architectures, kitchen, prompt_syntax, schemas
 from ..models import GenerateParams
-from . import loading, lora, runtime
+from . import cache, loading, lora, runtime
 from . import offload as offload_mod
 from .schedulers import make_shifted_flow_scheduler
 
@@ -301,12 +301,38 @@ class _CachedTextEncoderStep(AnimaTextEncoderStep):
         )
 
 
+def _shallow(dit: CosmosTransformer3DModel, _tap: cache.Tap, *args: Any, **kwargs: Any) -> torch.Tensor:
+    blocks = dit.transformer_blocks
+    dit.transformer_blocks = torch.nn.ModuleList()
+    try:
+        # not dit.forward, where Anima 3.8B builds the text conditioning only the blocks read
+        return CosmosTransformer3DModel.forward(dit, *args, **kwargs)[0]
+    finally:
+        dit.transformer_blocks = blocks
+
+
+CACHE_SEAM = cache.Seam(
+    tap=cache.tap_between("patch_embed", "norm_out"),
+    shallow=_shallow,
+    time_module=lambda dit: dit.time_embed,
+    time_embedding=lambda embed, t: embed(torch.empty(0), t / 1000)[0],
+)
+
+
 class AnimaRunner:
     """Adapter around diffusers' AnimaModularPipeline adding step progress and cancellation."""
 
-    def __init__(self, pipe: Any, device: str, offload_hooks: list[Any], t5_step: T5WeightsStep) -> None:
+    def __init__(
+        self,
+        pipe: Any,
+        device: str,
+        offload_hooks: list[Any],
+        t5_step: T5WeightsStep,
+        denoiser_cache: cache.DenoiserCache | None = None,
+    ) -> None:
         self.pipe = pipe
         self.device = device
+        self.denoiser_cache = denoiser_cache
         self._offload_hooks = offload_hooks
         self._t5_step = t5_step
         self._prompt_cache = pipe._prompt_cache = runtime.PromptCache()
@@ -351,6 +377,7 @@ class AnimaRunner:
                     on_total_steps=on_total_steps,
                     on_latents=on_latents,
                 ),
+                cache.attach(self.denoiser_cache, p.cache, self.pipe.scheduler),
             ):
                 images = self.pipe(
                     prompt=prompt,
@@ -388,11 +415,12 @@ def load(spec: loading.LoadSpec) -> AnimaRunner:
         "Anima Text Conditioner",
     )
     del transformer_sd, conditioner_sd
+    denoiser_cache = cache.DenoiserCache(transformer, CACHE_SEAM, "anima")
     pipe, hooks = build_pipe(spec, module_paths, transformer, text_conditioner)
     t5_step = T5WeightsStep()
     for core in pipe._blocks.sub_blocks["denoise"].sub_blocks.values():  # text2image and img2img
         core.sub_blocks["text_conditioning"] = t5_step
-    return AnimaRunner(pipe, spec.device, offload_hooks=hooks, t5_step=t5_step)
+    return AnimaRunner(pipe, spec.device, offload_hooks=hooks, t5_step=t5_step, denoiser_cache=denoiser_cache)
 
 
 def build_pipe(

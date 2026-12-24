@@ -15,6 +15,9 @@ It includes code adapted from the projects below, which remain under their own l
 | [huggingface/diffusers](https://github.com/huggingface/diffusers) | `backend/better_diffusion_ui/pipelines/anima.py` (rotary embedding, attention and AdaLN, modified), `backend/better_diffusion_ui/pipelines/krea2.py` (attention and transformer block, modified), `backend/better_diffusion_ui/pipelines/gguf_blocks.py` (GGUF block decoding, modified) | Apache-2.0 | Copyright 2026 The HuggingFace Team |
 | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | `backend/better_diffusion_ui/pipelines/gguf_blocks.py` (GGUF block decoding, modified), `backend/better_diffusion_ui/pipelines/loading.py` (inverse of the Qwen3.5 conversion) | MIT | Copyright (c) 2023 Georgi Gerganov |
 | [GumGum10/comfyui-anima-3-8B](https://github.com/GumGum10/comfyui-anima-3-8B) | `backend/better_diffusion_ui/pipelines/anima_3_8b.py` (Semantic Connector v2, modified) | MIT | Copyright (c) 2026 GumGum10 contributors |
+| [hanjq17/Spectrum](https://github.com/hanjq17/Spectrum) | `backend/better_diffusion_ui/pipelines/cache.py` (Chebyshev ridge forecast, modified) | MIT | Copyright (c) 2026 Jiaqi Han |
+| [H-EmbodVis/EasyCache](https://github.com/H-EmbodVis/EasyCache) | `backend/better_diffusion_ui/pipelines/cache.py` (output change estimate, modified) | Apache-2.0 | EasyCache authors (no copyright line given upstream) |
+| [horseee/DeepCache](https://github.com/horseee/DeepCache) | `backend/better_diffusion_ui/pipelines/sdxl.py` (shallow U-Net pass, modified) | Apache-2.0 | Copyright 2023 Xinyin Ma |
 | [OpenMOSS-Team/MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT) | `backend/better_diffusion_ui/vendor/pipeline_moss_image.py` (MOSS-Image modeling and pipeline, modified) | Apache-2.0 | OpenMOSS Team (no copyright line given upstream) |
 
 ## Portable releases
@@ -38,7 +41,7 @@ The Apache License 2.0 text is in `LICENSE`.
 
 ## MIT License
 
-Applies to ER-SDE-Solver, k-diffusion, taesd, taehv, comfyui-anima-3-8B, llama.cpp and uv, each under the copyright line listed above.
+Applies to ER-SDE-Solver, k-diffusion, taesd, taehv, comfyui-anima-3-8B, llama.cpp, Spectrum and uv, each under the copyright line listed above.
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

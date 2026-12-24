@@ -18,8 +18,9 @@ from ..vendor.pipeline_moss_image import (
     MOSSImagePipeline,
     MOSSImageScheduler,
     MOSSImageTransformer,
+    timestep_sinusoid,
 )
-from . import loading, lora, runtime
+from . import cache, loading, lora, runtime
 from . import offload as offload_mod
 from .schedulers import LinspaceFlowGrid, make_flow_scheduler, make_shifted_flow_scheduler
 
@@ -87,12 +88,25 @@ def _make_scheduler(sampler: str, schedule: str, shift: float, generator: runtim
     return make_shifted_flow_scheduler(sampler, schedule, shift, generator)
 
 
+def _shallow(dit: MOSSImageTransformer, _tap: cache.Tap, *args: Any, **kwargs: Any) -> torch.Tensor:
+    return MOSSImageTransformer.forward(dit, *args, **kwargs, run_blocks=False).sample
+
+
+_SEAM = cache.Seam(
+    tap=cache.tap_between("video_embedder", "final_norm_video"),
+    shallow=_shallow,
+    time_module=lambda dit: dit.time_embedding,
+    time_embedding=lambda embed, t: embed(timestep_sinusoid(t, embed[0].in_features)),
+)
+
+
 class MOSSImageRunner:
     """Adapter around MOSSImagePipeline adding step progress/cancel via scheduler.step."""
 
-    def __init__(self, pipe: Any, device: str) -> None:
+    def __init__(self, pipe: Any, device: str, denoiser_cache: cache.DenoiserCache | None = None) -> None:
         self.pipe = pipe
         self.device = device
+        self.denoiser_cache = denoiser_cache
         self._prompt_cache = runtime.PromptCache()
         pipe.encode_prompt = self._prompt_cache.wrap(
             pipe.encode_prompt, lambda: pipe.text_encoder, lambda: pipe._execution_device
@@ -125,6 +139,7 @@ class MOSSImageRunner:
                     on_total_steps=on_total_steps,
                     on_latents=on_latents,
                 ),
+                cache.attach(self.denoiser_cache, p.cache, self.pipe.scheduler),
             ):
                 images = self.pipe(
                     prompt=p.prompt,
@@ -168,6 +183,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
         spec.dtype,
         "MOSS-Image Transformer",
     )
+    denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "moss_image")
 
     # Prompts are text-only, so the vision tower in the checkpoint is never built
     text_encoder = loading.instantiate_and_load(
@@ -198,4 +214,4 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
     )
     offload_mod.apply_diffusion_pipeline_offload(pipe, spec.device, spec.offload, streamed)
 
-    return MOSSImageRunner(pipe, spec.device)
+    return MOSSImageRunner(pipe, spec.device, denoiser_cache)

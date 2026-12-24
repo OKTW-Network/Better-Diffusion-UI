@@ -177,13 +177,13 @@ export function useGenerationJob({
     onJobImages(lastRoundImages(merged.images ?? [], merged.params.batch_size ?? 1))
   }
 
-  async function submit(params: GenerateParams): Promise<void> {
+  async function submit(params: GenerateParams, calibrate = false): Promise<void> {
     if (busy || disconnected || submittingRef.current) return
     setSubmitError(null)
     submittingRef.current = true
     setSubmitting(true)
     try {
-      showCreatedJob(await createJob(params))
+      showCreatedJob(await createJob(params, calibrate))
     } catch (e) {
       setSubmitError(String(e))
     }

@@ -133,6 +133,21 @@ def test_batched_guidance_branches_add_activations(model_root, arch, params, gro
     assert (_estimate(arch, components, **params).generating > _estimate(arch, components).generating) == grows
 
 
+def test_cached_features_grow_with_copies_branches_and_batch(model_root):
+    components = _krea2(model_root)
+
+    def extra(cache, **params):
+        on, off = (_estimate("krea2", components, cache=c, **params).generating for c in (cache, None))
+        return on - off
+
+    one = extra({"method": "teacache"})
+    assert one == 1024 * 1024 // 256 * 6144 * 2  # one bf16 hidden state per image token
+    assert extra({"method": "taylorseer", "order": 3}) == 4 * one
+    assert extra({"method": "speckcast"}) == 0
+    # Krea 2 runs its guidance branches one after another, but each keeps its own features
+    assert extra({"method": "teacache"}, cfg=5.5, batch_size=2) == 4 * one
+
+
 def test_decoding_depends_on_the_tile_and_not_the_image_when_tiled(model_root):
     components = _moss(model_root)
     decode = lambda size, **s: (

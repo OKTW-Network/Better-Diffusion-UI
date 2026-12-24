@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .. import schemas
-from . import anima, anima_3_8b, krea2, loading, lora, moss_image, offload, runtime, sdxl
+from . import anima, anima_3_8b, calibration, krea2, loading, lora, moss_image, offload, runtime, sdxl
 from .loading import LoadSpec
 from .offload import compile_denoiser, enable_fused_matmul, set_vae_tiling
 from .runtime import PipelineRunner
@@ -33,6 +33,7 @@ def load_pipeline(architecture: schemas.ArchitectureId, spec: LoadSpec) -> Pipel
 __all__ = [
     "LoadSpec",
     "PipelineRunner",
+    "calibration",
     "compile_denoiser",
     "enable_fused_matmul",
     "load_pipeline",

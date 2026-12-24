@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 
 from . import MODELS, lnk
 from .architectures import ARCHITECTURES, GGUF_FOLDERS, SLOT_FOLDERS, find_default_source
-from .schemas import ArchitectureId, BatchSeedMode, LoraRef, ModelsCatalog, SamplingOptions, Seed
+from .schemas import ArchitectureId, BatchSeedMode, CacheOptions, LoraRef, ModelsCatalog, SamplingOptions, Seed
 
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
@@ -50,6 +50,9 @@ class GenerateParams(SamplingOptions):
     batch_size: int = Field(1, ge=1, le=16, description="Images generated in parallel per batch")
     batch_count: int = Field(1, ge=1, le=100, description="Number of sequential batches to run")
     batch_seed_mode: BatchSeedMode = Field("increment", description="How seeds are assigned across images in a batch")
+    cache: CacheOptions | None = Field(
+        None, description="Denoiser cache; omitted parameters use the architecture's defaults, null turns it off"
+    )
 
     @model_validator(mode="after")
     def _validate_model_selection(self):
@@ -88,6 +91,12 @@ class GenerateParams(SamplingOptions):
             for layer in (*(self.skip_layers or ()), *(self.slg_layers or ())):
                 if layer >= arch.dit_layers:
                     raise ValueError(f"{arch.label} skip layers must be 0-{arch.dit_layers - 1}, got {layer}")
+
+        if self.cache is not None:
+            default = next((c for c in arch.caches if c.method == self.cache.method), None)
+            if default is None:
+                raise ValueError(f"{arch.label} does not support the {self.cache.method} cache")
+            self.cache = default.model_copy(update=self.cache.model_dump(exclude_unset=True))
 
         mult = arch.dimension_multiple
         if self.width % mult != 0 or self.height % mult != 0:

@@ -3,6 +3,7 @@ import type { Locale } from '../locales/en.ts'
 import {
   SAMPLING_OPTION_KEYS,
   type ArchitectureInfo,
+  type CacheOptions,
   type ModelEntry,
   type ModelsCatalog,
   type Profile,
@@ -44,6 +45,7 @@ export type ProfileFieldKey =
   | 'cfg_rescale'
   | 'shift'
   | 'skip_layers'
+  | 'cache'
   | 'batch_size'
   | 'batch_count'
   | 'batch_seed_mode'
@@ -137,6 +139,7 @@ export const PROFILE_GROUPS: readonly ProfileGroupSpec[] = [
       gen('cfg_rescale', 'sampling', 'cfgRescale', ['cfg_rescale'], 'cfg_rescale'),
       gen('shift', 'sampling', 'shift', ['shift'], 'shift'),
       gen('skip_layers', 'sampling', 'skipLayers', SKIP_LAYER_KEYS, 'skip_layers'),
+      gen('cache', 'sampling', 'cache', ['cache']),
     ],
   },
   {
@@ -297,6 +300,7 @@ function buildNormalizedGenRecord(
     batch_size: genParams.batch_size ?? 1,
     batch_count: genParams.batch_count ?? 1,
     batch_seed_mode: genParams.batch_seed_mode ?? 'increment',
+    cache: genParams.cache ?? null,
   }
   for (const k of SAMPLING_OPTION_KEYS) {
     if (filterByArch) {
@@ -505,6 +509,11 @@ export function applyProfileToGeneration(
   if (selected.has('batch_seed_mode') && g.batch_seed_mode != null) {
     next = { ...next, batch_seed_mode: g.batch_seed_mode }
   }
+  if (selected.has('cache') && Object.hasOwn(g, 'cache')) {
+    // the defaults fill in parameters a hand-written profile leaves out
+    const defaults = finalArch?.caches?.find((c) => c.method === g.cache?.method)
+    next = { ...next, cache: defaults ? ({ ...defaults, ...g.cache } as CacheOptions) : null }
+  }
 
   // 5. Architecture-conditional options (table-driven)
   const optionPatch: Record<string, unknown> = {}
@@ -673,12 +682,13 @@ export function missingFilesForField(
 
 function unsupportedPartOf(
   spec: ProfileFieldSpec,
-  { sampler, scheduler }: ProfileGeneration,
+  { sampler, scheduler, cache }: ProfileGeneration,
   arch: ArchitectureInfo | undefined,
   applied: GenerationSettings,
 ): UnsupportedField | null {
   if (!arch) return null
   if (spec.archOption) return archSupportsOption(arch, spec.archOption) ? null : spec.key
+  if (spec.key === 'cache') return cache && !arch.caches?.some((c) => c.method === cache.method) ? 'cache' : null
   if (spec.key !== 'sampler') return null
   if (sampler != null && !availableSamplers(arch, applied.prediction).includes(sampler)) return 'sampler'
   const activeSampler = resolveSamplerForArch(applied.sampler, arch, applied.prediction)

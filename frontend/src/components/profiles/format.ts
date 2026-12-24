@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
-import type { CpuOffloadMode, ModelsCatalog, Profile } from '@/api/client'
+import type { CacheOptions, CpuOffloadMode, ModelsCatalog, Profile } from '@/api/client'
 import { CPU_OFFLOAD_LABEL_BY_MODE, getPredictionItems } from '@/components/settings/options'
+import { CACHE_METHODS, cacheParamValues } from '@/lib/cache'
 import { missingFilesForField, type ProfileFieldKey } from '@/lib/profiles'
 import { stripSafetensorsExt } from '@/lib/utils'
 
@@ -97,6 +98,12 @@ export function formatProfileFieldValue(
       if (value === 'random') return t('seedModeRandom')
       if (value === 'increment') return t('seedModeIncrement')
       return '—'
+    case 'cache': {
+      const v = value as CacheOptions | null
+      if (!v) return t('off')
+      const params = cacheParamValues(v).map((p) => `${t(p.labelKey)} ${p.value}`)
+      return [CACHE_METHODS[v.method].label, ...params].join(' · ')
+    }
     case 'prediction':
       return getPredictionItems(t).find((item) => item.value === value)?.label ?? '—'
     case 'skip_layers': {
