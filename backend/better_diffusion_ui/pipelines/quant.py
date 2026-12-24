@@ -304,7 +304,7 @@ class QuantLinear(torch.nn.Linear):
         rotation = _rotation(self.format, self.conf)
         scale = t["weight_scale"].float().view(-1)
         # shortcut: on RDNA4, bf16 output picks a kernel for large layers that randomly returns wrong values, so ask for
-        # fp32, which is slower; drop once comfy-kitchen (0.2.44) fixes it
+        # fp32, which is slower; drop once a release has Comfy-Org/comfy-kitchen#380
         out_dtype = torch.float32 if torch.version.hip else x.dtype
         y = ck.int8_linear(x, t["weight"], scale, None, out_dtype, rotation is not None, rotation or 256)
         return y.to(x.dtype)
