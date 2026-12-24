@@ -1,4 +1,3 @@
-import { useReducer } from "react"
 import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field"
 import { cn } from "cn"
 
@@ -7,17 +6,14 @@ function NumberField({
   placeholder,
   step = 1,
   format,
-  onValueCommitted,
   ...props
 }: Omit<NumberFieldPrimitive.Root.Props, "step"> & {
   step?: number
   placeholder?: string
 }) {
-  const [syncKey, resync] = useReducer((n: number) => n + 1, 0)
   const decimals = String(step).split(".")[1]?.length ?? 0
   return (
     <NumberFieldPrimitive.Root
-      key={syncKey}
       data-slot="number-field"
       step={step}
       format={
@@ -27,16 +23,6 @@ function NumberField({
           maximumFractionDigits: decimals ? Math.max(decimals, 4) : 0,
         }
       }
-      onValueCommitted={(value, details) => {
-        onValueCommitted?.(value, details)
-        // Base UI keeps the typed text when the parent normalizes to an unchanged value, so remount on blur;
-        // skip when the window lost focus (activeElement stays on the input) so focus returns on switch back
-        if (
-          (details.reason === "input-blur" || details.reason === "input-clear") &&
-          document.activeElement !== details.event.target
-        )
-          resync()
-      }}
       {...props}
     >
       <NumberFieldPrimitive.Input
