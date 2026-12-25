@@ -302,20 +302,21 @@ function EditDialogBody({
         )
       case 'sampling':
         return (
-          <>
-            <SamplingSection
-              params={displayGen}
-              activeArch={activeArch}
-              onChange={setGen}
-              highlightedField={null}
-            />
-            <CacheSection
-              params={genDraft}
-              activeArch={activeArch}
-              onChange={setGen}
-              highlightedField={null}
-            />
-          </>
+          <SamplingSection
+            params={displayGen}
+            activeArch={activeArch}
+            onChange={setGen}
+            highlightedField={null}
+          />
+        )
+      case 'cache':
+        return (
+          <CacheSection
+            params={genDraft}
+            activeArch={activeArch}
+            onChange={setGen}
+            highlightedField={null}
+          />
         )
       case 'batch':
         return (

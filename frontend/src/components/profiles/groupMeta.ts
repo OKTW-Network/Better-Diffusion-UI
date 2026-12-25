@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   Maximize2,
   SlidersHorizontal,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import type { ProfileFieldKey, ProfileGroupId } from '@/lib/profiles'
@@ -16,6 +17,7 @@ export const PROFILE_GROUP_ICONS: Record<ProfileGroupId, LucideIcon> = {
   prompt: FileText,
   dimensions: Maximize2,
   sampling: SlidersHorizontal,
+  cache: Zap,
   batch: LayoutGrid,
   system: Cpu,
 }

@@ -27,7 +27,7 @@ import {
 } from './generation.ts'
 import { stripSafetensorsExt } from './utils.ts'
 
-export type ProfileGroupId = 'model' | 'lora' | 'prompt' | 'dimensions' | 'sampling' | 'batch' | 'system'
+export type ProfileGroupId = 'model' | 'lora' | 'prompt' | 'dimensions' | 'sampling' | 'cache' | 'batch' | 'system'
 
 export type ProfileFieldKey =
   | 'base_model'
@@ -139,8 +139,12 @@ export const PROFILE_GROUPS: readonly ProfileGroupSpec[] = [
       gen('cfg_rescale', 'sampling', 'cfgRescale', ['cfg_rescale'], 'cfg_rescale'),
       gen('shift', 'sampling', 'shift', ['shift'], 'shift'),
       gen('skip_layers', 'sampling', 'skipLayers', SKIP_LAYER_KEYS, 'skip_layers'),
-      gen('cache', 'sampling', 'cache', ['cache']),
     ],
+  },
+  {
+    id: 'cache',
+    labelKey: 'cache',
+    fields: [gen('cache', 'cache', 'cache', ['cache'])],
   },
   {
     id: 'batch',
