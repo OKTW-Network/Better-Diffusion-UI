@@ -170,6 +170,8 @@ def test_filename_matches_name_unicode_duplicates_and_sanitization(env):
     assert sanitized["name"] == "SDXL: v1/v2"
     raw = json.loads((tmp_path / "SDXL_ v1_v2.json").read_text(encoding="utf-8"))
     assert raw["name"] == "SDXL: v1/v2"
+    wide = client.post("/api/profiles", json={"name": ".\u3000Wide\u3000. ."})
+    assert wide.status_code == 201 and wide.json()["id"] == "Wide"
 
     # Long CJK names are truncated by UTF-8 byte length so filenames stay under Linux's 255-byte limit
     long_name = "中" * 120

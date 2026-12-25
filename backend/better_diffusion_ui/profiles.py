@@ -18,8 +18,7 @@ log = logging.getLogger(__name__)
 PROFILES = DATA / "profiles"
 _lock = threading.Lock()
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]+')
-_EDGE_WS_DOT = re.compile(r"^[\s.]+|[\s.]+$")
-_TRAIL_WS_DOT = re.compile(r"[\s.]+$")
+_WS_DOT = "." + "".join(c for c in map(chr, range(0x3001)) if c.isspace())
 _MAX_STEM_BYTES = 240
 _WIN_RESERVED = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -109,7 +108,7 @@ def _truncate_stem(s: str, max_chars: int = 120, max_bytes: int = _MAX_STEM_BYTE
     encoded = s.encode("utf-8")
     if len(encoded) > max_bytes:
         s = encoded[:max_bytes].decode("utf-8", errors="ignore")
-    return _TRAIL_WS_DOT.sub("", s)
+    return s.rstrip(_WS_DOT)
 
 
 def _is_valid_id(stem: str) -> bool:
@@ -126,7 +125,7 @@ def _is_valid_id(stem: str) -> bool:
 
 
 def _stem_from_name(name: str) -> str:
-    stem = _EDGE_WS_DOT.sub("", _INVALID_CHARS.sub("_", name))
+    stem = _INVALID_CHARS.sub("_", name).strip(_WS_DOT)
     if not stem:
         return "profile"
     if stem.split(".", 1)[0].upper() in _WIN_RESERVED:
