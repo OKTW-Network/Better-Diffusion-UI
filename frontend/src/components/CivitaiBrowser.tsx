@@ -309,7 +309,7 @@ function ModelView({
   const [folders, setFolders] = useState<Record<number, string>>({})
   const version = model.versions.find((v) => v.id === versionId) ?? model.versions[0]
   const downloadLabel = (d: ModelDownload) =>
-    d.status === 'running' && d.total > 0 ? `${Math.floor((d.done / d.total) * 100)}%` : t('queued')
+    d.status === 'running' && d.total > 0 ? `${Math.min(100, Math.floor((d.done / d.total) * 100))}%` : t('queued')
   const download = useMutation({
     mutationFn: startDownload,
     onSuccess: () => void qc.invalidateQueries({ queryKey: DOWNLOADS_KEY }),

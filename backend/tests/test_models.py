@@ -371,28 +371,59 @@ def test_download_default_weight_staging_progress_and_cancel(model_root, monkeyp
     assert not staging_dir.exists()
 
 
-def test_progress_tqdm_tracks_xet_transfer_bar_only():
-    progress: list[tuple[int, int]] = []
-    tqdm_cls = hf_downloads._make_progress_tqdm(lambda d, t: progress.append((d, t)), None)
-    with XetDownloadProgressReporter(
-        reconstruction_desc="model.safetensors: reconstructing file",
-        transfer_desc="model.safetensors: downloading bytes",
-        total=1000,
-        log_level=logging.INFO,
-        name="huggingface_hub.xet_get",
-        tqdm_class=tqdm_cls,
-    ) as reporter:
-        for done, transfer in ((0, 200), (300, 600), (1000, 950)):
-            reporter.update_progress(
-                SimpleNamespace(
-                    total_bytes_completed=done,
-                    total_transfer_bytes_completed=transfer,
-                    total_bytes_completion_rate=100.0,
-                    total_transfer_bytes_completion_rate=100.0,
-                    total_bytes=1000,
-                )
-            )
-    assert progress == [(200, 1000), (600, 1000), (950, 1000)]
+def test_progress_tqdm_reports_xet_transfer_total():
+    def run(samples, *, scale_to_expected: bool = False):
+        progress: list[tuple[int, int]] = []
+        tqdm_cls = hf_downloads._make_progress_tqdm(
+            lambda d, t: progress.append((d, t)), None, scale_to_expected=scale_to_expected
+        )
+        with XetDownloadProgressReporter(
+            reconstruction_desc="model.safetensors: reconstructing file",
+            transfer_desc="model.safetensors: downloading bytes",
+            total=1000,
+            log_level=logging.INFO,
+            name="huggingface_hub.xet_get",
+            tqdm_class=tqdm_cls,
+        ) as reporter:
+            for sample in samples:
+                reporter.update_progress(sample)
+        return progress
+
+    def msg(bd, td, ttb):
+        return SimpleNamespace(
+            total_bytes_completed=bd,
+            total_transfer_bytes_completed=td,
+            total_bytes_completion_rate=100.0,
+            total_transfer_bytes_completion_rate=100.0,
+            total_bytes=1000,
+            total_transfer_bytes=ttb,
+        )
+
+    # Single-file Xet holds 1 byte below wire total until disk reconstruction finishes (even across prefetch growth).
+    assert run(
+        [
+            msg(0, 100, 200),
+            msg(0, 200, 200),
+            msg(0, 500, 850),
+            msg(600, 850, 850),
+            msg(1000, 850, 850),
+        ]
+    ) == [(100, 200), (199, 200), (500, 850), (849, 850), (850, 850)]
+
+    # Sharded Xet scales monotonically onto expected_size even if total_transfer_bytes grows mid-shard.
+    assert run(
+        [
+            msg(0, 250, 500),
+            msg(0, 300, 850),
+            msg(0, 680, 850),
+            msg(500, 850, 850),
+            msg(1000, 850, 850),
+        ],
+        scale_to_expected=True,
+    ) == [(500, 1000), (800, 1000), (999, 1000), (1000, 1000)]
+
+    # Pure chunk-cache hit reports reconstruction bytes when transfer stays at 0.
+    assert run([msg(400, 0, 0), msg(1000, 0, 0)]) == [(400, 1000), (1000, 1000)]
 
 
 def test_ensure_tokenizers_fetches_missing_files_only(model_root, monkeypatch):
@@ -511,6 +542,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     ]
     phase, args = statuses[-1]
     assert (phase, args["name"]) == ("downloading", "Diffusion Model")
+    assert (args["done"], args["total"]) == (total_size, total_size)
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]
     loaded = loading.load_weights(paths["diffusion_model"])
@@ -532,6 +564,18 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     ]
     assert models.catalog().files["moss_image/transformer"] == [sft]
 
+    # Resuming when the last shard already exists in target still reports progress up to total_size.
+    (shard_folder / "diffusion_pytorch_model-00001-of-00003.safetensors").unlink()
+    resume_progress: list[tuple[int, int]] = []
+    hf_downloads.download_default_weight(
+        "moss_image",
+        "diffusion_model",
+        filename=sft,
+        on_progress=lambda done, total: resume_progress.append((done, total)),
+    )
+    assert resume_progress[-1] == (total_size, total_size)
+    assert [done for done, _ in resume_progress] == sorted(done for done, _ in resume_progress)
+
     progress: list[tuple[int, int]] = []
     hf_downloads.download_default_weight(
         "moss_image",
@@ -541,6 +585,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
     )
     assert {total for _, total in progress} == {total_size}
     assert [done for done, _ in progress] == sorted(done for done, _ in progress)
+    assert progress[-1] == (total_size, total_size)
 
     with pytest.raises(ValueError, match="do not match"):
         hf_downloads.download_default_weight("moss_image", "text_encoder")

@@ -167,6 +167,10 @@ def _download(dl: Download) -> None:
         # read() returns b"" instead of raising when the connection drops early
         if expected and dl.done < expected and not dl.cancel:
             raise civitai.CivitaiError("the connection closed early; download again to resume")
+        if not expected and not dl.cancel:
+            dl.total = dl.done
+    else:
+        dl.done = dl.total = offset
     if dl.cancel:
         if not _shutting_down:
             part.unlink(missing_ok=True)

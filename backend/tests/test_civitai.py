@@ -232,6 +232,35 @@ def test_download_resumes_verifies_hash_and_writes_sidecar(model_root, monkeypat
         civitai_downloads._download(dl)
     assert not part.exists()
 
+    # HTTP 416 (partial file already complete) reports 100% while verifying hash and saving metadata.
+    part.write_bytes(payload)
+    dl_416 = make(hashlib.sha256(payload).hexdigest())
+
+    def fake_416(req, timeout):
+        if req.full_url == "https://img/x.jpeg":
+            return _Response(_png(), 200)
+        raise urllib.error.HTTPError(req.full_url, 416, "Range Not Satisfiable", {}, None)
+
+    monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_416)
+    civitai_downloads._download(dl_416)
+    assert (dl_416.done, dl_416.total) == (len(payload), len(payload))
+    assert target.read_bytes() == payload and not part.exists()
+
+    # Missing Content-Length reconciles total to the actual bytes downloaded instead of staying at rounded sizeKB.
+    target.unlink()
+    dl_nolength = make(hashlib.sha256(payload).hexdigest())
+    dl_nolength.total = len(payload) + 500
+
+    def fake_nolength(req, timeout):
+        if req.full_url == "https://img/x.jpeg":
+            return _Response(_png(), 200)
+        return _Response(payload, 200, length=0)
+
+    monkeypatch.setattr(civitai.urllib.request, "urlopen", fake_nolength)
+    civitai_downloads._download(dl_nolength)
+    assert (dl_nolength.done, dl_nolength.total) == (len(payload), len(payload))
+    assert target.read_bytes() == payload
+
 
 def test_identify_and_download_endpoints(model_root, monkeypatch):
     monkeypatch.setattr(auth, "token", lambda: "secret")

@@ -20,50 +20,134 @@ log = logging.getLogger(__name__)
 SHARD_INDEX_SUFFIX = ".safetensors.index.json"
 
 
+def _install_xet_progress_hook() -> None:
+    """Wrap XetDownloadProgressReporter.update_progress once so BDUI bars receive total_transfer_bytes."""
+    try:
+        from huggingface_hub.utils._xet_progress_reporting import XetDownloadProgressReporter
+    except ImportError:
+        return
+    orig = getattr(XetDownloadProgressReporter, "update_progress", None)
+    if not callable(orig) or getattr(orig, "_bdui_wrapped", False):
+        return
+
+    def _wrapped(self, group_report, _item_reports=None):
+        hook = getattr(getattr(self, "transfer_bar", None), "on_xet_progress", None) or getattr(
+            getattr(self, "reconstruction_bar", None), "on_xet_progress", None
+        )
+        if callable(hook):
+            hook(group_report)
+        return orig(self, group_report, _item_reports)
+
+    _wrapped._bdui_wrapped = True
+    XetDownloadProgressReporter.update_progress = _wrapped
+
+
 def _make_progress_tqdm(
     on_progress: Callable[[int, int], None] | None,
     cancelled: Callable[[], bool] | None,
+    *,
+    scale_to_expected: bool = False,
 ) -> type[hf_tqdm]:
     """Build a silent huggingface_hub tqdm subclass that reports progress and checks cancellation."""
-    active: _ProgressTqdm | None = None
+    _install_xet_progress_hook()
+    recon_bar: _ProgressTqdm | None = None
+    has_transfer = False
+    recon_done = 0
+    tx_done = 0
+    expected_total = 0
+    est_done = 0
+    xet_direct = False
+    last_sent: tuple[int, int] | None = None
+
+    def emit(done: int, total: int) -> None:
+        nonlocal last_sent
+        if on_progress and (done, total) != last_sent:
+            last_sent = (done, total)
+            on_progress(done, total)
 
     class _ProgressTqdm(hf_tqdm):
         def __init__(self, *args, **kwargs):
-            nonlocal active
+            nonlocal recon_bar, has_transfer, recon_done, tx_done, expected_total, est_done
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             # Force-disable terminal output and track byte counters ourselves because disabled tqdm keeps n=0.
             kwargs["disable"] = True
             name = kwargs.get("name")
-            is_transfer = isinstance(name, str) and name.endswith(".transfer")
+            self._is_transfer = isinstance(name, str) and name.endswith(".transfer")
             self._done = int(kwargs.get("initial") or 0)
             self._total = int(kwargs.get("total") or 0)
             super().__init__(*args, **kwargs)
-            # shortcut: Xet's .transfer bar reports wire bytes against expected_size and stays silent on 100% cache hits; hide total or split phases if exact denominators matter.
-            if active is None or is_transfer:
-                active = self
-            if on_progress and self is active and self._done > 0:
-                on_progress(self._done, int(self.total if self.total is not None else self._total))
+            self.n = self._done
+            if self._is_transfer:
+                has_transfer = True
+                tx_done = self._done
+            else:
+                recon_bar = self
+                recon_done = self._done
+                expected_total = max(expected_total, self._total)
+                if self._done > 0 and not xet_direct:
+                    total = int(self.total if self.total is not None else self._total)
+                    est_done = max(est_done, self._done)
+                    emit(self._done, total)
+
+        def on_xet_progress(self, group_report) -> None:
+            nonlocal expected_total, est_done, xet_direct
+            if cancelled and cancelled():
+                raise InterruptedError("download cancelled")
+            xet_direct = True
+            tb = max(expected_total, int(getattr(group_report, "total_bytes", 0) or 0))
+            expected_total = tb
+            bd = max(0, int(getattr(group_report, "total_bytes_completed", 0) or 0))
+            td = max(0, int(getattr(group_report, "total_transfer_bytes_completed", 0) or 0))
+            ttb = max(0, int(getattr(group_report, "total_transfer_bytes", 0) or 0))
+            complete = tb > 0 and bd >= tb
+            if ttb > 0 and td > 0:
+                wire_total = max(ttb, td)
+                if scale_to_expected and tb > 0:
+                    if complete:
+                        est_done = tb
+                        emit(tb, tb)
+                    else:
+                        scaled = min(tb - 1, int(tb * td / wire_total))
+                        est_done = max(est_done, scaled)
+                        emit(est_done, tb)
+                else:
+                    # Hold 1 byte below wire_total until disk reconstruction finishes so prefetch growth
+                    # or the final flush never triggers a premature 100%.
+                    done = wire_total if (tb <= 0 or complete) else min(td, wire_total - 1)
+                    emit(done, wire_total)
+            elif bd > 0 and tb > 0:
+                emit(min(bd, tb), tb)
 
         def update(self, n: float = 1):
+            nonlocal recon_done, tx_done, expected_total, est_done
             if cancelled and cancelled():
                 raise InterruptedError("download cancelled")
             self._done = max(0, self._done + int(n or 0))
-            if on_progress and self is active:
-                total = int(self.total if self.total is not None else self._total)
-                on_progress(self._done, total)
+            self.n = self._done
+            if not xet_direct:
+                if self._is_transfer:
+                    tx_done = self._done
+                else:
+                    recon_done = self._done
+                    expected_total = max(expected_total, int(self.total if self.total is not None else self._total))
+                ref = recon_bar if recon_bar is not None else self
+                total = int(ref.total if ref.total is not None else ref._total)
+                if has_transfer:
+                    if total > 0 and recon_done >= total:
+                        est_done = total
+                    else:
+                        est_done = max(est_done, recon_done, min(tx_done, total - 1) if total > 0 else tx_done)
+                    if est_done > 0:
+                        emit(est_done, total)
+                elif not self._is_transfer:
+                    emit(recon_done, total)
             return super().update(n)
 
-        def reset(self, total: float | None = None):
-            self._done = 0
-            if total is not None:
-                self._total = int(total)
-            return super().reset(total=total)
-
         def close(self):
-            nonlocal active
-            if active is self:
-                active = None
+            nonlocal recon_bar
+            if recon_bar is self:
+                recon_bar = None
             return super().close()
 
     return _ProgressTqdm
@@ -102,14 +186,19 @@ def download_default_weight(
     # cancel (e.g. completed shards) are reused; huggingface_hub deletes partial files, so a single file never resumes.
     staging = target.parent / f".hf_dl_{target.name.removesuffix('.safetensors')}"
 
-    def fetch(repo_file: str, progress: Callable[[int, int], None] | None) -> Path:
+    def fetch(
+        repo_file: str,
+        progress: Callable[[int, int], None] | None,
+        *,
+        scale_to_expected: bool = False,
+    ) -> Path:
         return Path(
             hf_hub_download(
                 repo_id=src.repo_id,
                 filename=repo_file,
                 revision=src.revision,
                 local_dir=str(staging),
-                tqdm_class=_make_progress_tqdm(progress, cancelled),
+                tqdm_class=_make_progress_tqdm(progress, cancelled, scale_to_expected=scale_to_expected),
             )
         )
 
@@ -120,15 +209,29 @@ def download_default_weight(
         if names != [p.name for p in models.shard_paths(target / names[0])]:
             raise ValueError(f"shards in {src.repo_id}/{src.repo_file} do not match {src.filename}: {names}")
         shards: list[Path] = []
+        base = 0
+        last_reported = -1
+
+        def emit_sharded(done: int) -> None:
+            nonlocal last_reported
+            shown = min(done, total) if total > 0 else done
+            if on_progress is not None and shown > last_reported:
+                last_reported = shown
+                on_progress(shown, total)
+
         for name in names:
-            base = sum(p.stat().st_size for p in shards)
             if (target / name).is_file():
-                shards.append(target / name)
-                continue
-            report = None if on_progress is None else (lambda done, _t, base=base: on_progress(base + done, total))
-            shards.append(fetch(posixpath.join(posixpath.dirname(src.repo_file), name), report))
+                shard = target / name
+            else:
+                report = None if on_progress is None else (lambda done, _t, b=base: emit_sharded(b + done))
+                shard = fetch(posixpath.join(posixpath.dirname(src.repo_file), name), report, scale_to_expected=True)
+            shards.append(shard)
+            base += shard.stat().st_size
+            emit_sharded(base)
         if cancelled and cancelled():
             raise InterruptedError("download cancelled")
+        if total > 0:
+            emit_sharded(total)
         target.mkdir(exist_ok=True)
         for shard in shards:
             if shard.parent != target:
@@ -178,6 +281,8 @@ def ensure_components(
                 nonlocal last_report
                 if not on_status and not on_progress:
                     return
+                if total > 0:
+                    done = min(done, total)
                 now = time.monotonic()
                 if total > 0 and done >= total or (now - last_report) >= 0.25 or last_report == 0.0:
                     last_report = now
