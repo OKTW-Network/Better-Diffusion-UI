@@ -396,14 +396,14 @@ def _caches(
 
 
 _SDXL_CACHES = [
-    *_caches(teacache=0.1, seacache=0.12, easycache=0.12, speckcast=0.4),
+    *_caches(teacache=0.1, seacache=0.12, easycache=0.12, speckcast=0.15),
     DeepCacheCache(method="deepcache"),
 ]
-_ANIMA_CACHES = _caches(teacache=0.1, seacache=0.2, easycache=0.08, speckcast=0.3)
-_ANIMA_3_8B_CACHES = _caches(teacache=0.4, seacache=0.3, easycache=0.3, speckcast=1.5)
-_MOSS_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.12, easycache=0.12, speckcast=0.2)
-_KREA2_CACHES = _caches(teacache=0.15, seacache=0.2, easycache=0.12, speckcast=0.5)
-_KREA2_TURBO_CACHES = _caches(warmup=3, teacache=0.15, seacache=0.3, easycache=0.12, speckcast=0.8)
+_ANIMA_CACHES = _caches(teacache=0.1, seacache=0.2, easycache=0.08, speckcast=0.12)
+_ANIMA_3_8B_CACHES = _caches(teacache=0.4, seacache=0.3, easycache=0.3, speckcast=0.6)
+_MOSS_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.12, easycache=0.12, speckcast=0.12)
+_KREA2_CACHES = _caches(teacache=0.15, seacache=0.2, easycache=0.12, speckcast=0.15)
+_KREA2_TURBO_CACHES = _caches(warmup=3, teacache=0.15, seacache=0.3, easycache=0.12, speckcast=0.5)
 
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(

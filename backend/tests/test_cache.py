@@ -10,7 +10,17 @@ from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from torch import nn
 
 from better_diffusion_ui import engine, library, models, schemas, settings
-from better_diffusion_ui.pipelines import anima, anima_3_8b, cache, krea2, moss_image, quant, schedulers, sdxl
+from better_diffusion_ui.pipelines import (
+    anima,
+    anima_3_8b,
+    cache,
+    calibration,
+    krea2,
+    moss_image,
+    quant,
+    schedulers,
+    sdxl,
+)
 from tests.test_krea2 import _pipe
 
 
@@ -307,6 +317,13 @@ def test_grid_matches_the_pipelines_packing():
     assert torch.equal(grid.unpack(x), _pipe()._unpack_latents(x, 32, 48).squeeze(2))
     assert torch.equal(grid.pack(grid.unpack(x)), x)
 
+    moss = torch.randn(2, 16, 4, 6)
+    b, c, h, w = moss.shape
+    expected = moss.reshape(b, c // 4, 2, 2, h, w).permute(0, 1, 4, 2, 5, 3).reshape(b, c // 4, 2 * h, 2 * w)
+    patch_grid = cache.Grid()
+    assert torch.equal(patch_grid.unpack(moss), expected)
+    assert torch.equal(patch_grid.pack(patch_grid.unpack(moss)), moss)
+
 
 class _Denoiser(nn.Module):
     """Predicts the clean image it is given; what its block adds is the same at every timestep."""
@@ -440,7 +457,137 @@ def test_speckcast_runs_more_often_when_its_forecasts_miss():
     def runs(jitter):
         return len(_sample(*_flow("Euler"), options, lambda _t: [start + jitter * torch.randn_like(start)])[1])
 
-    assert runs(0.0) < runs(0.05)
+    assert runs(0.0) < runs(0.15)
+
+
+def test_speckcast_damps_inactive_band_jitter_and_avoids_step1_overshoot():
+    sigmas = np.linspace(1.0, 1 / 30, 30)
+    levels = [(1 - s, s) for s in np.minimum(3 * sigmas / (1 + 2 * sigmas), 1 - 1e-6)]
+    cal = cache._IDENTITY._replace(power=(500.0, 30.0, 6.0, 1.0, 0.2, 0.03, 0.01))
+    gate = cache._SpectralForecast(schemas.SpecKCastCache(method="speckcast", warmup=3), levels, cal)
+
+    # Unit-slope ramp in band 0 + alternating jitter in band 6
+    base = torch.zeros(1, 1, 32, 32)
+    dct = cache._DCT.of(base)
+    bands = cache.frequency_bands(dct)
+    b0, b6 = bands == 0, bands == 6
+    clock = np.cumsum(gate.deltas, axis=0) - gate.deltas[0]
+
+    def frame(step: int) -> torch.Tensor:
+        z = torch.zeros(1, 1, 32, 32)
+        z[:, :, b0] = float(clock[step, 0])
+        z[:, :, b6] = 0.02 * (1 if step % 2 else -1)
+        return dct.inverse(z)
+
+    for step in range(2):
+        gate.due(step, base)
+        obs = frame(step)
+        gate.observe(obs, True)
+    # Observed values must be anchored exactly (no stale blending / ghosting even in inactive high-frequency bands)
+    torch.testing.assert_close(gate.mean, dct.forward(obs), rtol=0, atol=1e-5)
+    assert gate.velocity[:, :, b0].mean().item() <= 1.0
+
+    for step in range(2, 6):
+        gate.due(step, base)
+        pred = gate.forecast(True)
+    assert dct.forward(pred)[:, :, b6].abs().max().item() < 0.08
+
+
+def test_speckcast_updates_kappa_only_after_skips_and_keeps_risk_smooth_across_quarters():
+    """Consecutive observations must not pollute kappa, and quarter transitions keep risk_p well-behaved."""
+    levels = [(1 - s, s) for s in np.linspace(0.95, 0.1, 16)]
+    drift = ((1000.0,) * 7, (10.0,) * 7, (1.0,) * 7, (0.1,) * 7)
+    cal = cache._IDENTITY._replace(drift=drift)
+    gate = cache._SpectralForecast(schemas.SpecKCastCache(method="speckcast", warmup=4, threshold=2.0), levels, cal)
+    x = torch.randn(1, 4, 16, 16)
+
+    # Consecutive steps (gap == 1) must not produce innovations or alter kappa, matching calibration
+    for step in range(4):
+        gate.due(step, x)
+        assert gate.innovation is None
+        np.testing.assert_allclose(gate.kappa, 1.0)
+        gate.observe(x + step * 5.0, True)
+        assert gate.innovation is None
+
+    # Cross from quarter 0 (drift=1000) into quarter 1 (drift=10) right after a compute step
+    gate.due(4, x)
+    # With rescaling, risk_p[0] uses quarter 1's scale (10), not quarter 0's carried-over p22 (1000)
+    assert float(gate.risk_p[0].max()) < 10.0 * float(gate.deltas[4].max()) ** 2
+
+    # Crossing from quarter 1 (drift=10) into quarter 2 (drift=1) mid-skip must NOT shrink accumulated risk_p[0]
+    gate.observe(x + 20.0, True)
+    for step in range(5, 8):
+        gate.due(step, x)
+        gate.forecast(True)
+    before_boundary = gate.risk_p[0].copy()
+    gate.due(8, x)
+    assert np.all(gate.risk_p[0] >= before_boundary)
+
+    # Observing after skipped steps (gap > 1) produces an innovation and updates kappa on the next due()
+    gate.observe(x + 40.0, True)
+    assert gate.innovation is not None
+    gate.due(9, x)
+    assert not np.allclose(gate.kappa, 1.0)
+
+
+def test_speckcast_uses_output_on_ode_and_clean_on_stochastic_samplers():
+    """Risk units stay aligned with calibrated drift: clean x0 for SDXL (eps/v) and output v for flow."""
+    for make, expected_clean, scale_mode in (
+        (lambda: _flow("Euler"), False, None),
+        (lambda: _diffusion("Euler"), False, "eps_to_x0"),
+        (lambda: _diffusion("Euler", v_pred=True), True, None),
+        (lambda: _flow("ER SDE"), True, "x0_to_v"),
+        (lambda: _diffusion("Euler a"), True, None),
+    ):
+        scheduler, space = make()
+        assert cache.forecasts_clean(space, scheduler) is expected_clean
+        run = cache._Run(
+            schemas.SpecKCastCache(method="speckcast"),
+            cache.DenoiserCache(_Denoiser(space), _FAKE_SEAM, "test"),
+            None,
+            scheduler,
+            space,
+            None,
+        )
+        run._start()
+        assert isinstance(run.gate, cache._SpectralForecast)
+        a, b = space.levels(float(scheduler.timesteps[-1]))
+        if scale_mode == "eps_to_x0":
+            assert math.isclose(float(run.gate.error_scale[-1]), (b / a) ** 2, rel_tol=1e-6)
+        elif scale_mode == "x0_to_v":
+            assert math.isclose(float(run.gate.error_scale[-1]), (1.0 / b) ** 2, rel_tol=1e-6)
+        else:
+            np.testing.assert_allclose(run.gate.error_scale, 1.0)
+
+    cleans = [torch.randn(1, 4, 8, 12)]
+    options = schemas.SpecKCastCache(method="speckcast", warmup=3, threshold=2.0)
+    for make in (lambda: _flow("ER SDE"), lambda: _diffusion("Euler a")):
+        seen, ran = _sample(*make(), options, lambda _t: cleans)
+        assert 0 < len(ran) < _STEPS
+        for clean in seen:
+            torch.testing.assert_close(clean, cleans[0], rtol=0, atol=2e-2)
+
+
+def test_calibration_drift_scales_sdxl_epsilon_to_x0_risk_units():
+    scheduler, space = _diffusion("Euler")
+    timesteps = scheduler.timesteps.float().tolist()
+    levels = [space.levels(t) for t in timesteps]
+    error_scale = cache.speckcast_error_scale(space, False, levels)
+    assert error_scale is not None
+    # Constant-amplitude alternating output error yields identical raw eps error across steps
+    targets = torch.stack([torch.full((1, 4, 32, 32), 1.0 if i % 2 else -1.0) for i in range(len(levels))])
+
+    def fit(scale):
+        recorder = calibration.Recorder()
+        recorder.trajectories.append(
+            calibration._Trajectory(
+                np.zeros(len(levels) - 1), np.zeros(len(levels) - 1), targets[-1], targets, levels, scale
+            )
+        )
+        return recorder._fit_drift(np.ones(7))
+
+    units = fit(error_scale) / fit(None)
+    assert units[0, 0] > 10.0 * units[-1, 0]
 
 
 @pytest.mark.parametrize("options", _EAGER, ids=lambda o: o.method)

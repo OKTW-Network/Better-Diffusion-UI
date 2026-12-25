@@ -1,7 +1,8 @@
 """Denoiser caches: run the whole denoiser on some steps only and forecast the rest from what those runs produced.
 
 Feature caches keep what the denoiser's blocks add to their input; a skipped step still runs the input and output
-layers on the current latents and timestep. SpecKCast instead forecasts the guided clean image and runs nothing.
+layers on the current latents and timestep. SpecKCast instead forecasts the guided denoiser output (or clean image for
+v-prediction and stochastic samplers) and runs nothing.
 """
 
 from __future__ import annotations
@@ -50,54 +51,54 @@ CALIBRATIONS: dict[str, Calibration] = {
         (0.1274, 0.8072),
         (290.1, 35.07, 8.023, 1.863, 0.4665, 0.2049, 0.1803),
         (
-            (407.3, 582.1, 1894.0, 7157.0, 14370.0, 10200.0, 4548.0),
-            (5.214, 11.66, 43.82, 225.7, 767.8, 672.4, 284.3),
-            (0.5986, 1.352, 2.663, 7.392, 23.95, 30.72, 21.93),
-            (0.2007, 0.3628, 0.4362, 0.6664, 1.428, 2.392, 2.479),
+            (7.106, 43.21, 228.2, 872.4, 1775.0, 1087.0, 410.9),
+            (1.543, 4.903, 17.83, 74.7, 214.9, 174.8, 82.39),
+            (0.4115, 0.8677, 1.687, 4.236, 12.34, 16.55, 13.48),
+            (0.09814, 0.1965, 0.2593, 0.4188, 0.9166, 1.678, 1.87),
         ),
     ),
     "anima": Calibration(
-        (5737000.0, -353700.0, 7541.0, -61.21, 0.1995),
-        (0.002957, 0.0277),
-        (553.5, 18.0, 3.404, 0.7819, 0.1503, 0.02843, 0.01176),
+        (5772000.0, -355600.0, 7575.0, -61.25, 0.2007),
+        (0.002956, 0.0277),
+        (540.7, 18.68, 3.562, 0.7595, 0.1807, 0.0349, 0.01259),
         (
-            (41.75, 1120.0, 4480.0, 12580.0, 64750.0, 763700.0, 3036000.0),
-            (1.144, 19.47, 157.0, 1139.0, 6526.0, 43080.0, 176100.0),
-            (1.691, 1.207, 5.071, 31.15, 245.3, 2114.0, 7951.0),
-            (1.938, 0.2558, 0.2485, 0.4859, 2.277, 18.66, 63.46),
+            (3.919, 258.5, 1170.0, 6792.0, 12580.0, 46550.0, 182400.0),
+            (1.885, 20.97, 160.8, 941.5, 2737.0, 10840.0, 35860.0),
+            (2.952, 2.403, 8.338, 46.32, 202.3, 1021.0, 3229.0),
+            (16.29, 2.241, 1.917, 3.041, 8.037, 39.51, 119.6),
         ),
     ),
     "anima_3_8b": Calibration(
-        (11950000.0, -1103000.0, 30850.0, -321.0, 1.161),
+        (23200000.0, -1572000.0, 36770.0, -340.2, 1.121),
         (0.002009, 0.0198),
-        (445.4, 36.55, 5.529, 1.142, 0.1974, 0.034, 0.01154),
+        (577.8, 38.08, 6.244, 1.203, 0.1951, 0.03145, 0.01007),
         (
-            (291.2, 1621.0, 13900.0, 45370.0, 1066000.0, 47070000.0, 472600000.0),
-            (20.29, 185.2, 2465.0, 15300.0, 107300.0, 1282000.0, 11810000.0),
-            (5.613, 4.974, 23.0, 171.7, 2167.0, 23010.0, 126700.0),
-            (3.186, 0.5289, 0.2975, 0.4212, 2.086, 27.03, 178.9),
+            (116.4, 957.4, 11090.0, 73220.0, 495600.0, 3346000.0, 16340000.0),
+            (15.67, 151.0, 1542.0, 9627.0, 70590.0, 461300.0, 1575000.0),
+            (8.32, 6.782, 21.44, 128.8, 1056.0, 7737.0, 33050.0),
+            (651.9, 36.34, 13.05, 8.792, 12.28, 59.77, 257.4),
         ),
     ),
     "moss_image": Calibration(
-        (-320.5, 178.6, -30.76, 3.157, 0.02055),
+        (-212.1, 120.7, -20.58, 2.511, 0.02009),
         (0.01775, 0.3015),
-        (170.4, 54.08, 11.75, 4.154, 1.531, 0.5686, 0.3117),
+        (444.2, 41.81, 14.29, 4.446, 1.316, 0.3609, 0.1617),
         (
-            (60.28, 333.9, 2801.0, 7726.0, 14770.0, 33710.0, 75870.0),
-            (6.428, 15.31, 133.5, 702.1, 2725.0, 7894.0, 10370.0),
-            (6.512, 5.121, 12.1, 34.97, 130.0, 504.3, 996.6),
-            (4.94, 1.88, 1.321, 1.551, 2.897, 8.079, 16.8),
+            (16.14, 362.3, 1013.0, 2723.0, 7401.0, 16920.0, 37600.0),
+            (9.653, 44.82, 133.3, 467.5, 1559.0, 4491.0, 7695.0),
+            (17.15, 14.41, 21.82, 53.4, 174.2, 572.6, 1129.0),
+            (67.42, 11.99, 8.109, 7.779, 11.97, 31.24, 70.45),
         ),
     ),
     "krea2": Calibration(
-        (0.8035, -3.22, 4.561, -2.654, 0.6093),
+        (0.9289, -3.717, 5.268, -3.082, 0.6953),
         (0.5117, 1.467),
-        (482.2, 29.04, 6.535, 1.173, 0.2279, 0.04011, 0.01451),
+        (517.0, 26.63, 6.144, 1.095, 0.2129, 0.03528, 0.01132),
         (
-            (121.6, 1211.0, 5766.0, 27810.0, 58230.0, 387500.0, 1365000.0),
-            (3.437, 22.68, 137.4, 1281.0, 5934.0, 29910.0, 104000.0),
-            (4.13, 2.449, 4.69, 25.56, 209.7, 1782.0, 4903.0),
-            (6.872, 1.187, 0.7886, 1.15, 3.716, 24.83, 70.73),
+            (11.16, 212.8, 1313.0, 4647.0, 14650.0, 58290.0, 163800.0),
+            (2.975, 18.07, 90.98, 637.0, 2910.0, 12060.0, 35260.0),
+            (6.96, 5.462, 9.257, 42.61, 251.6, 1469.0, 3961.0),
+            (33.17, 7.215, 4.993, 5.751, 13.62, 68.12, 195.7),
         ),
     ),
 }
@@ -318,6 +319,9 @@ class _DCT:
 # --- SpecKCast (arXiv 2610.26837)
 
 _BAND_EDGES = (1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2)
+# Observation noise and initial velocity variance (normalized by q) for the mean Kalman filter.
+_OBS_NOISE = 1e-4
+_INIT_VEL_VAR = 1.0
 
 
 def frequency_bands(dct: _DCT) -> torch.Tensor:
@@ -326,19 +330,52 @@ def frequency_bands(dct: _DCT) -> torch.Tensor:
     return torch.bucketize(radius, torch.tensor(_BAND_EDGES, device=radius.device), right=True)
 
 
-class _SpectralForecast(_Gate):
-    """Kalman forecast of the clean image's DCT coefficients, each band on the clock of its own emergence from noise.
+def _is_stochastic(scheduler: Any) -> bool:
+    """True for SDE / ancestral samplers whose added noise makes raw denoiser outputs jump between steps."""
+    config = getattr(scheduler, "config", None)
+    if getattr(config, "algorithm_type", "") == "sde-dpmsolver++":
+        return True
+    return any(tag in type(scheduler).__name__ for tag in ("Ancestral", "SDE", "DDPM", "LCM", "TCD", "SASolver"))
 
-    Written from the paper, with these differences: runs are taken as noise free, so the process noise cancels out of
-    the gain; the bands' relative errors weigh by their power in the risk, whose root is compared to the threshold; and
-    it forecasts the clean image, which unlike the output stays put under every prediction type.
+
+def forecasts_clean(space: Space, scheduler: Any) -> bool:
+    """Whether SpecKCast should forecast x0 instead of the raw guided output.
+
+    ODE flow-matching and epsilon models forecast the guided output directly as in the paper; v-prediction rotates with
+    (alpha, sigma) and stochastic samplers inject fresh noise every step, so both forecast the clean image instead.
+    """
+    return space.prediction == "v_prediction" or _is_stochastic(scheduler)
+
+
+def speckcast_error_scale(
+    space: Space, forecast_clean: bool, levels: Sequence[tuple[float, float]]
+) -> np.ndarray | None:
+    """Scale squared forecast error into the risk units used by drift (clean x0 for SDXL, output v for flow)."""
+    if space.prediction == "epsilon" and not forecast_clean:
+        return np.array([(max(b, 1e-6) / max(a, 1e-6)) ** 2 for a, b in levels])
+    if space.prediction == "flow" and forecast_clean:
+        return np.array([(1.0 / max(b, 1e-6)) ** 2 for _, b in levels])
+    return None
+
+
+class _SpectralForecast(_Gate):
+    """Kalman forecast of the denoiser output's DCT coefficients, each band on its own noise-emergence clock.
+
+    Follows arXiv 2610.26837: each band tracks value and damped velocity in warped log-SNR time with observation noise
+    and online-adapted process intensity, while a decoupled sidecar covariance estimates per-band relative error risk.
+    Without LPIPS perturbation weights, bands are weighed by their calibrated signal share and compared as root-risk.
     """
 
     def __init__(
-        self, options: schemas.SpecKCastCache, levels: list[tuple[float, float]], calibration: Calibration
+        self,
+        options: schemas.SpecKCastCache,
+        levels: list[tuple[float, float]],
+        calibration: Calibration,
+        error_scale: np.ndarray | None = None,
     ) -> None:
         super().__init__()
         self.options, self.power, self.drift = options, np.asarray(calibration.power), np.asarray(calibration.drift)
+        self.error_scale = np.ones(len(levels)) if error_scale is None else error_scale
         log_snr = np.array([2 * math.log(max(a, 1e-6) / max(b, 1e-6)) for a, b in levels])
         gain = 1 / (1 + np.exp(-(log_snr[:, None] + np.log(self.power)) / options.temperature))
         clock = 2 * (gain - gain[0]) / np.maximum(gain[-1] - gain[0], 1e-9) - 1
@@ -348,6 +385,7 @@ class _SpectralForecast(_Gate):
         self.kappa = np.ones(len(self.power))  # how far the recent errors were from risk_p
         self.innovation: tuple[torch.Tensor, np.ndarray] | None = None
         self.step = 0
+        self.window = 0
         self.mean: torch.Tensor | None = None
         self.velocity: torch.Tensor | None = None
 
@@ -368,13 +406,20 @@ class _SpectralForecast(_Gate):
         if self.innovation is not None:
             errors, expected = self.innovation
             # moved before the cast: Arc A-Series GPUs have no float64
-            ratio = errors.cpu().double().numpy() / self.power / expected
+            ratio = errors.cpu().double().numpy() / self.power / np.maximum(expected, 1e-12)
             self.kappa = np.clip(0.8 * self.kappa + 0.2 * ratio, 0.1, 10)
             self.innovation = None
         self.step = step
         delta = self.deltas[step]
-        self.p = self._advance(self.p, delta, np.exp(-delta / self.options.tau))
-        self.risk_p = self._advance(self.risk_p, delta, 0.9, self.drift[step * len(self.drift) // len(self.deltas)])
+        window = step * len(self.drift) // len(self.deltas)
+        if window != self.window:
+            # cap carried-over velocity variance into quieter quarters while preserving accumulated risk_p[0]
+            scale = np.minimum(self.drift[window] / np.maximum(self.drift[self.window], 1e-12), 1.0)
+            self.risk_p[1] *= np.sqrt(scale)
+            self.risk_p[2] *= scale
+            self.window = window
+        self.p = self._advance(self.p, delta, np.exp(-delta / self.options.tau), self.kappa)
+        self.risk_p = self._advance(self.risk_p, delta, 0.9, self.drift[window])
         if self.mean is None:
             return True
         progress = step / max(len(self.deltas) - 1, 1)
@@ -389,34 +434,53 @@ class _SpectralForecast(_Gate):
         self.velocity = self.velocity * rho_map
 
     def forecast(self, advanced: bool) -> torch.Tensor:
-        """The clean image at this step; `advanced` is False when a sampler evaluates the same step again."""
+        """The target tensor at this step; `advanced` is False when a sampler evaluates the same step again."""
         if advanced:
             self._advance_mean()
         return self.dct.inverse(self.mean)
 
-    def observe(self, clean: torch.Tensor, advanced: bool) -> None:
-        self.dct = _DCT.of(clean)
-        z = self.dct.forward(clean)
+    def observe(self, target: torch.Tensor, advanced: bool) -> None:
+        self.dct = _DCT.of(target)
+        z = self.dct.forward(target)
         if self.mean is None:
             self.bands = frequency_bands(self.dct)
             counts = torch.bincount(self.bands.flatten(), minlength=len(self.power)).cpu().double().numpy()
             self.share = counts * self.power / (counts @ self.power)
             self.mean, self.velocity = z, torch.zeros_like(z)
-        elif advanced:
+            self.p[:] = 0
+            self.p[2] = _INIT_VEL_VAR
+            self.risk_p[:] = 0
+            self.last = self.step
+            return
+        if advanced:
             self._advance_mean()
             error = z - self.mean
-            (gain,) = self._maps(self.p[1] / self.p[0])
-            self.velocity = self.velocity + gain * error
+            # anchor value to the exact denoiser output so stale early predictions cannot ghost into skips;
+            # regularize only the velocity gain so tiny early high-frequency deltas do not amplify jitter
+            k1 = self.p[1] / (self.p[0] + _OBS_NOISE)
+            (k1_map,) = self._maps(k1)
+            self.velocity = self.velocity + k1_map * error
             self.mean = z
-            power = error.square().mean(tuple(range(error.ndim - 2)))
-            sums = torch.zeros(len(self.power), device=z.device).index_add_(0, self.bands.flatten(), power.flatten())
-            counts = torch.zeros_like(sums).index_add_(0, self.bands.flatten(), torch.ones_like(power).flatten())
-            self.innovation = sums / counts.clamp(min=1), self.risk_p[0].copy()
+            self.p[2] = np.maximum(self.p[2] - k1 * self.p[1], 0.0)
+            self.p[:2] = 0
+            # only adapt kappa after a skipped step, matching calibration (also skips step 1 since last == 0)
+            if self.step - self.last > 1:
+                power = error.square().mean(tuple(range(error.ndim - 2)))
+                sums = torch.zeros(len(self.power), device=z.device).index_add_(
+                    0, self.bands.flatten(), power.flatten()
+                )
+                counts = torch.zeros_like(sums).index_add_(0, self.bands.flatten(), torch.ones_like(power).flatten())
+                self.innovation = (
+                    sums / counts.clamp(min=1) * float(self.error_scale[self.step]),
+                    self.risk_p[0].copy(),
+                )
+            self.risk_p[2] -= np.divide(
+                self.risk_p[1] ** 2, self.risk_p[0], out=np.zeros_like(self.risk_p[0]), where=self.risk_p[0] > 0
+            )
+            self.risk_p[:2] = 0
+            self.last = self.step
         else:
             self.mean = z
-        for p in (self.p, self.risk_p):
-            p[2] -= np.divide(p[1] ** 2, p[0], out=np.zeros_like(p[0]), where=p[0] > 0)
-            p[:2] = 0
 
     def _maps(self, *rows: np.ndarray) -> torch.Tensor:
         """Per-band values as one map over the coefficients each."""
@@ -505,16 +569,19 @@ class Space:
 
 
 class Grid(NamedTuple):
-    """Latents packed into tokens, as (B, height * width, 4 * C)."""
+    """Latents patchified 2x2 into channels: 3D tokens (B, height * width, 4 * C) or 4D (B, 4 * C, H, W)."""
 
-    height: int
-    width: int
+    height: int = 0
+    width: int = 0
 
     def unpack(self, x: torch.Tensor) -> torch.Tensor:
-        return F.pixel_shuffle(x.transpose(1, 2).unflatten(2, (self.height, self.width)), 2)
+        if x.ndim == 3:
+            x = x.transpose(1, 2).unflatten(2, (self.height, self.width))
+        return F.pixel_shuffle(x, 2)
 
     def pack(self, x: torch.Tensor) -> torch.Tensor:
-        return F.pixel_unshuffle(x, 2).flatten(2).transpose(1, 2)
+        x = F.pixel_unshuffle(x, 2)
+        return x.flatten(2).transpose(1, 2) if self.height else x
 
 
 class _Run:
@@ -525,6 +592,7 @@ class _Run:
     ) -> None:
         self.options, self.cache, self.tap = options, cache, tap
         self.scheduler, self.space, self.grid = scheduler, space, grid
+        self.forecast_clean = forecasts_clean(space, scheduler)
         self.whole = cache.denoiser._compiled_call_impl or cache.denoiser._call_impl
         self.steps: list[int] = []  # of each scheduler.step call; samplers may evaluate a timestep twice
         self.calls = 0  # scheduler.step calls so far
@@ -567,7 +635,8 @@ class _Run:
             case "easycache":
                 self.gate = _OutputChange(o.threshold)
             case "speckcast":
-                self.gate = _SpectralForecast(o, levels, calibration)
+                error_scale = speckcast_error_scale(self.space, self.forecast_clean, levels)
+                self.gate = _SpectralForecast(o, levels, calibration, error_scale)
             case "deepcache":
                 self.gate = _Interval(o.interval)
 
@@ -618,14 +687,19 @@ class _Run:
     def guided(self, out: torch.Tensor, t: Any, sample: torch.Tensor) -> torch.Tensor:
         """The output scheduler.step should get in place of `out`."""
         if isinstance(self.gate, _SpectralForecast):
-            timestep = self.timesteps[self.calls]
-            x = self.space.scale(sample, t)
             unpack, pack = (self.grid.unpack, self.grid.pack) if self.grid else (lambda v: v, lambda v: v)
-            if self.skipping:
-                clean = pack(self.gate.forecast(self.advanced))
-                out = self.space.output(clean, x, timestep).to(out.dtype)
+            if self.forecast_clean:
+                timestep = self.timesteps[self.calls]
+                x = self.space.scale(sample, t)
+                if self.skipping:
+                    clean = pack(self.gate.forecast(self.advanced))
+                    out = self.space.output(clean, x, timestep).to(out.dtype)
+                else:
+                    self.gate.observe(unpack(self.space.clean(out, x, timestep)), self.advanced)
+            elif self.skipping:
+                out = pack(self.gate.forecast(self.advanced)).to(out.dtype)
             else:
-                self.gate.observe(unpack(self.space.clean(out, x, timestep)), self.advanced)
+                self.gate.observe(unpack(out.float()), self.advanced)
         elif not self.skipping and self.advanced:
             self.gate.output(out)
         if not self.skipping and self.advanced:

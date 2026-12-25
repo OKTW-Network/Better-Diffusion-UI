@@ -139,7 +139,7 @@ class MOSSImageRunner:
                     on_total_steps=on_total_steps,
                     on_latents=on_latents,
                 ),
-                cache.attach(self.denoiser_cache, p.cache, self.pipe.scheduler),
+                cache.attach(self.denoiser_cache, p.cache, self.pipe.scheduler, grid=cache.Grid()),
             ):
                 images = self.pipe(
                     prompt=p.prompt,
