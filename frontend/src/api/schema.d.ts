@@ -1705,7 +1705,7 @@ export interface components {
             /**
              * Blend
              * @description Weight of the spectral forecast; the rest is linear
-             * @default 1
+             * @default 0.5
              */
             blend: number;
         };

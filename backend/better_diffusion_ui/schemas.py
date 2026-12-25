@@ -147,7 +147,7 @@ class SpectrumCache(_Cache):
     flex: float = Field(0.75, ge=0, le=5, description="How much the interval grows after each whole run")
     degree: int = Field(4, ge=1, le=6, description="Highest Chebyshev polynomial degree")
     ridge: float = Field(0.1, ge=0.001, le=10, description="Ridge regularization of the fit")
-    blend: float = Field(1, ge=0, le=1, description="Weight of the spectral forecast; the rest is linear")
+    blend: float = Field(0.5, ge=0, le=1, description="Weight of the spectral forecast; the rest is linear")
 
 
 class TeaCache(_Cache):

@@ -137,12 +137,15 @@ def hermite_weights(steps: Sequence[int], target: int, order: int, sigma: float)
 def spectral_weights(steps: Sequence[int], target: int, total: int, degree: int, ridge: float) -> np.ndarray:
     """Spectrum's ridge fit of Chebyshev polynomials over the run.
 
-    Adapted from hanjq17/Spectrum (MIT, see THIRD_PARTY_NOTICES.md), whose penalty also shrinks the constant term and
-    with it every forecast.
+    Adapted from hanjq17/Spectrum (MIT, see THIRD_PARTY_NOTICES.md), whose uniform penalty also shrinks T0 and T1 and
+    pulls forecasts backward toward the window mean. Both stay unpenalized, while k >= 2 scale by (k - 1)^4 to damp
+    edge oscillation.
     """
+    if len(steps) < 2:
+        return np.ones(len(steps))
     basis = lambda s: chebyshev.chebvander(2 * np.asarray(s, dtype=float) / max(total - 1, 1) - 1, degree)
     x = basis(steps)
-    penalty = np.diag([0.0] + [ridge] * degree)
+    penalty = np.diag([0.0, 0.0] + [ridge * (k - 1) ** 4 for k in range(2, degree + 1)])
     return basis([target])[0] @ np.linalg.solve(x.T @ x + penalty, x.T)
 
 

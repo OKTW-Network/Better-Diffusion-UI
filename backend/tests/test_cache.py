@@ -50,6 +50,12 @@ def test_forecast_weights_reproduce_the_curves_they_model():
     weights = cache.spectral_weights(kept, 12, total=14, degree=4, ridge=1e-9)
     assert math.isclose(weights @ quartic(kept), quartic(12), rel_tol=1e-5)
 
+    # unpenalized T0 and T1 preserve linear trends even on a left-skewed window with default ridge
+    skewed = [3, 4, 5, 7, 9, 12, 16, 21]
+    assert math.isclose(cache.spectral_weights(skewed, 25, total=30, degree=4, ridge=0.1) @ line(skewed), line(25))
+    assert cache.spectral_weights([3], 5, total=14, degree=4, ridge=0.1).tolist() == [1.0]
+    assert math.isclose(cache.spectral_weights([1, 4], 6, total=14, degree=1, ridge=0.1) @ line([1, 4]), line(6))
+
 
 def _krea2(_monkeypatch):
     dit = _pipe().transformer
