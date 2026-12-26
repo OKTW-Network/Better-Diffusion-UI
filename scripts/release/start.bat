@@ -27,6 +27,42 @@ set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 
 :launch
+rem Intel's triton-xpu needs MSVC (cl.exe, INCLUDE, LIB) on Windows and does not locate it automatically
+if not exist "%APP%\backend\.venv\Lib\site-packages\triton\backends\intel\driver.py" goto :launch_server
+if defined VCINSTALLDIR if defined INCLUDE if defined LIB goto :vcvars_existing
+
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" set "VSWHERE=%ProgramFiles%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" goto :vcvars_missing
+
+set "VS_INSTALL="
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+if not defined VS_INSTALL goto :vcvars_missing
+
+set "VCVARS=%VS_INSTALL%\VC\Auxiliary\Build\vcvars64.bat"
+if not exist "%VCVARS%" goto :vcvars_missing
+
+echo Loading Visual Studio x64 environment: %VCVARS%
+call "%VCVARS%" >nul
+if errorlevel 1 goto :vcvars_failed
+if defined VCToolsVersion echo   MSVC: %VCToolsVersion%
+if defined WindowsSDKVersion echo   Windows SDK: %WindowsSDKVersion:\=%
+goto :launch_server
+
+:vcvars_existing
+echo Using existing Visual Studio x64 environment: %VCINSTALLDIR%
+if defined VCToolsVersion echo   MSVC: %VCToolsVersion%
+if defined WindowsSDKVersion echo   Windows SDK: %WindowsSDKVersion:\=%
+goto :launch_server
+
+:vcvars_failed
+echo Warning: vcvars64.bat exited with error %ERRORLEVEL%; torch.compile may be unavailable.
+goto :launch_server
+
+:vcvars_missing
+echo Warning: Visual Studio x64 C++ Build Tools (vcvars64.bat) not found; torch.compile may be unavailable.
+
+:launch_server
 "%UV%" run --no-sync --project "%APP%\backend" better-diffusion-ui %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :start_failed
