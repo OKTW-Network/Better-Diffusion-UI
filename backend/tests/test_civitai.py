@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from safetensors.numpy import save_file
 
-from better_diffusion_ui import auth, civitai, civitai_downloads, library, models, server
+from better_diffusion_ui import auth, civitai, civitai_downloads, jobs, library, models, server
 
 
 @pytest.fixture
@@ -119,6 +119,69 @@ def test_sha256_is_cached_until_the_file_changes(model_root):
     assert library.sha256(target) == "CACHED"
     target.write_bytes(b"two!")
     assert library.sha256(target) == hashlib.sha256(b"two!").hexdigest().upper()
+
+
+def test_loading_hashes_each_single_file_model_once(model_root, monkeypatch, caplog):
+    files = {
+        "sdxl/checkpoint": ["m-00001-of-00002.safetensors", "m-00002-of-00002.safetensors"],
+        "sdxl/vae": ["same.safetensors"],
+        "sdxl/lora": ["same.safetensors"],
+    }
+    for folder, names in files.items():
+        (model_root / folder).mkdir(parents=True)
+        for name in names:
+            (model_root / folder / name).write_bytes(b"x")
+    params = models.GenerateParams(
+        components={"checkpoint": "m-00001-of-00002.safetensors", "vae": "same.safetensors"},
+        loras=[{"file": "same.safetensors"}],
+        prompt="cat",
+    )
+    vae, lora = (model_root / folder / "same.safetensors" for folder in ("sdxl/vae", "sdxl/lora"))
+    assert library.unhashed(params) == {vae: vae, lora: lora} and library.hashes(params) == {}
+
+    reporter = jobs._JobReporter(jobs.Job(id="x", params=params))
+    library.update_meta(vae, notes="mine")
+    for target, digest in ((vae, "V"), (lora, "L")):
+        reporter.model_hash(target, digest, target.stat().st_size, target.stat().st_mtime_ns)
+    assert library.read_meta(vae).notes == "mine"
+    assert library.unhashed(params) == {} and library.hashes(params) == {"vae": "V", "lora:same": "L"}
+
+    vae.write_bytes(b"replaced")
+    lora.unlink()
+    assert library.hashes(params) == {}  # an image is saved without them
+    assert vae in library.unhashed(params)
+
+    def read_only(*_args, **_kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(library, "update_meta", read_only)
+    reporter.model_hash(vae, "V", 8, 1)
+    assert "Access is denied" in caplog.text
+
+
+def test_saving_a_hash_never_loses_a_sidecar_it_cannot_read(model_root, monkeypatch, caplog):
+    (model_root / "sdxl/lora").mkdir(parents=True)
+    target = model_root / "sdxl/lora/a.safetensors"
+    sidecar = library.sidecar_path(target)
+    reporter = jobs._JobReporter(jobs.Job(id="x", params=models.GenerateParams(prompt="cat")))
+
+    for broken in ('{"notes": "mine",}', '{"notes": "mine", "preferred_weight": 5}'):
+        sidecar.write_text(broken, encoding="utf-8")
+        reporter.model_hash(target, "A", 1, 1)
+        assert sidecar.with_name("a.bdui.json.bak").read_text(encoding="utf-8") == broken
+        assert library.read_meta(target).sha256 == "A"
+    assert "a.bdui.json.bak" in caplog.text
+
+    sidecar.write_text('{"notes": "mine"}', encoding="utf-8")
+
+    def locked(_path):
+        raise PermissionError(13, "in use by another process")
+
+    with monkeypatch.context() as m:
+        m.setattr(library.Path, "read_bytes", locked)
+        reporter.model_hash(target, "B", 1, 1)
+    assert library.read_meta(target) == library.ModelMeta(notes="mine")
+    assert "in use by another process" in caplog.text
 
 
 def test_cover_replaces_existing_preview_and_header_tags(model_root):

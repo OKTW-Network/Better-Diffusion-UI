@@ -1,6 +1,7 @@
 """Image storage: parameters live in PNG metadata (A1111-compatible `parameters` + our `better_diffusion_ui` JSON)."""
 
 import io
+import json
 import os
 import re
 import secrets
@@ -55,20 +56,29 @@ def path_of(image_id: str) -> Path | None:
     return Path(path)
 
 
-def a1111_parameters(m: ImageMeta) -> str:
+def a1111_parameters(m: ImageMeta, hashes: dict[str, str] | None = None) -> str:
+    """`hashes` are the models' SHA-256 from library.hashes, written in the usual 10-digit short form."""
+    short = {key: digest[:10].lower() for key, digest in (hashes or {}).items()}
     lines = [m.prompt + "".join(f" <lora:{Path(lora.file).stem}:{lora.weight}>" for lora in m.loras)]
     if m.negative_prompt:
         lines.append(f"Negative prompt: {m.negative_prompt}")
     summary = f"Steps: {m.steps}, Sampler: {m.sampler}, "
     if m.scheduler:
         summary += f"Schedule type: {m.scheduler}, "
-    summary += f"CFG scale: {m.cfg}, Seed: {m.seed}, Size: {m.width}x{m.height}, Model: {m.model}"
+    summary += f"CFG scale: {m.cfg}, Seed: {m.seed}, Size: {m.width}x{m.height}"
+    if model_hash := short.get("checkpoint") or short.get("diffusion_model"):
+        summary += f", Model hash: {model_hash}"
+    # some parsers split "Model: sdxl: name" at the second colon and lose the model
+    summary += f", Model: {m.model.removeprefix(f'{m.architecture}: ')}"
     if m.shift is not None:
         summary += f", Shift: {m.shift}"
     if m.clip_skip is not None:
         summary += f", Clip skip: {m.clip_skip}"
     if vae := m.components.get("vae"):
         summary += f", VAE: {vae}"
+    names = [Path(lora.file).stem for lora in m.loras]
+    if lora_hashes := ", ".join(f"{name}: {short[f'lora:{name}']}" for name in names if f"lora:{name}" in short):
+        summary += f", Lora hashes: {json.dumps(lora_hashes, ensure_ascii=False)}"
     if (m.batch_size or 1) > 1:
         summary += f", Batch size: {m.batch_size}"
     if (m.batch_count or 1) > 1:
@@ -83,7 +93,7 @@ def a1111_parameters(m: ImageMeta) -> str:
     return "\n".join(lines)
 
 
-def save(image: Image.Image, fields: dict) -> ImageMeta:
+def save(image: Image.Image, fields: dict, hashes: dict[str, str] | None = None) -> ImageMeta:
     now = datetime.now()
     stamp = f"{now:%Y%m%d-%H%M%S}"
     while True:
@@ -100,7 +110,7 @@ def save(image: Image.Image, fields: dict) -> ImageMeta:
 
     info = PngInfo()
     # Pillow switches to iTXt automatically for non-Latin-1 text (e.g. Chinese prompts)
-    info.add_text("parameters", a1111_parameters(meta))
+    info.add_text("parameters", a1111_parameters(meta, hashes))
     info.add_text("better_diffusion_ui", meta.model_dump_json())
 
     tmp = path.with_suffix(".tmp")

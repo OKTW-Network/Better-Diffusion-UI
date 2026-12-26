@@ -267,6 +267,8 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
         r.progress,
         cancelled=r.cancelled,
         labels=slot_labels,
+        unhashed=library.unhashed(p),
+        on_hash=r.model_hash,
         name=arch.label,
         offload=offload,
         compile=compile_mode,

@@ -42,7 +42,7 @@ def _reporter(**overrides) -> SimpleNamespace:
     def noop(*_a, **_k) -> None:
         pass
 
-    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "previews"), noop)
+    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "previews", "model_hash"), noop)
     return SimpleNamespace(**(methods | {"cancelled": lambda: False} | overrides))
 
 

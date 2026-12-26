@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import logging
 import os
 import shutil
 import threading
@@ -14,6 +15,8 @@ from pydantic import BaseModel, Field
 from safetensors import SafetensorError, safe_open
 
 from . import architectures, models, schemas
+
+log = logging.getLogger(__name__)
 
 SIDECAR_SUFFIX = ".bdui.json"
 # .preview.<ext> is the common cover-image sidecar convention, so existing covers next to weights show up as-is
@@ -116,8 +119,19 @@ def write_meta(target: Path, meta: ModelMeta) -> ModelMeta:
 
 
 def update_meta(target: Path, **changes) -> ModelMeta:
+    """Change some fields of the sidecar. One with invalid contents is kept as .bak; one that cannot be read raises."""
+    path = sidecar_path(target)
     with _lock:
-        return write_meta(target, read_meta(target).model_copy(update=changes))
+        try:
+            meta = ModelMeta.model_validate_json(path.read_bytes())
+        except FileNotFoundError:
+            meta = ModelMeta()
+        except ValueError as e:
+            backup = path.with_name(path.name + ".bak")
+            os.replace(path, backup)
+            log.warning("%s is invalid; moved it to %s and started a new one: %s", path, backup.name, e)
+            meta = ModelMeta()
+        return write_meta(target, meta.model_copy(update=changes))
 
 
 def entry(folder: str, target: Path, weights: Path | None = None) -> ModelEntry:
@@ -139,15 +153,46 @@ def list_entries() -> list[ModelEntry]:
     ]
 
 
+def used_by(p: models.GenerateParams) -> dict[str, Path]:
+    """The models `p` selects, by slot key or "lora:<name>"."""
+    arch = architectures.ARCHITECTURES[p.architecture]
+    used = {s.key: models.model_path(s.folder, p.components[s.key]) for s in arch.slots if s.key in p.components}
+    return used | {f"lora:{Path(lora.file).stem}": models.model_path(arch.lora_folder, lora.file) for lora in p.loras}
+
+
+def cached_sha256(target: Path) -> str | None:
+    """SHA-256 from the sidecar; None if there is none, or the file changed since or cannot be read."""
+    meta = read_meta(target)
+    try:
+        st = models.follow(target).stat()
+    except OSError:
+        return None
+    return meta.sha256 if (meta.hashed_size, meta.hashed_mtime_ns) == (st.st_size, st.st_mtime_ns) else None
+
+
+def _is_single_file(weights: Path) -> bool:
+    return not weights.is_dir() and len(models.shard_paths(weights)) == 1
+
+
+def unhashed(p: models.GenerateParams) -> dict[Path, Path]:
+    """{weight file: model} of the single-file models `p` selects that have no cached SHA-256."""
+    files = {models.follow(target): target for target in used_by(p).values() if cached_sha256(target) is None}
+    return {weights: target for weights, target in files.items() if _is_single_file(weights)}
+
+
+def hashes(p: models.GenerateParams) -> dict[str, str]:
+    """Cached SHA-256 of the models `p` selects, keyed like `used_by`."""
+    return {key: digest for key, target in used_by(p).items() if (digest := cached_sha256(target))}
+
+
 def sha256(target: Path) -> str | None:
     """SHA-256 of a single-file model (cached in the sidecar); None for shard sets, which Civitai never hosts."""
     weights = models.follow(target)
-    if weights.is_dir() or len(models.shard_paths(weights)) > 1:
+    if not _is_single_file(weights):
         return None
+    if digest := cached_sha256(target):
+        return digest
     st = weights.stat()
-    meta = read_meta(target)
-    if meta.sha256 and meta.hashed_size == st.st_size and meta.hashed_mtime_ns == st.st_mtime_ns:
-        return meta.sha256
     with weights.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest().upper()
     update_meta(target, sha256=digest, hashed_size=st.st_size, hashed_mtime_ns=st.st_mtime_ns)

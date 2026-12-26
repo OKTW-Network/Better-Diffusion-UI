@@ -37,7 +37,7 @@ def test_save_roundtrip(tmp_path, monkeypatch):
     assert params == (
         "太空衣貓咪, a cat\nNegative prompt: blurry\n"
         "Steps: 4, Sampler: EulerAncestralDiscreteScheduler, CFG scale: 0.0, Seed: 42, "
-        "Size: 64x64, Model: sdxl: sdxl-turbo.safetensors, VAE: sdxl-vae.safetensors"
+        "Size: 64x64, Model: sdxl-turbo.safetensors, VAE: sdxl-vae.safetensors"
     )
 
 
@@ -71,6 +71,20 @@ def test_a1111_parameters_sampling_options():
 
     batched = meta.model_copy(update={"batch_size": 2, "batch_count": 3, "batch_pos": 4})
     assert store.a1111_parameters(batched).endswith(", Batch size: 2, Batch count: 3, Batch pos: 4")
+
+
+def test_a1111_parameters_name_models_by_hash():
+    loras = [{"file": f"{name}.safetensors", "weight": 0.5} for name in ("a, b", "no hash", "c")]
+    meta = store.ImageMeta(id="x", created_at="", **FIELDS | {"loras": loras})
+    digests = {
+        "checkpoint": "31E35C80FC48",
+        "vae": "AAAAAAAAAAAA",
+        "lora:a, b": "FFDB3743C1C8",
+        "lora:c": "0123456789AB",
+    }
+    params = store.a1111_parameters(meta, digests)
+    assert ", Model hash: 31e35c80fc, Model: sdxl-turbo.safetensors, " in params
+    assert params.endswith(', Lora hashes: "a, b: ffdb3743c1, c: 0123456789"')
 
 
 def test_cache_is_written_only_when_on(tmp_path, monkeypatch):

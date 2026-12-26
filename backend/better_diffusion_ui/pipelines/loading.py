@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Generator, Iterable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import torch
 import torch.nn.functional as F
@@ -57,6 +58,9 @@ def _merge_metadata(dst: dict[str, str], src: dict[str, str] | None) -> None:
             dst[key] = val
 
 
+OnHash = Callable[[Path, str, int, int], None]  # (model, SHA-256, file size, file mtime in ns)
+
+
 class _LoadReport:
     """Progress of load_weights over every weight file of a model, with the work around the reads as phases."""
 
@@ -68,12 +72,17 @@ class _LoadReport:
         args: dict[str, str | int],
         cancelled: Callable[[], bool],
         labels: dict[Path, str] | None = None,
+        unhashed: dict[Path, Path] | None = None,
+        on_hash: OnHash | None = None,
     ) -> None:
         self.on_status = on_status
         self.on_progress = on_progress or (lambda _: None)
         self.args = args
         self.cancelled = cancelled
         self.labels = dict(labels) if labels else {}
+        self.unhashed = unhashed or {}
+        self.on_hash = on_hash or (lambda *_: None)
+        self.hasher: _FileHash | None = None
         self.total = sum(shard.stat().st_size for path in paths for shard in models.shard_paths(path))
         self.done = self.percent = 0
 
@@ -98,10 +107,15 @@ def report_load(
     on_progress: Callable[[float | None], None] | None,
     cancelled: Callable[[], bool],
     labels: dict[Path, str] | None = None,
+    unhashed: dict[Path, Path] | None = None,
+    on_hash: OnHash | None = None,
     **args: str | int,
 ) -> Generator[None]:
-    """Report the loaders run in this block; `args` go with the "loading_model" phase."""
-    report = _LoadReport(paths, on_status, on_progress, args, cancelled, labels=labels)
+    """Report the loaders run in this block; `args` go with the "loading_model" phase.
+
+    `unhashed` maps each weight file to hash while it loads to the model `on_hash` gets with the result.
+    """
+    report = _LoadReport(paths, on_status, on_progress, args, cancelled, labels, unhashed, on_hash)
     token = _load_report.set(report)
     try:
         yield
@@ -136,6 +150,51 @@ _GGUF_DTYPES = {
     GGMLQuantizationType.F16: torch.float16,
     GGMLQuantizationType.BF16: torch.bfloat16,
 }
+
+
+class _FileHash:
+    """SHA-256 of a file, from the buffers its loader filled in file order; bytes in no buffer are read here."""
+
+    def __init__(self, file: BinaryIO, on_read: Callable[[int], None] | None) -> None:
+        self.file = file
+        self.on_read = on_read
+        self.digest = hashlib.sha256()
+        self.at = 0
+
+    def add(self, offset: int, view: memoryview) -> None:
+        self.read_to(offset)
+        rest = view[self.at - offset :]  # tensors in a GGUF file may overlap
+        self.digest.update(rest)
+        self.at += rest.nbytes
+
+    def read_to(self, end: int) -> None:
+        self.file.seek(self.at)
+        while self.at < end:
+            check_cancelled()
+            if not (data := self.file.read(min(_READ_PIECE, end - self.at))):
+                raise EOFError(f"{self.file.name} got shorter while it was read")
+            self.digest.update(data)
+            self.at += len(data)
+            if self.on_read:
+                self.on_read(len(data))
+
+
+@contextmanager
+def hashing(path: Path, *, progress: bool = False) -> Generator[None]:
+    """Hash the file loaded in this block, if the surrounding report_load asks for it."""
+    report = _load_report.get()
+    if report is None or (model := report.unhashed.get(path)) is None:
+        yield
+        return
+    st = path.stat()
+    with open(path, "rb") as f:
+        report.hasher = hasher = _FileHash(f, report.read if progress else None)
+        try:
+            yield
+        finally:
+            report.hasher = None
+        hasher.read_to(st.st_size)
+    report.on_hash(model, hasher.digest.hexdigest().upper(), st.st_size, st.st_mtime_ns)
 
 
 def _read_pieces(path: str, pieces: list[tuple[int, memoryview]], cancelled: Callable[[], bool] | None = None) -> int:
@@ -173,10 +232,13 @@ def _read_all(files: Iterable[tuple[str, list[tuple[int, memoryview]]]]) -> None
     pool = ThreadPoolExecutor(_READ_THREADS)
     try:
         futures = [pool.submit(_read_pieces, path, batch, cancelled) for path, batch in batches]
-        for read in as_completed(futures):
+        for (_, batch), read in zip(batches, futures):  # in file order, which the hash needs
             check_cancelled()
             size = read.result()
             if report:
+                if report.hasher:
+                    for offset, view in batch:
+                        report.hasher.add(offset, view)
                 report.read(size)
     finally:
         pool.shutdown(cancel_futures=True)  # a failed read skips the queued rest of the model
@@ -246,11 +308,8 @@ def _load_gguf(path: Path) -> dict[str, Any]:
 
 def load_weights(path: Path) -> dict[str, Any]:
     """Load one .safetensors or .gguf file or all shards onto CPU; quantized layers become QuantWeight values."""
-    state_dict: dict[str, Any] = {}
-    metadata: dict[str, str] = {}
     if not models.component_ready(path):
         raise FileNotFoundError(f"missing model file or shard in {path}")
-    shards = [str(shard) for shard in models.shard_paths(path)]
     report = _load_report.get()
     check_cancelled()
     if report:
@@ -258,8 +317,14 @@ def load_weights(path: Path) -> dict[str, Any]:
         if (label := report.labels.get(path)) is not None:
             args = {**args, "name": label}
         report.on_status("loading_model", **args)
-    if path.suffix.lower() == ".gguf":
-        return _load_gguf(path)
+    with hashing(path, progress=True):
+        return _load_gguf(path) if path.suffix.lower() == ".gguf" else _load_safetensors(path)
+
+
+def _load_safetensors(path: Path) -> dict[str, Any]:
+    state_dict: dict[str, Any] = {}
+    metadata: dict[str, str] = {}
+    shards = [str(shard) for shard in models.shard_paths(path)]
     if settings.load().fast_safetensors:  # mmap page faults read at queue depth 1
         files = []
         for shard in shards:

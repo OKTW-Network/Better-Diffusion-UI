@@ -1,3 +1,5 @@
+import hashlib
+
 import numpy as np
 import pytest
 import torch
@@ -7,7 +9,7 @@ from transformers import Qwen3_5TextConfig, Qwen3_5TextModel
 
 from better_diffusion_ui import models, settings, vram
 from better_diffusion_ui.pipelines import gguf_blocks
-from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_weights
+from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_weights, report_load
 from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
 
 F16, F32, Q4, Q8 = (GGMLQuantizationType[name] for name in ("F16", "F32", "Q4_0", "Q8_0"))
@@ -71,6 +73,30 @@ def test_gguf_layers_load_quantized_and_match_dense(tmp_path, fast) -> None:
         want = torch.nn.functional.linear(x, weight, dense.get(f"{name}.bias"))
         assert (layer(x) - want).norm() / want.norm() < tol, name
     torch.testing.assert_close(model.conv.weight.data, dense["conv.weight"], atol=0.03, rtol=0)
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_gguf_hash_covers_padding_and_shared_bytes_once(tmp_path, fast, overlap) -> None:
+    path = tmp_path / "m.gguf"
+    _write(path, {f"{name}.bias": (torch.randn(21), F32) for name in "abc"})  # 84 bytes each, aligned to 32
+    if overlap:
+        data = bytearray(path.read_bytes())
+        offset = data.index(b"b.bias") + 6 + 4 + 8 + 4  # after the name, dimension count, dimension and type
+        data[offset : offset + 8] = (32).to_bytes(8, "little")
+        path.write_bytes(data)
+    digests = []
+
+    with report_load(
+        [path],
+        lambda *_a, **_k: None,
+        None,
+        lambda: False,
+        unhashed={path: path},
+        on_hash=lambda *a: digests.append(a[1]),
+    ):
+        load_weights(path)
+
+    assert digests == [hashlib.sha256(path.read_bytes()).hexdigest().upper()]
 
 
 @pytest.mark.parametrize("kind", gguf_blocks.DECODERS, ids=lambda k: k.name)

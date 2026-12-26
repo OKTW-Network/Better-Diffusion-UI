@@ -5,6 +5,7 @@ import itertools
 import logging
 import secrets
 import time
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -248,6 +249,12 @@ class _JobReporter:
     def previews(self, data_urls: list[str], /) -> None:
         self._job.previews = data_urls
 
+    def model_hash(self, model: Path, sha256: str, size: int, mtime_ns: int, /) -> None:
+        try:
+            library.update_meta(model, sha256=sha256, hashed_size=size, hashed_mtime_ns=mtime_ns)
+        except OSError as e:  # raising here would abandon the running generation
+            log.warning("Cannot save the hash of %s: %s", model.name, e)
+
     def start_batch(self, batch_index: int) -> None:
         job = self._job
         job.batch_index = batch_index
@@ -355,11 +362,13 @@ async def _run_job(job: Job) -> None:
             reporter.status("saving")
             round_fields = base_fields | meta | {"duration_sec": round(time.perf_counter() - round_start, 2)}
             offset = batch_idx * p.batch_size
+            hashes = await asyncio.to_thread(library.hashes, p)
             saved = [
                 await asyncio.to_thread(
                     store.save,
                     img,
                     round_fields | {"seed": seed, **({"batch_pos": offset + idx} if is_batch else {})},
+                    hashes,
                 )
                 for idx, (img, seed) in enumerate(zip(images, round_seeds, strict=True))
             ]

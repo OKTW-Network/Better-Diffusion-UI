@@ -201,7 +201,8 @@ def load(
     for i, (path, _) in enumerate(loras):
         loading.check_cancelled()
         name = adapter_name(i)
-        sd = load_file(path)
+        with loading.hashing(path):
+            sd = load_file(path)
         if any("dora_scale" in k for k in sd):  # diffusers drops it with only a warning
             raise ValueError(f"LoRA {path.name} is a DoRA, which is not supported")
         if adapt:

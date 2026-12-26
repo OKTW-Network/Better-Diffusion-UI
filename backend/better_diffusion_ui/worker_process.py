@@ -12,6 +12,7 @@ import signal
 import threading
 import traceback
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +95,9 @@ class _PipeReporter:
 
     def start_batch(self, batch_index: int, /) -> None:
         self._send(("start_batch", batch_index))
+
+    def model_hash(self, model: Path, sha256: str, size: int, mtime_ns: int, /) -> None:
+        self._send(("model_hash", model, sha256, size, mtime_ns))
 
 
 def _run(
@@ -260,7 +264,7 @@ def _run_in_child(kind: str, p: models.GenerateParams, r: schemas.JobReporter, s
                         tunable.compile_start(int(args[1].get("graphs", 1)))
                     r.status(args[0], **args[1])
                 else:
-                    getattr(r, event)(*args)  # step, total_steps, previews, progress or start_batch
+                    getattr(r, event)(*args)  # step, total_steps, previews, progress, start_batch or model_hash
         finally:
             if tunable is not None:
                 tunable.close()

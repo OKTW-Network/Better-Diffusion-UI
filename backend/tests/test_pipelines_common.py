@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import inspect
 import time
 import weakref
@@ -66,6 +67,39 @@ def test_load_weights_reads_every_shard_and_metadata(tmp_path, monkeypatch, fast
     assert loaded.keys() == {*plain, "x.weight"}
     assert all(loaded[k].dtype == v.dtype and torch.equal(loaded[k], v) for k, v in plain.items())
     assert isinstance(loaded["x.weight"], QuantWeight)  # shard 2's header metadata was read
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_load_weights_hashes_the_file_it_reads(tmp_path, monkeypatch, fast) -> None:
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.save(settings.SystemSettings(fast_safetensors=fast))
+    monkeypatch.setattr(loading, "_READ_PIECE", 64)
+    path, known = tmp_path / "m.safetensors", tmp_path / "known.safetensors"
+    save_file({"a": torch.randn(99), "b": torch.randn(5, 3), "c": torch.empty(0), "d": torch.randn(1)}, path)
+    save_file({"a": torch.randn(9)}, known)
+    model, st = tmp_path / "link target", path.stat()
+    hashed, progress = [], []
+
+    def load(cancelled: bool) -> None:
+        with report_load(
+            [path, known],
+            lambda phase, /, **args: None,
+            progress.append,
+            cancelled=lambda: cancelled and len(progress) > 2,
+            unhashed={path: model},
+            on_hash=lambda *args: hashed.append(args),
+        ):
+            load_weights(path)
+            load_weights(known)
+
+    with pytest.raises(InterruptedError):
+        load(cancelled=True)
+    assert hashed == []
+    progress.clear()
+    load(cancelled=False)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest().upper()
+    assert hashed == [(model, digest, st.st_size, st.st_mtime_ns)]
+    assert max(p for p in progress if p is not None) <= 1
 
 
 @pytest.mark.parametrize("fast", [True, False])
