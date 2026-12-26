@@ -12,11 +12,12 @@
 
 ## 特色
 
-- **獨立環境，不弄亂系統**：首次啟動會自動建置執行環境，所有檔案都集中在同一個資料夾。選好模型後按下 **生成** 就會自動下載並開始生成。
-- **支援三大廠牌顯示卡**：NVIDIA、AMD、Intel 顯示卡皆可使用，自動偵測硬體並搭配對應的 PyTorch 環境。
-- **效能與記憶體兼顧**：支援平行快速載入模型、`torch.compile` 與低精度加速，同時提供 CPU Offload 與量化模型支援，高階顯示卡跑得更快，VRAM 較小也能順利生成。還可以開啟 **Cache**，沿用相鄰步驟的計算結果，以些微的畫面差異換取更快的生成速度（建議搭配 Euler、DPM++ 2M 等 ODE Sampler）。
-- **多架構與 LoRA 支援**：支援 SDXL、Anima、Anima 3.8B、MOSS-Image 與 Krea 2，也能直接放入自己的模型與 LoRA。
-- **電腦與手機都順手**：支援區網手機掃描 QR Code 遠端操作與即時生成預覽。介面支援繁中、簡中、日文與英文，提示詞支援 Danbooru 標籤自動補完（SDXL 與 Anima 系列亦支援 A1111 權重語法）。生成的 PNG 會內嵌完整參數，瀏覽歷史圖庫時可一鍵還原參數。
+- **免安裝獨立環境**：首次啟動會在單一資料夾內自動建置 Python 與 PyTorch 環境，不弄亂系統。選好模型後按下 **生成** 就會自動下載並開始生成。
+- **三大廠牌顯示卡皆支援**：跨 Windows、Linux 與 WSL2 支援 NVIDIA、AMD、Intel 顯示卡，自動偵測硬體並搭配對應的 PyTorch 環境。
+- **多架構、模型管理與 Civitai**：支援 SDXL、Anima、Anima 3.8B、MOSS-Image 與 Krea 2，以及 LoRA、量化 `.safetensors` 與 `.gguf` 權重。內建 **模型管理** 與 Civitai 搜尋，可一鍵下載並自動補上封面與觸發詞。
+- **兼顧效能與低記憶體**：提供多段 CPU Offload 與側欄即時 VRAM／RAM 預估，低 VRAM 顯示卡也能執行大模型；同時支援平行快速載入、`torch.compile`、低精度加速、INT8 Attention 與快取加速（附模型校準）。
+- **順手的創作工作流**：支援批次生成、Profiles（儲存、快速切換與部分套用設定）、Danbooru 標籤自動補完與 A1111 權重語法（SDXL / Anima）。生成的 PNG 會內嵌完整參數，瀏覽歷史紀錄可一鍵還原。
+- **電腦與手機都好用**：區網手機或平板掃描 QR Code 即可遠端操作與觀看即時預覽。介面支援繁體中文、簡體中文、日文與英文。
 
 ---
 
@@ -24,11 +25,11 @@
 
 ### 支援的顯示卡
 
-| 廠牌 | 支援範圍（Windows x64 / Linux x86_64，Linux arm64 僅支援 NVIDIA） | 需求與參考 |
-| :--- | :--- | :--- |
-| **NVIDIA** | GTX 16 / RTX 20 系列以上 | 驅動程式 ≥ 580（建議 595 以上） |
-| **AMD** | RX 7000 / 9000 系列與 RDNA 3 / 3.5 APU | 詳細型號見 [AMD 官方清單](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html) |
-| **Intel** | Arc A / B 系列獨顯與 Core Ultra 內顯 | 建議更新至最新驅動，見 [Intel 官方文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html) |
+支援 Windows x64、Linux x86_64（含 WSL2）與 Linux arm64（僅限 NVIDIA）：
+
+- **NVIDIA**：GTX 16 / RTX 20 系列以上，驅動程式 ≥ 580（建議 595 以上）。
+- **AMD**：RX 7000 / 9000 系列與 RDNA 3 / 3.5 APU（詳細型號見 [AMD 官方清單](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html)）。
+- **Intel**：Arc A / B 系列獨顯與 Core Ultra 內顯，建議更新至最新驅動（見 [Intel 官方文件](https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html)）。
 
 ### 下載與啟動
 
@@ -49,53 +50,20 @@
 > [!TIP]
 > 網址內含登入 token，瀏覽器開啟一次後會記住狀態。若出現「登入」畫面，貼上 `data/token` 的內容即可。想改用其他 port，在終端機加上 `--port 9000` 啟動。
 
-### 更新與移除
-
-程式目錄分為三個資料夾：`app/`（程式本體）、`data/`（模型、圖片與設定）、`runtime/`（`uv` 管理的 Python 與套件快取，可刪除，下次啟動會自動重建）。
-
-- **更新**：保留 `data/` 與 `runtime/`，**先刪除整個 `app/`**（請勿直接覆蓋），再放入新版 `app/` 與根目錄有變動的啟動檔。下次啟動會沿用 `runtime/` 快取並自動重建環境。
-- **移除**：直接刪除整個程式資料夾即可。資料夾外可能另留有 Triton / `torch.compile` 快取（見下方常見問題）與 AMD 的 `~/.miopen`。
-
 ---
 
-## 硬體需求與 CPU Offload 建議
+## 模型與資料
 
-### 各模型預估記憶體需求
+### 模型、LoRA 與量化格式
 
-以生成 `1024×1024` 圖片為基準的預估值，實際用量會依解析度、系統佔用與是否使用量化模型而有差異（高解析度生圖請保持開啟預設的 **VAE 分塊**）。設定側欄的 GPU 名稱下方也會依目前的模型、解析度與設定顯示預估 VRAM，將游標移到長條上或點擊可看各階段的明細，以及 CPU Offload 會佔用的 RAM。
+- **預設模型與 Civitai**：選單中的預設模型會自動下載。左側 **模型管理** 可瀏覽本機模型、設定封面與觸發詞（也能從 Civitai 自動補齊）；切到 **Civitai** 即可搜尋或貼上模型網址一鍵下載（部分模型需先設定 Civitai API 金鑰）。
+- **Krea 2**：主模型須先同意 Krea 2 授權條款才能下載，因此不會自動下載。可從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重放入 `data/models/krea2/transformer/`，或在 **模型管理 → Civitai** 搜尋下載（仍應遵守該模型授權）。Text Encoder 與 VAE 會在首次生成時自動下載；架構請選擇對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
+- **LoRA**：支援常見 kohya、ComfyUI 與 diffusers 格式，放入對應架構的 `lora/` 資料夾即可調整強度。決定強度後若要大量生成，可在 **系統** 分頁開啟 **融合 LoRA**，減少每步的額外耗時。
+- **量化模型與 GGUF**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等量化 `.safetensors`，以及擴散模型與 Text Encoder 的 `.gguf`（Q2_K–Q8_0、IQ4；SDXL 僅 UNet 支援 GGUF，請選 Split 版）。放入對應元件資料夾即可自動辨識。建議在 **系統** 分頁開啟 **加速量化模型**（W4A4、FP8 模型與 Intel 顯示卡須同時開啟 `torch.compile`；GGUF 亦建議開啟 `torch.compile` 以獲得接近原版的速度）。
 
-| 模型架構 | 模型大小（約） | 建議 VRAM（`Off` ／ `Model` ／ `Streaming`） | 建議系統記憶體（RAM） |
-| :--- | :--- | :--- | :--- |
-| **SDXL** | 約 6.5 GB | 10–12 GB ／ 6–8 GB ／ 4–6 GB | 16 GB+ |
-| **Anima** | 原版（2B）約 5.2 GB<br>2.9B 約 6.8 GB | 原版：8 GB ／ 6 GB ／ 4–6 GB<br>2.9B：10–12 GB ／ 8 GB ／ 4–6 GB | 16 GB+ |
-| **Anima 3.8B** | 約 14–17 GB | 20–24 GB ／ 12 GB ／ 6–8 GB | 32 GB+ |
-| **MOSS-Image** | 原版約 25 GB<br>量化約 16 GB | 原版：32 GB ／ 20–24 GB ／ 6–8 GB<br>量化：20–24 GB ／ 12–16 GB ／ 6–8 GB | 原版：48–64 GB<br>量化：32 GB+ |
-| **Krea 2（Raw / Turbo）** | 原版約 32 GB<br>FP8／INT8 約 17–20 GB | 原版：40–48 GB ／ 32 GB ／ 8 GB<br>量化：24 GB+ ／ 16–20 GB ／ 6–8 GB | 原版：64 GB+<br>量化：32 GB+ |
+### 資料夾位置
 
-### 各等級硬體建議的 CPU Offload 模式
-
-可在網頁的 **系統** 分頁調整 **CPU Offload**，在速度與記憶體用量之間取捨：
-
-| 硬體等級 | 建議模式 | 說明 |
-| :--- | :--- | :--- |
-| **高階**<br>（24–32 GB+ VRAM） | **`Off`**（Full GPU）<br>超大原版模型用 **`Model`** | 模型全放 VRAM，速度最快。執行 MOSS-Image 或 Krea 2 原版 BF16 時，若 VRAM 不足改用 `Model`，速度幾乎沒有影響。 |
-| **中高階**<br>（12–16 GB VRAM、32 GB+ RAM） | 輕量模型用 **`Off`**<br>中大型模型用 **`Model`**<br>超大模型用 **`Streaming`** | SDXL 與 Anima 可直接全放 VRAM，Anima 3.8B 與量化版 MOSS-Image／Krea 2 適合用 `Model`（一次只載入單一元件），原版大模型改用 `Streaming`。 |
-| **主流**<br>（8 GB VRAM、16–32 GB RAM） | 輕量模型用 **`Model`**<br>中大型模型用 **`Streaming`** | SDXL 與 Anima 用 `Model` 速度接近全放 VRAM，中大型模型則改用 `Streaming` 非同步預取各層。使用 `Streaming` 建議配 32 GB 以上 RAM，若僅 16 GB 請搭配量化模型或改用 `Sequential`。 |
-| **入門／記憶體吃緊**<br>（4–6 GB VRAM，或 16 GB RAM 跑大模型） | **`Streaming`**（RAM 充足）<br>**`Sequential`**（RAM 不足） | `Sequential` 所需 VRAM 最低，也不會把整個模型鎖定在實體記憶體，適合 VRAM 與系統記憶體都吃緊的環境，但速度最慢。 |
-| **APU／內顯**<br>（如 AMD RDNA 3 / 3.5 APU、Intel Core Ultra） | 優先 **`Off`** 或 **`Model`** | 內顯與 CPU 共用系統記憶體，只要可用 VRAM 足夠，優先選擇 `Off` 或 `Model`，避免在同一份記憶體間重複搬移資料。 |
-
-> [!TIP]
-> 系統記憶體（RAM）不足導致載入模型失敗或明顯變慢時，可到 **系統** 分頁關閉 **快速載入模型**，改用 mmap 讀取模型檔，讓系統在記憶體吃緊時可以回收權重頁面。
-
----
-
-## 圖片、模型與 LoRA 放在哪裡？
-
-所有個人檔案都存放在 `data/` 資料夾（想改放其他磁碟，可設定環境變數 `BETTER_DIFFUSION_UI_DATA`）：
-
-- **生成的圖片**：儲存在 `data/outputs/`（依日期分資料夾），生成參數會直接寫進 PNG 中。
-- **Profiles 設定檔**：儲存在 `data/profiles/`（每筆一個 `.json` 檔），可在左側 **Profiles** 面板快速切換、部分儲存／載入與直接編輯設定。
-- **自訂模型與 LoRA**：選單中的預設模型會自動下載。要使用自己的 `.safetensors` 模型（也支援分片權重），放入下方對應的資料夾後，在介面按下重新整理即可選用：
+所有個人檔案都存放在 `data/`（可設環境變數 `BETTER_DIFFUSION_UI_DATA` 改放其他磁碟）：`data/outputs/` 儲存生成的 PNG（依日期分資料夾，內嵌生成參數），`data/profiles/` 儲存 Profiles（`.json`）。自訂模型與 LoRA 請放入下方對應資料夾：
 
 | 架構 | 模型資料夾 | 元件子資料夾 |
 | :--- | :--- | :--- |
@@ -105,16 +73,39 @@
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 
-- **把模型放在其他位置**：支援軟連結（soft link）與捷徑（`.lnk`，僅限 Windows，不支援網路位置），放入對應的元件子資料夾即可。
-- **Krea 2**：主模型（Diffusion Model）須先同意 Krea 2 授權條款才能下載，因此不會自動下載，請用以下任一方式取得：
-  - 從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重，放入 `data/models/krea2/transformer/`。
-  - 在「模型管理 → Civitai」搜尋 Krea 2 模型後按下載，按下即表示同意該模型的授權。
+支援分片 `.safetensors` 權重、軟連結（soft link）與 Windows 捷徑（`.lnk`，不支援網路位置）；新增檔案後在介面按重新整理即可選用。
 
-  Text Encoder 與 VAE 會在第一次生成時自動下載。架構請選擇與權重對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
-- **模型管理與 Civitai**：左側的「模型管理」可以瀏覽本機模型、設定封面與觸發詞，也能自動從 Civitai 補上觸發詞與封面。按 **Civitai** 就能搜尋（或直接貼上模型網址）並一鍵下載，部分模型需要先在 Civitai 帳號設定建立 API 金鑰並貼上。
-- **LoRA**：支援常見 kohya、ComfyUI、diffusers 格式，放入架構的 `lora/` 資料夾即可在生成頁面調整強度。決定強度後若要大量生成，可在 **系統** 分頁開啟 **融合 LoRA** 減少每步的額外耗時。
-- **量化模型（省記憶體）**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等 `.safetensors` 權重，放入對應元件資料夾即可自動辨識。建議開啟 **系統** 分頁的 **加速量化模型**（W4A4、FP8 模型與 Intel 顯示卡須同時開啟 `torch.compile`），獲得接近甚至超越原版的速度。
-- **GGUF**：擴散模型與 Text Encoder 可使用 `.gguf`（Q2_K 到 Q8_0、IQ4），放入對應元件資料夾即可，適合 VRAM 較少的顯示卡。SDXL 只支援 UNet 的 GGUF，請選擇 Split 版。建議開啟 `torch.compile`，速度可接近原版。
+---
+
+## 記憶體需求與 CPU Offload
+
+以下為生成 `1024×1024` 圖片的預估值，實際用量會依解析度、系統佔用與權重精度而異（高解析度生圖請保持開啟預設的 **VAE 分塊**）。設定側欄的 GPU 名稱下方也會依目前模型、解析度與設定顯示即時預估 VRAM，滑鼠移上或點擊可查看各階段明細與 Offload 佔用的 RAM。
+
+| 模型架構 | `Off`（全 GPU） | `Model`（預設） | `Streaming` | 建議 RAM |
+| :--- | :--- | :--- | :--- | :--- |
+| **SDXL** ／ **Anima** | 8–12 GB | 6–8 GB | 4–6 GB | 16 GB+ |
+| **Anima 3.8B** | 20–24 GB | 12 GB | 6–8 GB | 32 GB+ |
+| **MOSS-Image**（量化／原版） | 20–24 ／ 32 GB | 12–16 ／ 20–24 GB | 6–8 GB | 32+ ／ 48–64 GB |
+| **Krea 2**（量化／原版） | 24+ ／ 40–48 GB | 16–20 ／ 32 GB | 6–8 GB | 32+ ／ 64 GB+ |
+
+在 **系統** 分頁的 **CPU Offload** 可依硬體選擇模式：
+
+- **`Off`（全 GPU）**：VRAM 足夠時速度最快，整個模型常駐 VRAM。
+- **`Model`（預設）**：一次只將一個元件移到 GPU，速度接近 `Off` 但大幅節省 VRAM。APU／內顯因與 CPU 共用系統記憶體，只要容量足夠，建議優先使用 `Off` 或 `Model`，避免在同一份記憶體重複搬移資料。
+- **`Streaming`**：非同步預取各層，讓 6–8 GB VRAM 也能執行中大型模型；建議搭配 32 GB 以上 RAM。
+- **`Sequential`**：VRAM 用量最低且不會把完整模型鎖在實體記憶體，適合 4–6 GB VRAM 或用 16 GB RAM 執行大模型，但速度最慢。
+
+> [!TIP]
+> 若系統記憶體（RAM）不足導致載入模型失敗或明顯變慢，可到 **系統** 分頁關閉 **快速載入模型**，改用 mmap 讀取權重檔，讓系統在記憶體吃緊時回收頁面。
+
+---
+
+## 更新與移除
+
+程式目錄分為三個資料夾：`app/`（程式本體）、`data/`（模型、圖片與設定）、`runtime/`（`uv` 管理的 Python 與套件快取，可刪除，下次啟動會自動重建）。
+
+- **更新**：保留 `data/` 與 `runtime/`，**先刪除整個 `app/`**（請勿直接覆蓋），再放入新版 `app/` 與根目錄有變動的啟動檔。下次啟動會沿用 `runtime/` 快取並自動重建環境。
+- **移除**：直接刪除整個程式資料夾即可。資料夾外可能另留有 Triton / `torch.compile` 快取（見下方常見問題）與 AMD 的 `~/.miopen`。
 
 ---
 
