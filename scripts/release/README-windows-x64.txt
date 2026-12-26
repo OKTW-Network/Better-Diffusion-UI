@@ -43,12 +43,14 @@ a vendor manually or reinstall the environment, run from Command Prompt:
   setup.bat --gpu intel
 
 Compiler requirements for Triton (used by torch.compile):
-- NVIDIA: MSVC is not required.
-- AMD: Visual Studio Build Tools with "Desktop development with C++" is recommended;
-  if not found, a warning is shown and the bundled TinyCC is used automatically.
-- Intel: Install Visual Studio Build Tools with "Desktop development with C++"
-  and launch start.bat from "x64 Native Tools Command Prompt for VS", otherwise
-  torch.compile will not be available.
+- NVIDIA: Visual Studio Build Tools is not required.
+- AMD: Visual Studio Build Tools is recommended. Without it, a warning is shown
+  and the bundled TinyCC is used, though compilation may fail.
+- Intel: Visual Studio Build Tools is required. Without it, torch.compile is
+  unavailable.
+
+When installing Build Tools, select "Desktop development with C++". Once installed,
+run start.bat normally (it loads the compiler environment automatically).
 
 If Triton fails to install or run, pass --no-triton to skip it (this disables
 torch.compile, as well as Faster Quantized Models for W4A4, FP8, and Intel GPUs):
@@ -139,14 +141,16 @@ Better Diffusion UI - Windows 免安裝版
   setup.bat --gpu intel
 
 Triton（torch.compile 會用到）的編譯器需求：
-- NVIDIA：不需要另外安裝 MSVC。
-- AMD：建議安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
-  找不到時會顯示警告並自動改用內建的 TinyCC。
-- Intel：需安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
-  並從「x64 Native Tools Command Prompt for VS」執行 start.bat，
-  否則無法使用 torch.compile。
+- NVIDIA：不需安裝 Visual Studio Build Tools。
+- AMD：建議安裝 Visual Studio Build Tools。未安裝時會顯示警告並改用內建的 TinyCC，
+  但可能編譯失敗。
+- Intel：必須安裝 Visual Studio Build Tools，否則無法使用 torch.compile。
 
-若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile 與 INT8 / FP8 Matmul）：
+安裝 Build Tools 時請勾選「使用 C++ 的桌面開發」。
+安裝後直接執行 start.bat 即可（會自動載入編譯環境）。
+
+若 Triton 安裝或執行有問題，可加上 --no-triton 略過（這會停用 torch.compile，
+以及 W4A4、FP8 模型與 Intel 顯示卡的「加速量化模型」）：
   setup.bat --no-triton
 
 若 AMD 架構偵測錯誤或有多張 AMD 顯示卡，可先設定環境變數再執行 setup.bat：

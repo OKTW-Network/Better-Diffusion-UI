@@ -27,6 +27,15 @@ set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" exit /b %EXIT_CODE%
 
 :launch
+rem Triton needs the MSVC environment to compile
+if /i "%VSCMD_ARG_TGT_ARCH%"=="x64" goto :run_app
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" goto :run_app
+set "VS_PATH="
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -utf8 -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
+if defined VS_PATH call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" >nul
+
+:run_app
 "%UV%" run --no-sync --project "%APP%\backend" better-diffusion-ui %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" goto :start_failed

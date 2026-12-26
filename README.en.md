@@ -155,8 +155,9 @@ Auto-detection priority is **NVIDIA > AMD > Intel** (each environment supports o
 
 `torch.compile` uses Triton, which requires the corresponding system components:
 
-- **NVIDIA / AMD (Windows)**: Install the latest [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). NVIDIA does not require MSVC. On AMD, if MSVC is not found, a warning is logged and the bundled TinyCC is used; if compilation fails, install [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**.
-- **Intel (Windows)**: Install [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**, and launch `start.bat` from **x64 Native Tools Command Prompt for VS**.
+- **NVIDIA (Windows)**: Install the latest [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Visual Studio Build Tools is not required.
+- **AMD (Windows)**: In addition to the latest Visual C++ Redistributable, [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++** is recommended. Without it, a warning is shown and the bundled TinyCC is used, though compilation may fail.
+- **Intel (Windows)**: Requires [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**. Once installed, run `start.bat` normally (it loads the compiler environment automatically). If running from source, launch from **x64 Native Tools Command Prompt for VS** instead.
 - **Linux / WSL2**: Install `gcc` or `clang` (on Debian / Ubuntu: `sudo apt install build-essential`).
 - **NVIDIA GTX 16 / RTX 20 series (all platforms)**: Outside Triton's official support starting with Triton 3.3, so `torch.compile` and related optimizations may fail or provide no speedup.
 

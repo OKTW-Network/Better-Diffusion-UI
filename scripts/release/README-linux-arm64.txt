@@ -126,7 +126,8 @@ Triton
 torch.compile 會用到 Triton，它需要 C 編譯器（gcc 或 clang），找不到時啟動會顯示警告。
 Debian / Ubuntu 可執行：
   sudo apt install build-essential
-若不想安裝，可加上 --no-triton 不安裝 Triton（會停用 torch.compile 與 INT8 / FP8 Matmul）：
+若不想安裝編譯器，可加上 --no-triton 略過 Triton（這會停用 torch.compile，
+以及 W4A4、FP8 模型的「加速量化模型」）：
   ./setup.sh --no-triton
 
 模型與輸出資料夾（data/）

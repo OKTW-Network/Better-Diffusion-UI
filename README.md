@@ -155,8 +155,9 @@ reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t 
 
 `torch.compile` 會用到 Triton，需要對應的系統元件：
 
-- **NVIDIA / AMD（Windows）**：請安裝最新版 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe)。NVIDIA 不需另裝 MSVC。AMD 找不到 MSVC 時會發出警告並改用內建的 TinyCC，若遇編譯失敗，建議安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。
-- **Intel（Windows）**：需安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe)（勾選「使用 C++ 的桌面開發」），並從「**x64 Native Tools Command Prompt for VS**」執行 `start.bat`。
+- **NVIDIA（Windows）**：安裝最新版 [Visual C++ 可轉散發套件](https://aka.ms/vs/17/release/vc_redist.x64.exe) 即可。
+- **AMD（Windows）**：除了最新版 Visual C++ 可轉散發套件，建議再安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。未安裝時會顯示警告並改用內建的 TinyCC，但可能編譯失敗。
+- **Intel（Windows）**：必須安裝 [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) 並勾選「使用 C++ 的桌面開發」。安裝後直接執行 `start.bat` 即可（會自動載入編譯環境）。若從原始碼執行，請改從「**x64 Native Tools Command Prompt for VS**」啟動。
 - **Linux / WSL2**：請先安裝 `gcc` 或 `clang`（Debian / Ubuntu 可執行 `sudo apt install build-essential`）。
 - **NVIDIA GTX 16 / RTX 20 系列（全平台）**：自 Triton 3.3 起不在官方支援範圍內，`torch.compile` 等加速功能可能無法正常使用或失去加速效果。
 
