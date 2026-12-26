@@ -47,7 +47,7 @@ Compiler requirements for Triton (used by torch.compile):
 - AMD: Visual Studio Build Tools with "Desktop development with C++" is recommended;
   if not found, a warning is shown and the bundled TinyCC is used automatically.
 - Intel: Install Visual Studio Build Tools with "Desktop development with C++"
-  and launch start.bat from "x64 Native Tools Command Prompt for VS", otherwise
+  (start.bat loads the Visual Studio x64 environment automatically), otherwise
   torch.compile will not be available.
 
 If Triton fails to install or run, pass --no-triton to skip it (this disables
@@ -142,9 +142,8 @@ Triton（torch.compile 會用到）的編譯器需求：
 - NVIDIA：不需要另外安裝 MSVC。
 - AMD：建議安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
   找不到時會顯示警告並自動改用內建的 TinyCC。
-- Intel：需安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」，
-  並從「x64 Native Tools Command Prompt for VS」執行 start.bat，
-  否則無法使用 torch.compile。
+- Intel：需安裝 Visual Studio Build Tools 並勾選「使用 C++ 的桌面開發」
+  （start.bat 會自動載入 Visual Studio x64 環境），否則無法使用 torch.compile。
 
 若 Triton 安裝或執行有問題，可加上 --no-triton 不安裝 Triton（會停用 torch.compile 與 INT8 / FP8 Matmul）：
   setup.bat --no-triton

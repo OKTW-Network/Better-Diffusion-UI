@@ -156,7 +156,7 @@ Auto-detection priority is **NVIDIA > AMD > Intel** (each environment supports o
 `torch.compile` uses Triton, which requires the corresponding system components:
 
 - **NVIDIA / AMD (Windows)**: Install the latest [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). NVIDIA does not require MSVC. On AMD, if MSVC is not found, a warning is logged and the bundled TinyCC is used; if compilation fails, install [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**.
-- **Intel (Windows)**: Install [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**, and launch `start.bat` from **x64 Native Tools Command Prompt for VS**.
+- **Intel (Windows)**: Install [Visual Studio Build Tools](https://aka.ms/vs/17/release/vs_BuildTools.exe) with **Desktop development with C++**. `start.bat` loads the Visual Studio x64 environment automatically; when running from source, launch from **x64 Native Tools Command Prompt for VS**.
 - **Linux / WSL2**: Install `gcc` or `clang` (on Debian / Ubuntu: `sudo apt install build-essential`).
 - **NVIDIA GTX 16 / RTX 20 series (all platforms)**: Outside Triton's official support starting with Triton 3.3, so `torch.compile` and related optimizations may fail or provide no speedup.
 
