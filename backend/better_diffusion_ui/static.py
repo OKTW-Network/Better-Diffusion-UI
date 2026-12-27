@@ -48,10 +48,15 @@ class PrecompressedStaticFiles(StaticFiles):
         request_headers = Headers(scope=scope)
         target_path: str | os.PathLike[str] = full_path
         target_stat = stat_result
-        headers: dict[str, str] = {"Vary": "Accept-Encoding"}
         media_type: str | None = None
 
         path_str = os.fspath(full_path)
+        # Vite puts a content hash in every file name under assets/; the rest keeps its name across releases
+        hashed = os.path.basename(os.path.dirname(path_str)) == "assets"
+        headers: dict[str, str] = {
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "public, max-age=31536000, immutable" if hashed else "no-cache",
+        }
         if not path_str.endswith((".br", ".gz")):
             for encoding in _accepted_encodings(request_headers.get("accept-encoding", "")):
                 candidate = f"{path_str}{_ENCODING_EXT[encoding]}"

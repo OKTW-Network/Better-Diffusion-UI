@@ -42,6 +42,17 @@ def test_truncated_image_thumbnail_is_404_not_crash(tmp_path, monkeypatch, fixed
     assert client.get(f"/api/images/{meta.id}.thumb.webp").status_code == 404
 
 
+def test_images_stay_cached_while_json_is_never_stored(tmp_path, monkeypatch, fixed_token):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+    meta = store.save(Image.new("RGB", (64, 64)), FIELDS)
+    client = _client()
+
+    assert client.get("/api/images").headers.get_list("cache-control") == ["no-store"]
+    for url in (f"/api/images/{meta.id}.png", f"/api/images/{meta.id}.thumb.webp"):
+        (value,) = client.get(url).headers.get_list("cache-control")
+        assert "immutable" in value
+
+
 def test_shutdown_cancels_jobs_and_stops_server(monkeypatch, fixed_token):
     job = jobs.Job(id="j1", params=models.GenerateParams(architecture="sdxl", prompt="x"), status="running")
     monkeypatch.setattr(jobs, "jobs", {job.id: job})

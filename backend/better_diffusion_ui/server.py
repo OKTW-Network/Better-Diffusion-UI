@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL.Image import DecompressionBombError, UnidentifiedImageError
 
@@ -51,7 +51,12 @@ async def lifespan(_: FastAPI):
     log.info("Background workers stopped.")
 
 
-app = FastAPI(title="Better Diffusion UI", version=VERSION, lifespan=lifespan)
+async def _no_store(response: Response) -> None:
+    """Default for JSON routes; FastAPI ignores it when a route returns its own Response."""
+    response.headers["Cache-Control"] = "no-store"
+
+
+app = FastAPI(title="Better Diffusion UI", version=VERSION, lifespan=lifespan, dependencies=[Depends(_no_store)])
 app.add_middleware(events.OriginMiddleware)
 app.add_middleware(auth.TokenMiddleware)
 

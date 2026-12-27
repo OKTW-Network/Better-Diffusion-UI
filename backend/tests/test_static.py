@@ -68,3 +68,23 @@ def test_precompressed_static_files(tmp_path: Path):
     )
     assert resp_304.status_code == 304
     assert resp_304.headers["vary"] == "Accept-Encoding"
+
+
+def test_only_hashed_assets_skip_revalidation(tmp_path: Path):
+    index = tmp_path / "index.html"
+    asset = tmp_path / "assets" / "index-D31_7yuW.js"
+    asset.parent.mkdir()
+    index.write_bytes(b"<!doctype html>")
+    asset.write_bytes(b"raw")
+    asset.with_name(asset.name + ".br").write_bytes(b"br")
+    static = PrecompressedStaticFiles(directory=tmp_path)
+
+    for headers in ({}, {"Accept-Encoding": "br"}):
+        resp = static.file_response(asset, asset.stat(), _scope("/assets/index-D31_7yuW.js", headers))
+        assert "immutable" in resp.headers["cache-control"]
+
+    # a stale index.html would keep loading the previous release's assets
+    resp = static.file_response(index, index.stat(), _scope("/"))
+    assert resp.headers["cache-control"] == "no-cache"
+    resp = static.file_response(index, index.stat(), _scope("/", {"If-None-Match": resp.headers["etag"]}))
+    assert (resp.status_code, resp.headers["cache-control"]) == (304, "no-cache")
