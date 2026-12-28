@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .. import schemas
-from . import anima, anima_3_8b, calibration, krea2, loading, lora, moss_image, offload, runtime, sdxl
+from . import anima, anima_3_8b, calibration, krea2, loading, lora, moss_image, offload, runtime, sdxl, z_image
 from .loading import LoadSpec
 from .offload import compile_denoiser, enable_fused_matmul, set_vae_tiling
 from .runtime import PipelineRunner
@@ -18,6 +18,8 @@ _LOADERS: dict[schemas.ArchitectureId, Callable[[LoadSpec], PipelineRunner]] = {
     "moss_image": moss_image.load,
     "krea2": krea2.load,
     "krea2_turbo": krea2.load,
+    "z_image": z_image.load,
+    "z_image_turbo": z_image.load,
 }
 
 

@@ -41,6 +41,20 @@ def test_target_folders_maps_type_and_base_model():
     assert civitai.target_folders("TextualInversion", "SDXL 1.0") == []
 
 
+def test_files_attached_to_a_checkpoint_go_into_their_own_folders():
+    files = [
+        {"id": i, "name": f"{i}.safetensors", "type": type_, "metadata": {"format": "SafeTensor"}}
+        for i, type_ in enumerate(("Model", "Diffusion Model", "VAE", "Text Encoder"))
+    ]
+    version = civitai.parse_version({"id": 1, "baseModel": "ZImageTurbo", "files": files}, "Checkpoint")
+    assert [f.folders for f in version.files] == [
+        ["z_image_turbo/transformer"],
+        ["z_image_turbo/transformer"],
+        ["z_image/vae"],
+        ["z_image/text_encoder"],
+    ]
+
+
 def test_unrated_images_count_as_nsfw():
     assert [civitai.nsfw_level(v) for v in (2, 0, None, "X")] == [2, 16, 16, 16]
 
@@ -232,7 +246,6 @@ def test_download_resumes_verifies_hash_and_writes_sidecar(model_root, monkeypat
         trained_words=["style"],
         files=[],
         images=[civitai.CivitaiImage(url="https://img/x.jpeg", nsfw_level=1)],
-        folders=["sdxl/lora"],
     )
     requests = []
     drop_at = [6000]  # the first request's connection closes early

@@ -13,6 +13,7 @@ import accelerate
 import torch
 from accelerate.hooks import CpuOffload
 from diffusers.hooks import apply_group_offloading
+from diffusers.models.transformers.transformer_z_image import ZImageTransformerBlock
 
 from .. import schemas
 from . import loading, lora, quant
@@ -267,14 +268,15 @@ def compile_denoiser(pipe: PipelineRunner, device: str, quant_matmul: bool) -> N
 
     Under offload, only the forward of each stream_blocks block is compiled: the offload hooks then run outside
     the graphs instead of breaking the whole-model graph at every block and leaf layer. The rest of the model,
-    leaf-offloaded, runs eager.
+    leaf-offloaded, runs eager. Z-Image is compiled per block without offload too: the rest of its forward branches on
+    each prompt's length, so whole-model graphs would never stop recompiling.
     Compilation is lazy: the first generation (and each new resolution) pays the compile time.
     quant_matmul runs quantized layers as INT8 / FP8 matmuls on `device`.
     """
     for name in ("unet", "transformer"):
         loading.check_cancelled()
         if isinstance(mod := getattr(pipe.pipe, name, None), torch.nn.Module):
-            blocks = [block for block in mod.modules() if block in _STREAMED]
+            blocks = [m for m in mod.modules() if m in _STREAMED or isinstance(m, ZImageTransformerBlock)]
             if quant_matmul:
                 for region in blocks or [mod]:
                     loading.check_cancelled()

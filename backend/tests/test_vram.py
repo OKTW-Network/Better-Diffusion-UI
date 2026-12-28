@@ -76,7 +76,15 @@ def test_quantized_weights_keep_their_size_and_unscaled_fp8_is_cast(model_root):
     assert dense - _estimate("moss_image", components, matmul).generating == 1_000_000
 
 
-def test_vision_tower_is_not_counted(model_root):
+def test_weights_the_loader_drops_are_not_counted(model_root):
+    built_in = {
+        "layers.0.proj.q.weight": ("BF16", 1000, 1000),
+        "text_encoders.qwen.model.w.weight": ("BF16", 5000, 5000),
+        "vae.decoder.w.weight": ("BF16", 5000, 5000),
+    }
+    dit_only = _estimate("moss_image", _moss(model_root)).generating
+    assert _estimate("moss_image", _moss(model_root, built_in)).generating == dit_only
+
     plain = _estimate("moss_image", _moss(model_root)).encoding
     te = {
         "model.language_model.layers.0.w.weight": ("BF16", 1000, 1000),

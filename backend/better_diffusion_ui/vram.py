@@ -28,7 +28,7 @@ _GGUF = "GGUF"  # stands in for every quantized GGUF type
 _MAX_HEADER = 100_000_000  # the format's own limit
 # The innermost repeated block of a tensor name: what streaming and sequential offload move at once
 _BLOCK_RE = re.compile(
-    r"^(?:.*\.)?(?:(?:transformer_blocks|blocks|layers|resblocks|resnets)\.\d+"
+    r"^(?:.*\.)?(?:(?:transformer_blocks|blocks|layers|noise_refiner|context_refiner|resblocks|resnets)\.\d+"
     r"|(?:input_blocks|output_blocks)\.\d+\.0|middle_block\.\d+)(?=\.)"
 )
 _CHECKPOINT_MODULES = {
@@ -50,6 +50,7 @@ _STREAMING_BLOCKS = 3  # stream_blocks holds at most three
 _SDXL = (157.5, 157.5, 0)
 _ANIMA = (196, 0, 1 << 20)
 _KREA2 = (580, 0, 110 << 20)
+_Z_IMAGE = (474.5, 474.5, 60 << 20)
 _DENOISE: dict[schemas.ArchitectureId, tuple[float, float, int]] = {
     "sdxl": _SDXL,
     "sdxl_split": _SDXL,
@@ -58,6 +59,8 @@ _DENOISE: dict[schemas.ArchitectureId, tuple[float, float, int]] = {
     "moss_image": (467, 51, 16 << 20),
     "krea2": _KREA2,
     "krea2_turbo": _KREA2,
+    "z_image": _Z_IMAGE,
+    "z_image_turbo": _Z_IMAGE,
 }
 # Bytes per pixel, at 2 bytes per value, of the features a denoiser cache keeps for one image and guidance branch: a DiT
 # holds its hidden size per 16x16 px token, SDXL 320 channels per 8x8 px latent
@@ -69,6 +72,8 @@ _CACHED_FEATURES: dict[schemas.ArchitectureId, float] = {
     "moss_image": 24,
     "krea2": 48,
     "krea2_turbo": 48,
+    "z_image": 30,
+    "z_image_turbo": 30,
 }
 _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "sdxl": 1536,
@@ -78,6 +83,8 @@ _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "moss_image": 1153,
     "krea2": 3269,
     "krea2_turbo": 3269,
+    "z_image": 1536,
+    "z_image_turbo": 1536,
 }
 _ENCODE: dict[schemas.ArchitectureId, int] = {  # at 512 tokens; CLIP at 77
     "sdxl": 16 << 20,
@@ -87,6 +94,8 @@ _ENCODE: dict[schemas.ArchitectureId, int] = {  # at 512 tokens; CLIP at 77
     "moss_image": 298 << 20,
     "krea2": 196 << 20,
     "krea2_turbo": 196 << 20,
+    "z_image": 196 << 20,
+    "z_image_turbo": 196 << 20,
 }
 
 
@@ -120,6 +129,8 @@ def _module(arch: str, slot: str, key: str) -> str | None:
     if slot == "checkpoint":
         return next((name for name, prefixes in _CHECKPOINT_MODULES.items() if key.startswith(prefixes)), None)
     if slot == "diffusion_model":
+        if key.startswith(("text_encoders.", "vae.")):  # all-in-one checkpoints
+            return None
         # Anima 3.8B runs its adapter inside the transformer
         adapter = arch == "anima" and {"llm_adapter", "text_conditioner"} & set(key.split(".")[:3])
         return "conditioner" if adapter else "denoiser"
@@ -135,7 +146,7 @@ def _keeps_fp8(arch: str, module: str, key: str, header: dict[str, Any], quantiz
         key.endswith("._weight_qdata")
         or layer in quantized
         or any(f"{layer}.{side}" in header for side in ("weight_scale", "scale_weight", "comfy_quant"))
-        or (arch.startswith("krea2") and module == "denoiser")
+        or (arch.startswith(("krea2", "z_image")) and module == "denoiser")
         or (arch == "anima_3_8b" and module == "text_encoder_2")
     )
 

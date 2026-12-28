@@ -7,7 +7,7 @@ from safetensors.torch import save_file
 from better_diffusion_ui import kitchen
 from better_diffusion_ui.pipelines import quant
 from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_weights
-from better_diffusion_ui.pipelines.quant import QuantLinear, enable_quant_matmul
+from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight, enable_quant_matmul
 
 N, K, ROT = 32, 256, 16
 
@@ -310,9 +310,16 @@ def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
     save_file(
         {f"qkv.{k}": v for k, v in _grouped(torch.randn(N, K), 4, "asym_w4a8_int8").items()}, tmp_path / "q.safetensors"
     )
-    qw = load_weights(tmp_path / "q.safetensors")["qkv.weight"]
+    grouped = load_weights(tmp_path / "q.safetensors")["qkv.weight"]
+    tiled = {
+        "weight": torch.randint(256, (256, K // 2), dtype=torch.uint8),
+        "weight_scale": torch.rand(256, K // 16).to(torch.float8_e4m3fn),
+        "weight_scale_2": torch.tensor(0.5),
+    }
+    flat = tiled | {"weight_scale": tiled["weight_scale"].flatten()}
 
-    parts = qw.chunk(2, dim=0)
-
-    assert [p.shape for p in parts] == [torch.Size((N // 2, K))] * 2
-    torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), qw.dequantize())
+    for qw in (grouped, *(QuantWeight("qkv", {"format": "nvfp4"}, dict(t)) for t in (tiled, flat))):
+        parts = qw.chunk(2, dim=0)
+        assert all(isinstance(p, QuantWeight) for p in parts)
+        assert [p.shape for p in parts] == [torch.Size((qw.shape[0] // 2, K))] * 2
+        torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), qw.dequantize())

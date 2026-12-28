@@ -41,8 +41,8 @@ def rms_rope(
     eps: float,
     op: str,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """RMS-normalize and rotate [B, H, L, D] queries and keys at once; cos and sin are [L, D/2]."""
-    table = torch.stack((cos, -sin, sin, cos), dim=-1).view(1, 1, *cos.shape, 2, 2)
+    """RMS-normalize and rotate [B, H, L, D] queries and keys at once; cos and sin are [L, D/2] or [B, L, D/2]."""
+    table = torch.stack((cos, -sin, sin, cos), dim=-1).view(-1, 1, *cos.shape[-2:], 2, 2)
     return getattr(ck, op)(q, k, table, q_scale, k_scale, eps)
 
 

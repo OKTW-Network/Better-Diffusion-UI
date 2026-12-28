@@ -229,12 +229,15 @@ class QuantWeight:
     def chunk(self, chunks: int, dim: int = 0) -> tuple[Any, ...]:
         """Split output rows (fused qkv) without dequantizing."""
         # tiled scales split only at 128-row boundaries, and reshaped GGUF rows are not whole blocks
-        if dim != 0 or self.format in _BLOCK_SCALED or self.conf.get("reshaped"):
+        tensors, tiled = dict(self.tensors), self.format in _BLOCK_SCALED
+        if dim != 0 or (tiled and self.shape[0] % (128 * chunks)) or self.conf.get("reshaped"):
             return self.dequantize().chunk(chunks, dim)
-        parts = [dict(self.tensors) for _ in range(chunks)]
+        if tiled:
+            tensors["weight_scale"] = tensors["weight_scale"].reshape(self.shape[0], -1)
+        parts = [dict(tensors) for _ in range(chunks)]
         for key in _ROW_KEYS:
             rows = 1 if key == "weight_correction" else 0
-            if (t := self.tensors.get(key)) is not None and t.dim() > rows and t.shape[rows] == self.shape[0]:
+            if (t := tensors.get(key)) is not None and t.dim() > rows and t.shape[rows] == self.shape[0]:
                 for part, piece in zip(parts, t.chunk(chunks, rows)):
                     part[key] = piece
         return tuple(QuantWeight(self.layer, self.conf, p) for p in parts)
@@ -249,6 +252,8 @@ class QuantWeight:
 
     @classmethod
     def __torch_function__(cls, func, types, args=(), kwargs=None):
+        if func is torch.chunk:
+            return args[0].chunk(*args[1:], **(kwargs or {}))
         dense = lambda a: a.dequantize() if isinstance(a, QuantWeight) else a
         return func(*tree_map(dense, args), **tree_map(dense, kwargs or {}))
 

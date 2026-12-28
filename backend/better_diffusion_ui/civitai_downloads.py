@@ -61,8 +61,8 @@ async def submit(req: DownloadRequest) -> Download:
     file = next((f for f in version.files if f.id == req.file_id), None)
     if file is None:
         raise ValueError("file not found in this version, or not a .safetensors file")
-    if req.folder not in version.folders:
-        raise ValueError(f"{model.get('type')} for {version.base_model} cannot go into {req.folder}")
+    if req.folder not in file.folders:
+        raise ValueError(f"{file.name} for {version.base_model} cannot go into {req.folder}")
     name = models.validate_safetensors_relpath(file.name)
     target = models.model_path(req.folder, name)
     if target.exists() or await asyncio.to_thread(models.find_shortcuts, target):

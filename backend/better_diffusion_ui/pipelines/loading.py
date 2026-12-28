@@ -16,8 +16,8 @@ from typing import Any, BinaryIO
 import torch
 import torch.nn.functional as F
 from accelerate import init_empty_weights
-from diffusers import AutoencoderKLQwenImage
-from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
+from diffusers import AutoencoderKL, AutoencoderKLQwenImage
+from diffusers.loaders.single_file_utils import convert_ldm_vae_checkpoint, convert_wan_vae_to_diffusers
 from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
 from gguf import GGMLQuantizationType
 from safetensors import safe_open
@@ -398,6 +398,27 @@ def vae_image_channels(sd: dict[str, torch.Tensor]) -> dict[str, int]:
     return {"in_channels": dim("encoder.conv_in.weight", 1), "out_channels": dim("decoder.conv_out.weight", 0)}
 
 
+def load_autoencoder_kl(
+    raw_sd: dict[str, torch.Tensor], dtype: torch.dtype, label: str, **config: Any
+) -> AutoencoderKL:
+    """Load an SDXL or FLUX.1 VAE from LDM or diffusers keys; `config` holds the values the two differ in."""
+    is_diffusers = "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd
+    return instantiate_and_load(
+        lambda: AutoencoderKL(
+            down_block_types=("DownEncoderBlock2D",) * 4,
+            up_block_types=("UpDecoderBlock2D",) * 4,
+            block_out_channels=(128, 256, 512, 512),
+            layers_per_block=2,
+            sample_size=1024,
+            **vae_image_channels(raw_sd),
+            **config,
+        ),
+        lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
+        dtype,
+        label,
+    )
+
+
 def adapt_qwen_image_vae_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Normalize a Qwen-Image VAE safetensors dict for AutoencoderKLQwenImage."""
     stripped = {strip_any_prefix(k, ("vae.", "first_stage_model.")): v for k, v in raw_sd.items()}
@@ -451,6 +472,7 @@ def instantiate_and_load(
     )
     check_cancelled()
     unexpected = model.load_state_dict(sd, strict=False, assign=True).unexpected_keys
+    del sd, state_dict  # so that the cast below frees each source tensor instead of keeping both copies in RAM
     check_cancelled()
     # older checkpoints store position_ids, now a non-persistent buffer in transformers
     unexpected = [k for k in unexpected if not k.endswith("position_ids")]

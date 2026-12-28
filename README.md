@@ -14,7 +14,7 @@
 
 - **免安裝獨立環境**：首次啟動會在單一資料夾內自動建置 Python 與 PyTorch 環境，不弄亂系統。選好模型後按下 **生成** 就會自動下載並開始生成。
 - **三大廠牌顯示卡皆支援**：跨 Windows、Linux 與 WSL2 支援 NVIDIA、AMD、Intel 顯示卡，自動偵測硬體並搭配對應的 PyTorch 環境。
-- **多架構、模型管理與 Civitai**：支援 SDXL、Anima、Anima 3.8B、MOSS-Image 與 Krea 2，以及 LoRA、量化 `.safetensors` 與 `.gguf` 權重。內建 **模型管理** 與 Civitai 搜尋，可一鍵下載並自動補上封面與觸發詞。
+- **多架構、模型管理與 Civitai**：支援 SDXL、Anima、Anima 3.8B、MOSS-Image、Krea 2 與 Z-Image，以及 LoRA、量化 `.safetensors` 與 `.gguf` 權重。內建 **模型管理** 與 Civitai 搜尋，可一鍵下載並自動補上封面與觸發詞。
 - **兼顧效能與低記憶體**：提供多段 CPU Offload 與側欄即時 VRAM／RAM 預估，低 VRAM 顯示卡也能執行大模型，同時支援平行快速載入、`torch.compile`、低精度加速、INT8 Attention 與快取加速（附模型校準）。
 - **順手的創作工作流**：支援批次生成、Profiles（儲存、快速切換與部分套用設定）、Danbooru 標籤自動補完與 A1111 權重語法（SDXL / Anima）。生成的 PNG 會內嵌完整參數，瀏覽歷史紀錄可一鍵還原。
 - **電腦與手機都好用**：區網手機或平板掃描 QR Code 即可遠端操作與觀看即時預覽。介面支援繁體中文、簡體中文、日文與英文。
@@ -58,6 +58,7 @@
 
 - **預設模型與 Civitai**：選單中的預設模型會自動下載。左側 **模型管理** 可瀏覽本機模型、設定封面與觸發詞（也能從 Civitai 自動補齊），切到 **Civitai** 即可搜尋或貼上模型網址一鍵下載（部分模型需先設定 Civitai API 金鑰）。
 - **Krea 2**：主模型須先同意 Krea 2 授權條款才能下載，因此不會自動下載。可從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重放入 `data/models/krea2/transformer/`，或在 **模型管理 → Civitai** 搜尋下載（仍應遵守該模型授權）。Text Encoder 與 VAE 會在首次生成時自動下載。架構請選擇對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
+- **Z-Image**：各元件會自動下載。Turbo 官方權重是 fp32，主模型約 24.6 GB（基礎版約 12.3 GB），載入時約需 25 GB 可用 RAM。想省空間或 RAM，可自行放入 bf16 或量化版。Turbo 預設 8 步、CFG 1、不使用負面提示詞。
 - **LoRA**：支援常見 kohya、ComfyUI 與 diffusers 格式，放入對應架構的 `lora/` 資料夾即可調整強度。決定強度後若要大量生成，可在 **系統** 分頁開啟 **融合 LoRA**，減少每步的額外耗時。
 - **量化模型與 GGUF**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等量化 `.safetensors`，以及擴散模型與 Text Encoder 的 `.gguf`（Q2_K–Q8_0、IQ4，SDXL 僅 UNet 支援 GGUF，請選 Split 版）。放入對應元件資料夾即可自動辨識。建議在 **系統** 分頁開啟 **加速量化模型**（W4A4、FP8 模型與 Intel 顯示卡須同時開啟 `torch.compile`，GGUF 也建議開啟 以獲得接近原版的速度）。
 
@@ -72,6 +73,8 @@
 | **Anima 3.8B** | `data/models/anima_3_8b/` | `transformer/`、`text_encoder_2/`、`lora/`（共用 `anima/` 的 `text_encoder/` 與 `vae/`） |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
+| **Z-Image** | `data/models/z_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
+| **Z-Image Turbo** | `data/models/z_image_turbo/` | `transformer/`（共用 `z_image/` 的 `text_encoder/`、`vae/` 與 `lora/`） |
 
 支援分片 `.safetensors` 權重、軟連結（soft link）與 Windows 捷徑（`.lnk`，不支援網路位置），新增檔案後在介面按重新整理即可選用。
 
@@ -87,6 +90,7 @@
 | **Anima 3.8B** | 20–24 GB | 12 GB | 6–8 GB | 32 GB+ |
 | **MOSS-Image**（量化／原版） | 20–24 ／ 32 GB | 12–16 ／ 20–24 GB | 6–8 GB | 32+ ／ 48–64 GB |
 | **Krea 2**（量化／原版） | 24+ ／ 40–48 GB | 16–20 ／ 32 GB | 6–8 GB | 32+ ／ 64 GB+ |
+| **Z-Image** | 24 GB | 16 GB | 4–6 GB | 32 GB+ |
 
 在 **系統** 分頁的 **CPU Offload** 可依硬體選擇模式：
 

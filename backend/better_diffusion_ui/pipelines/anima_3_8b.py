@@ -391,16 +391,15 @@ def load(spec: loading.LoadSpec) -> Anima38BRunner:
     """Load Anima 3.8B component safetensors into an Anima38BRunner."""
     raw_sd = loading.load_weights(spec.paths["diffusion_model"])
     module_paths = [loading.strip_any_prefix(k, anima.CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
-    transformer_sd = adapt_bundle_state_dict(raw_sd)
+    sds = [adapt_bundle_state_dict(raw_sd)]  # popped, so that instantiate_and_load can free the tensors
     del raw_sd
-    num_layers = anima.num_transformer_blocks(transformer_sd)
+    num_layers = anima.num_transformer_blocks(sds[0])
     transformer = loading.instantiate_and_load(
         lambda: Anima38BTransformer(**anima.TRANSFORMER_CONFIG, num_layers=num_layers),
-        transformer_sd,
+        lambda _: sds.pop(),
         spec.dtype,
         "Anima 3.8B Transformer",
     )
-    del transformer_sd
     denoiser_cache = cache.DenoiserCache(transformer, anima.CACHE_SEAM, "anima_3_8b")
     text_encoder_2 = loading.instantiate_and_load(
         build_qwen35_encoder,

@@ -507,7 +507,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
             /** Label */
             label: string;
             /** Folder */
@@ -600,6 +600,11 @@ export interface components {
             fp?: string | null;
             /** Sha256 */
             sha256?: string | null;
+            /**
+             * Folders
+             * @description Model folders it can be downloaded into; empty when unsupported
+             */
+            folders: string[];
         };
         /** CivitaiImage */
         CivitaiImage: {
@@ -686,11 +691,6 @@ export interface components {
             files: components["schemas"]["CivitaiFile"][];
             /** Images */
             images: components["schemas"]["CivitaiImage"][];
-            /**
-             * Folders
-             * @description Model folders it can be downloaded into; empty when unsupported
-             */
-            folders: string[];
         };
         /** ComponentSlot */
         ComponentSlot: {
@@ -860,7 +860,7 @@ export interface components {
              * @default sdxl
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
             /** Components */
             components?: {
                 [key: string]: string;
@@ -1100,7 +1100,7 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
             /** Components */
             components: {
                 [key: string]: string;
@@ -1391,7 +1391,7 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture?: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture?: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
             /** Components */
             components?: {
                 [key: string]: string;
@@ -1900,7 +1900,7 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
             /** Components */
             components?: {
                 [key: string]: string;

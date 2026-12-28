@@ -32,6 +32,8 @@ BASE_MODELS: dict[str, tuple[schemas.ArchitectureId, ...]] = {
     "Anima": ("anima", "anima_3_8b"),
     "Krea 2": ("krea2",),
     "MOSS Image": ("moss_image",),
+    "ZImageBase": ("z_image",),
+    "ZImageTurbo": ("z_image_turbo",),
 }
 # search filter option -> Civitai baseModels it covers
 BASE_MODEL_FILTERS: dict[str, list[str]] = {
@@ -40,7 +42,12 @@ BASE_MODEL_FILTERS: dict[str, list[str]] = {
 }
 LORA_TYPES = ("LORA", "LoCon", "DoRA")
 MODEL_TYPES = ("Checkpoint", *LORA_TYPES, "VAE")
-_SLOT_KEYS = {"Checkpoint": ("checkpoint", "diffusion_model"), "VAE": ("vae",)}
+# model type, or the type of a file attached to a model -> slots it goes into
+_SLOT_KEYS = {
+    "Checkpoint": ("checkpoint", "diffusion_model"),
+    "VAE": ("vae",),
+    "Text Encoder": ("text_encoder", "text_encoder_2"),
+}
 SFW_MAX_LEVEL = 2  # PG and PG-13
 
 
@@ -127,6 +134,7 @@ class CivitaiFile(BaseModel):
     primary: bool = False
     fp: str | None = None
     sha256: str | None = None
+    folders: list[str] = Field(description="Model folders it can be downloaded into; empty when unsupported")
 
 
 class CivitaiVersion(BaseModel):
@@ -136,7 +144,6 @@ class CivitaiVersion(BaseModel):
     trained_words: list[str]
     files: list[CivitaiFile] = Field(description="SafeTensor files only")
     images: list[CivitaiImage]
-    folders: list[str] = Field(description="Model folders it can be downloaded into; empty when unsupported")
 
 
 class CivitaiModel(BaseModel):
@@ -178,6 +185,9 @@ def parse_version(v: dict, model_type: str) -> CivitaiVersion:
                 primary=bool(f.get("primary")),
                 fp=(f.get("metadata") or {}).get("fp"),
                 sha256=(f.get("hashes") or {}).get("SHA256"),
+                folders=target_folders(
+                    f["type"] if f.get("type") in _SLOT_KEYS else model_type, v.get("baseModel") or ""
+                ),
             )
             for f in v.get("files") or []
             if (f.get("metadata") or {}).get("format") == "SafeTensor" and f["name"].lower().endswith(".safetensors")
@@ -192,7 +202,6 @@ def parse_version(v: dict, model_type: str) -> CivitaiVersion:
             for i in v.get("images") or []
             if i.get("type", "image") == "image" and i.get("url")
         ],
-        folders=target_folders(model_type, v.get("baseModel") or ""),
     )
 
 

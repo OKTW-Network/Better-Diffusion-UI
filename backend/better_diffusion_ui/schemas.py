@@ -60,7 +60,9 @@ class JobReporter(Protocol):
 
 
 BatchSeedMode = Literal["increment", "random"]
-ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo"]
+ArchitectureId = Literal[
+    "sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo", "z_image", "z_image_turbo"
+]
 CpuOffloadMode = Literal["off", "model", "streaming", "sequential"]
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
 

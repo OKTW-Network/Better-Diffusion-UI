@@ -14,7 +14,7 @@ A web UI for running AI image generation models locally, designed to work comfor
 
 - **Self-contained & portable**: First launch automatically sets up Python and PyTorch inside one folder without cluttering your system. Pick a model and click **Generate** to auto-download and start generating.
 - **NVIDIA, AMD, and Intel GPUs**: Works across Windows, Linux, and WSL2, automatically detecting your hardware and installing the matching PyTorch build.
-- **Multiple architectures, Model Manager & Civitai**: Supports SDXL, Anima, Anima 3.8B, MOSS-Image, and Krea 2, along with LoRAs, quantized `.safetensors`, and `.gguf` weights. Built-in **Models** manager with Civitai search, one-click download, and automatic cover and trigger-word lookup.
+- **Multiple architectures, Model Manager & Civitai**: Supports SDXL, Anima, Anima 3.8B, MOSS-Image, Krea 2, and Z-Image, along with LoRAs, quantized `.safetensors`, and `.gguf` weights. Built-in **Models** manager with Civitai search, one-click download, and automatic cover and trigger-word lookup.
 - **Fast and memory-friendly**: Offers multi-level CPU Offload and live sidebar VRAM/RAM estimates so lower-VRAM GPUs can still run large models, paired with parallel fast loading, `torch.compile`, low-precision acceleration, INT8 Attention, and step-skipping Cache (with per-model calibration).
 - **Streamlined workflow**: Supports batch generation, Profiles (save, switch, and partially apply settings), Danbooru tag autocomplete, and A1111 prompt weighting (SDXL / Anima). Generated PNGs embed full parameters for one-click restore from history.
 - **Desktop and mobile friendly**: Scan a QR code to control and watch live previews from a phone or tablet on your LAN. The UI supports English, Traditional Chinese, Simplified Chinese, and Japanese.
@@ -58,6 +58,7 @@ Supports Windows x64, Linux x86_64 (including WSL2), and Linux arm64 (NVIDIA onl
 
 - **Default models & Civitai**: Default models in the dropdown auto-download. The **Models** page in the sidebar lets you browse local models, set covers and trigger words, and auto-fill them from Civitai. Switch to **Civitai** to search (or paste a model URL) and download in one click; some models require adding a Civitai API key.
 - **Krea 2**: The main diffusion model requires accepting the Krea 2 license terms, so it is not auto-downloaded. Download weights from Hugging Face ([`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw), [`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo), or [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)) into `data/models/krea2/transformer/`, or search and download under **Models → Civitai** (still subject to the model's license). The text encoder and VAE auto-download on first generation; select Raw or Turbo to match your weights (Turbo defaults to 8 steps, CFG 1, and no negative prompt).
+- **Z-Image**: All components auto-download. The official Turbo weights are fp32, so its diffusion model is about 24.6 GB (12.3 GB for the base model) and needs about 25 GB of free RAM while loading. To save space or RAM, add a bf16 or quantized version yourself. Turbo defaults to 8 steps, CFG 1, and no negative prompt.
 - **LoRAs**: Supports common kohya, ComfyUI, and diffusers formats—place them in the architecture's `lora/` folder to adjust strength from the generation screen. Once you settle on strengths for batch generation, enable **Fuse LoRA** in the **System** tab to eliminate per-step overhead.
 - **Quantized models & GGUF**: Supports common ComfyUI and Unsloth quantized `.safetensors` (FP8 / INT8 / W4A8, etc.) as well as `.gguf` (Q2_K–Q8_0, IQ4) for diffusion models and text encoders (for SDXL, only the UNet supports GGUF; use the Split architecture). Place them in the matching component folder for automatic detection. Enable **Faster Quantized Models** in the **System** tab (W4A4, FP8, and Intel GPUs also require `torch.compile`; `torch.compile` is also recommended for GGUF for speed close to unquantized weights).
 
@@ -72,6 +73,8 @@ All personal data lives under `data/` (override with `BETTER_DIFFUSION_UI_DATA`)
 | **Anima 3.8B** | `data/models/anima_3_8b/` | `transformer/`, `text_encoder_2/`, `lora/` (shares `text_encoder/` and `vae/` from `anima/`) |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`, `text_encoder/`, `vae/`, `lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`, `text_encoder/`, `vae/`, `lora/` |
+| **Z-Image** | `data/models/z_image/` | `transformer/`, `text_encoder/`, `vae/`, `lora/` |
+| **Z-Image Turbo** | `data/models/z_image_turbo/` | `transformer/` (shares `text_encoder/`, `vae/`, and `lora/` from `z_image/`) |
 
 Sharded `.safetensors` weights, symlinks, and Windows shortcuts (`.lnk`, local paths only; network paths are not supported) are supported. Click refresh in the UI after adding files.
 
@@ -87,6 +90,7 @@ Estimates are for generating `1024×1024` images; actual usage varies with resol
 | **Anima 3.8B** | 20–24 GB | 12 GB | 6–8 GB | 32 GB+ |
 | **MOSS-Image** (Quantized / Full) | 20–24 / 32 GB | 12–16 / 20–24 GB | 6–8 GB | 32+ / 48–64 GB |
 | **Krea 2** (Quantized / Full) | 24+ / 40–48 GB | 16–20 / 32 GB | 6–8 GB | 32+ / 64 GB+ |
+| **Z-Image** | 24 GB | 16 GB | 4–6 GB | 32 GB+ |
 
 Choose a **CPU Offload** mode in the **System** tab to match your hardware:
 

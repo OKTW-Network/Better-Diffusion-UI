@@ -370,13 +370,13 @@ function ModelView({
               <p className="font-mono text-xs break-words select-all">{version.trained_words.join(', ')}</p>
             </div>
           )}
-          {version.folders.length === 0 && (
+          {version.files.some((f) => f.folders.length === 0) && (
             <p className="text-xs text-muted-foreground">{t('unsupportedBaseModel', { base: version.base_model })}</p>
           )}
           {download.isError && <p className="text-xs break-words text-destructive">{String(download.error)}</p>}
           <div className="grid gap-2">
             {version.files.map((file) => {
-              const folder = folders[file.id] ?? version.folders[0]
+              const folder = folders[file.id] ?? file.folders[0]
               const key = folder ? entryKey({ folder, name: file.name }) : ''
               const downloaded = key ? libraryKeys.has(key) : false
               const last = key ? latestDownloads.get(key) : undefined
@@ -395,12 +395,12 @@ function ModelView({
                       {file.fp && ` · ${file.fp}`}
                     </span>
                   </div>
-                  {version.folders.length > 1 && (
+                  {file.folders.length > 1 && (
                     <FilterSelect
                       label={t('folder')}
                       value={folder}
                       onChange={(v) => setFolders((f) => ({ ...f, [file.id]: v }))}
-                      items={version.folders.map((f) => ({ value: f, label: f }))}
+                      items={file.folders.map((f) => ({ value: f, label: f }))}
                     />
                   )}
                   {downloaded ? (

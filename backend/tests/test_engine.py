@@ -1151,6 +1151,7 @@ def test_every_listed_sampler_and_schedule_runs():
             sched = schedulers.make_shifted_flow_scheduler(name, schedule, 3.0)
             # mirrors Anima's set-timesteps block, which always passes custom sigmas
             sched.set_timesteps(sigmas=np.linspace(1.0, 0.25, 4))
+            sched.set_begin_index(0)  # as ZImagePipeline does
             latents = sample
             for t in sched.timesteps:
                 latents = sched.step(torch.randn_like(latents), t, latents).prev_sample

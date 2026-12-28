@@ -34,7 +34,6 @@ from diffusers import (
 )
 from diffusers.loaders.single_file_utils import (
     convert_ldm_unet_checkpoint,
-    convert_ldm_vae_checkpoint,
     convert_open_clip_checkpoint,
 )
 from diffusers.models.attention_processor import Attention
@@ -74,14 +73,6 @@ _UNET_CONFIG = {
     "upcast_attention": None,
     "projection_class_embeddings_input_dim": 2816,
 }
-_VAE_CONFIG = {
-    "down_block_types": ("DownEncoderBlock2D",) * 4,
-    "up_block_types": ("UpDecoderBlock2D",) * 4,
-    "block_out_channels": (128, 256, 512, 512),
-    "layers_per_block": 2,
-    "sample_size": 1024,
-    "scaling_factor": 0.13025,
-}
 _CLIP_L_CONFIG = {
     "hidden_size": 768,
     "intermediate_size": 3072,
@@ -103,13 +94,7 @@ _CLIP_G_CONFIG = {
 
 
 def _load_vae(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> AutoencoderKL:
-    is_diffusers = "encoder.down_blocks.0.resnets.0.conv1.weight" in raw_sd
-    return loading.instantiate_and_load(
-        lambda: AutoencoderKL(**_VAE_CONFIG, **loading.vae_image_channels(raw_sd)),
-        lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
-        dtype,
-        "SDXL VAE",
-    )
+    return loading.load_autoencoder_kl(raw_sd, dtype, "SDXL VAE", scaling_factor=0.13025)
 
 
 def _adapt_clip_l_state_dict(

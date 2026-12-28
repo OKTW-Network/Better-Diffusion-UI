@@ -294,6 +294,20 @@ def test_instantiate_and_load_keeps_fp32_modules() -> None:
     assert dtypes["norm_out.weight"] == torch.bfloat16
 
 
+def test_instantiate_and_load_frees_each_source_tensor_as_it_converts(monkeypatch) -> None:
+    sources, alive = [], []
+
+    def state_dict(m):
+        sd = {k: torch.zeros(v.shape) for k, v in m.state_dict().items()}
+        sources.extend(weakref.ref(t) for t in sd.values())
+        return sd
+
+    count = lambda *_a, **_k: alive.append(sum(ref() is not None for ref in sources))
+    monkeypatch.setattr(loading, "report_phase", count)  # called right before the first conversion
+    instantiate_and_load(_Model, state_dict, torch.bfloat16, "test")
+    assert alive == [0]  # the model's parameters hold the storage now
+
+
 def test_vae_image_channels_finds_rgba_in_any_key_format_and_defaults_to_rgb() -> None:
     full_checkpoint = {
         "model.diffusion_model.input_blocks.0.0.weight": torch.empty(320, 4, 3, 3),

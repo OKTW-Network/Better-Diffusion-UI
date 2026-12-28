@@ -101,6 +101,17 @@ CALIBRATIONS: dict[str, Calibration] = {
             (33.17, 7.215, 4.993, 5.751, 13.62, 68.12, 195.7),
         ),
     ),
+    "z_image": Calibration(
+        (11810.0, -3395.0, 12.61, 64.93, -4.445),
+        (0.1187, 0.1823),
+        (1111.0, 44.02, 12.25, 2.661, 0.571, 0.1788, 0.1069),
+        (
+            (3.75, 532.9, 1391.0, 6091.0, 23250.0, 76860.0, 197400.0),
+            (4.759, 70.49, 329.4, 1552.0, 5126.0, 9055.0, 14740.0),
+            (6.712, 12.17, 29.71, 135.1, 514.3, 852.2, 733.5),
+            (9.681, 2.844, 2.905, 5.426, 17.46, 37.33, 38.86),
+        ),
+    ),
 }
 CALIBRATIONS["sdxl_v"] = CALIBRATIONS["sdxl"]._replace(
     poly=(1413.0, -1836.0, 880.0, -183.2, 14.04), reach=(0.1851, 0.4307)
@@ -513,8 +524,9 @@ class Tap:
     def leave(self, _module: nn.Module, args: Any) -> Any:
         hidden = args[0]
         if self.forecast:
-            return (hidden + self.forecast.pop(0).to(hidden), *args[1:])
-        self.recorded.append(hidden - self.entered.pop(0).flatten(1, -2))
+            return (hidden + self.forecast.pop(0)[:, : hidden.shape[1]].to(hidden), *args[1:])
+        entered = self.entered.pop(0).reshape(len(hidden), -1, hidden.shape[-1])
+        self.recorded.append(hidden[:, : entered.shape[1]] - entered)  # Z-Image's text tokens follow the image's
         return None
 
     def clear(self) -> None:
@@ -539,8 +551,8 @@ class Seam:
 def tap_between(embedder: str, head: str) -> Callable[[Any, Tap], list[Any]]:
     """Tap a transformer from the output of its image `embedder` to the input of its output `head`."""
     return lambda denoiser, tap: [
-        getattr(denoiser, embedder).register_forward_hook(tap.enter),
-        getattr(denoiser, head).register_forward_pre_hook(tap.leave),
+        denoiser.get_submodule(embedder).register_forward_hook(tap.enter),
+        denoiser.get_submodule(head).register_forward_pre_hook(tap.leave),
     ]
 
 
@@ -666,6 +678,8 @@ class _Run:
 
     def denoise(self, *args: Any, **kwargs: Any) -> Any:
         x = args[0] if args else kwargs["hidden_states"]
+        if isinstance(x, list):
+            x = torch.stack(x)
         if self.branch == 0:
             self._begin(x, (x.shape, kwargs.get("sample_skip_layers")))
         branch = self.branch

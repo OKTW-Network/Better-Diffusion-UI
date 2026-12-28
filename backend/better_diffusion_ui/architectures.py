@@ -99,6 +99,8 @@ UNSLOTH_MOSS_REVISIONS = {
 }
 QWEN35_4B_REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 QWEN3_VL_4B_REVISION = "ebb281ec70b05090aa6165b016eac8ec08e71b17"
+Z_IMAGE_REVISION = "04cc4abb7c5069926f75c9bfde9ef43d49423021"
+Z_IMAGE_TURBO_REVISION = "f332072aa78be7aecdf3ee76d5c247082da564a6"
 # Pinned: the loader understands this snapshot's Semantic Connector v2 bundle
 ANIMA_3_8B_REVISION = "3ef641256377dc4e7efbf35d426ca31c1fe5180b"
 
@@ -108,6 +110,14 @@ _ANIMA_TOKENIZER = TokenizerSource(
         "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
         "text_encoder/t5_tokenizer/tokenizer.json": "t5_tokenizer/tokenizer.json",
     },
+)
+_Z_IMAGE_TOKENIZER = TokenizerSource(
+    "Tongyi-MAI/Z-Image-Turbo",
+    {
+        "text_encoder/tokenizer.json": "tokenizer/tokenizer.json",
+        "text_encoder/tokenizer_config.json": "tokenizer/tokenizer_config.json",  # has the chat template
+    },
+    revision=Z_IMAGE_TURBO_REVISION,
 )
 TOKENIZER_SOURCES: dict[str, tuple[TokenizerSource, ...]] = {
     "sdxl": (
@@ -146,6 +156,8 @@ TOKENIZER_SOURCES: dict[str, tuple[TokenizerSource, ...]] = {
             revision=QWEN3_VL_4B_REVISION,
         ),
     ),
+    "z_image": (_Z_IMAGE_TOKENIZER,),
+    "z_image_turbo": (_Z_IMAGE_TOKENIZER,),
 }
 
 _SDXL_UNET = {"denoiser": ModuleWeights(Size(2567463684), Size(46260484), Size(49164800), Size(29492480))}
@@ -184,6 +196,22 @@ _QWEN3_VL_4B = DefaultWeightSource(
     repo_file="model.safetensors.index.json",
     weights={"text_encoder": ModuleWeights(Size(4022468096), Size(388958720), Size(100930816), Size(388956160))},
     revision=QWEN3_VL_4B_REVISION,
+)
+_Z_IMAGE = {"denoiser": ModuleWeights(Size(6154908736), Size(11852352), Size(180910336), Size(39321600))}
+# Z-Image and Z-Image Turbo share their text encoder and VAE
+_QWEN3_4B = DefaultWeightSource(
+    filename="qwen3_4b_bf16",
+    repo_id="Tongyi-MAI/Z-Image-Turbo",
+    repo_file="text_encoder/model.safetensors.index.json",
+    weights={"text_encoder": ModuleWeights(Size(4022468096), Size(388958720), Size(100930816), Size(388956160))},
+    revision=Z_IMAGE_TURBO_REVISION,
+)
+_FLUX_VAE = DefaultWeightSource(
+    filename="flux1_vae.safetensors",
+    repo_id="Tongyi-MAI/Z-Image-Turbo",
+    repo_file="vae/diffusion_pytorch_model.safetensors",
+    weights={"vae": ModuleWeights(Size(83819683), Size(10740515), Size(4721664), Size(2359808))},
+    revision=Z_IMAGE_TURBO_REVISION,
 )
 DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSource, ...]] = {
     ("sdxl", "checkpoint"): (
@@ -353,6 +381,28 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ("krea2", "vae"): (_QWEN_IMAGE_VAE,),
     ("krea2_turbo", "text_encoder"): (_QWEN3_VL_4B,),
     ("krea2_turbo", "vae"): (_QWEN_IMAGE_VAE,),
+    ("z_image", "diffusion_model"): (
+        DefaultWeightSource(
+            filename="z_image_bf16",
+            repo_id="Tongyi-MAI/Z-Image",
+            repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
+            weights=_Z_IMAGE,
+            revision=Z_IMAGE_REVISION,
+        ),
+    ),
+    ("z_image", "text_encoder"): (_QWEN3_4B,),
+    ("z_image", "vae"): (_FLUX_VAE,),
+    ("z_image_turbo", "diffusion_model"): (
+        DefaultWeightSource(
+            filename="z_image_turbo_fp32",
+            repo_id="Tongyi-MAI/Z-Image-Turbo",
+            repo_file="transformer/diffusion_pytorch_model.safetensors.index.json",
+            weights=_Z_IMAGE,
+            revision=Z_IMAGE_TURBO_REVISION,
+        ),
+    ),
+    ("z_image_turbo", "text_encoder"): (_QWEN3_4B,),
+    ("z_image_turbo", "vae"): (_FLUX_VAE,),
 }
 
 
@@ -404,6 +454,8 @@ _ANIMA_3_8B_CACHES = _caches(teacache=0.4, seacache=0.3, easycache=0.3, speckcas
 _MOSS_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.12, easycache=0.12, speckcast=0.12)
 _KREA2_CACHES = _caches(teacache=0.15, seacache=0.2, easycache=0.12, speckcast=0.15)
 _KREA2_TURBO_CACHES = _caches(warmup=3, teacache=0.15, seacache=0.3, easycache=0.12, speckcast=0.5)
+_Z_IMAGE_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.2, easycache=0.25, speckcast=0.15)
+_Z_IMAGE_TURBO_CACHES = _caches(warmup=3, teacache=0.35, seacache=0.3, easycache=0.3, speckcast=0.5)
 
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
@@ -540,6 +592,32 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         for arch_id, label, steps, cfg, caches in (
             ("krea2", "Krea 2 Raw", 28, 5.5, _KREA2_CACHES),
             ("krea2_turbo", "Krea 2 Turbo", 8, 1.0, _KREA2_TURBO_CACHES),
+        )
+    },
+    **{
+        arch_id: ArchitectureInfo(
+            id=arch_id,
+            label=label,
+            folder=arch_id,
+            lora_folder="z_image/lora",
+            default_steps=steps,
+            default_cfg=cfg,
+            dimension_multiple=16,
+            slots=[
+                # separate, or the UI would pick one's local model for the other instead of downloading its default
+                _slot(arch_id, "diffusion_model", "Diffusion Model", f"{arch_id}/transformer"),
+                _slot(arch_id, "text_encoder", "Text Encoder (Qwen3-4B)", "z_image/text_encoder"),
+                _slot(arch_id, "vae", "VAE (FLUX.1)", "z_image/vae"),
+            ],
+            samplers=list(SHIFTED_FLOW_SAMPLERS),
+            default_sampler="Euler",
+            schedulers=SHIFTED_FLOW_SAMPLERS,
+            defaults=SamplingOptions(shift=shift),
+            caches=caches,
+        )
+        for arch_id, label, steps, cfg, shift, caches in (
+            ("z_image", "Z-Image", 28, 5.0, 6.0, _Z_IMAGE_CACHES),
+            ("z_image_turbo", "Z-Image Turbo", 8, 1.0, 3.0, _Z_IMAGE_TURBO_CACHES),
         )
     },
 }

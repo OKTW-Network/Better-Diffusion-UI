@@ -153,6 +153,10 @@ _QWEN_IMAGE_VAE = _Spec(
     "OzzyGT/taew2_1", "taew2_1.safetensors", "4f23bfa06fbb9bc3331d70db8c1dfc5eb2cd1441",
     _taew_decoder, _taew_keys, lambda x: x[:, :, -1], _decode_taew,
 )  # fmt: skip
+_FLUX_VAE = _Spec(
+    "madebyollin/taef1", "diffusion_pytorch_model.safetensors", "b1b2d00e9e440cfbf3dedb34266864da86016ceb",
+    lambda: _taesd_decoder(16), _diffusers_tiny_keys, lambda x: x,
+)  # fmt: skip
 SPECS: dict[str, _Spec] = {
     "sdxl": _SDXL,
     "sdxl_split": _SDXL,
@@ -160,6 +164,8 @@ SPECS: dict[str, _Spec] = {
     "anima_3_8b": _QWEN_IMAGE_VAE,
     "krea2": _QWEN_IMAGE_VAE,  # the runner unpacks its latents to [B, C, T, H, W]
     "krea2_turbo": _QWEN_IMAGE_VAE,
+    "z_image": _FLUX_VAE,
+    "z_image_turbo": _FLUX_VAE,
     "moss_image": _Spec(
         "madebyollin/taef2", "taef2.safetensors", "bd244ebfe4398c84fbf312a2f1c868c676b500e3",
         lambda: _taesd_decoder(32, use_midblock_gn=True), _diffusers_tiny_keys, _unpatchify,

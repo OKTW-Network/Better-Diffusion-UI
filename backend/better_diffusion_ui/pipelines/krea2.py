@@ -261,12 +261,11 @@ class Krea2Runner:
 
 def load(spec: loading.LoadSpec) -> Krea2Runner:
     """Load Krea 2 (Raw or Turbo, same architecture) component safetensors into a Krea2Runner."""
-    raw_sd = loading.load_weights(spec.paths["diffusion_model"])
-    module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in raw_sd]
+    sds = [loading.load_weights(spec.paths["diffusion_model"])]  # popped, so instantiate_and_load can free the tensors
+    module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in sds[0]]
     transformer = loading.instantiate_and_load(
-        Krea2Transformer2DModel, adapt_transformer_state_dict(raw_sd), spec.dtype, "Krea 2 Transformer"
+        Krea2Transformer2DModel, lambda _: adapt_transformer_state_dict(sds.pop()), spec.dtype, "Krea 2 Transformer"
     )
-    del raw_sd
     denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "krea2")
 
     # Prompts are text-only, so the vision tower in the checkpoint is never built

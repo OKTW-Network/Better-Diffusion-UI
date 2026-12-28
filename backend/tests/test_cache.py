@@ -20,8 +20,10 @@ from better_diffusion_ui.pipelines import (
     quant,
     schedulers,
     sdxl,
+    z_image,
 )
 from tests.test_krea2 import _pipe
+from tests.test_z_image import _pipe as z_image_pipe
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +69,16 @@ def _krea2(_monkeypatch):
         ).sample
 
     return dit, krea2._SEAM, call, torch.randn(2, 6, 64), dit.transformer_blocks[0], dit.time_embed
+
+
+def _z_image(_monkeypatch):
+    dit = z_image_pipe().transformer
+    captions = [torch.randn(40, 16), torch.randn(7, 16)]  # guidance pads the shorter prompt
+
+    def call(x, t):
+        return torch.stack([*dit(list(x), torch.full((2,), 1 - t / 1000), captions, return_dict=False)[0]])
+
+    return dit, z_image._SEAM, call, torch.randn(2, 16, 1, 6, 10), dit.layers[0], dit.t_embedder
 
 
 def _anima_3_8b(monkeypatch):
@@ -156,6 +168,7 @@ _TAYLOR = schemas.TaylorSeerCache(method="taylorseer", warmup=1, tail=0, interva
     ("build", "options"),
     [
         (_krea2, _TAYLOR),
+        (_z_image, _TAYLOR),
         (_anima_3_8b, _TAYLOR),
         (_moss, _TAYLOR),
         *(
