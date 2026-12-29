@@ -77,16 +77,28 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
   }, [isExpanded, view.stageStartedAt])
 
   const currentIdx = view.stage ? view.stages.indexOf(view.stage) : -1
-  const badge =
+  const stageBadge =
     currentIdx >= 0 && view.stages.length > 1
       ? `${currentIdx + 1}/${view.stages.length} ${view.stageLabel}`
       : view.stageLabel
   const batchBadge = view.batchProgress
     ? t('batchRound', { current: view.batchProgress.current, total: view.batchProgress.total })
     : null
+  const summaryBadge = batchBadge ?? stageBadge
+  // In batch mode, omit the redundant stage badge from the single-line summary (stages remain in the expanded list).
+  let summaryText = view.text
+  let summaryDetail = view.detail
+  if (batchBadge) {
+    if (view.stage === 'queued') {
+      summaryText = view.stageLabel
+      summaryDetail = view.text
+    } else {
+      summaryText = view.text ?? view.stageLabel
+    }
+  }
   const tooltip = [
     batchBadge,
-    badge,
+    stageBadge,
     view.text,
     view.detail,
   ]
@@ -99,17 +111,12 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
 
   const summaryContent = (
     <>
-      {batchBadge && (
-        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-foreground/85">
-          {batchBadge}
-        </span>
-      )}
       <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-primary">
-        {badge}
+        {summaryBadge}
       </span>
-      {view.text && <span className="min-w-12 shrink-[99] truncate">{view.text}</span>}
-      {view.detail && (
-        <span className="min-w-0 truncate text-muted-foreground">{view.detail}</span>
+      {summaryText && <span className="min-w-12 shrink-[99] truncate">{summaryText}</span>}
+      {summaryDetail && (
+        <span className="min-w-0 truncate text-muted-foreground">{summaryDetail}</span>
       )}
       {expandable &&
         (isExpanded ? (
