@@ -266,7 +266,11 @@ def test_cached_generation_with_torch_compile_reports_its_graphs(monkeypatch):
     monkeypatch.setattr(engine.preview, "decoder", lambda *_: None)
     statuses = []
     reporter = SimpleNamespace(
-        cancelled=lambda: False, status=lambda phase, **_: statuses.append(phase), step=None, total_steps=None
+        cancelled=lambda: False,
+        status=lambda phase, **_: statuses.append(phase),
+        step=None,
+        total_steps=None,
+        timing=lambda *_: None,
     )
     params = engine.GenerateParams(
         architecture="krea2", components={"diffusion_model": "a.safetensors"}, prompt="cat", cache=_TAYLOR

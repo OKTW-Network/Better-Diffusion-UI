@@ -324,73 +324,84 @@ def _generate(
     s: settings.SystemSettings,
     seeds: list[int] | None = None,
 ) -> tuple[list[Image.Image], dict[str, Any]]:
-    pipe = _load(p, r, s)
-    cancelled = r.cancelled
-    if cancelled():
-        raise InterruptedError("cancelled")
-    device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
-    int8_attention = s.int8_attention and ck.int8_attention_is_available(torch.device(device))
-    if kitchen.int8_attention != int8_attention:
-        kitchen.int8_attention = int8_attention
-        torch.compiler.reset()  # each toggle would otherwise add graphs until the model hits its recompile_limit
-    if (denoiser_cache := getattr(pipe, "denoiser_cache", None)) is not None:
-        denoiser_cache.prepare(p.cache)  # may reset torch.compile, which drops the callbacks registered below
-        denoiser_cache.calibration = library.read_meta(library.denoiser(p)).calibration if p.cache else None
-    if p.loras:
-        pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
-    if (vae := getattr(pipe.pipe, "vae", None)) is not None:
-        pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
-    decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), r.status)
+    with pipelines.offload.track_offload() as offload_elapsed:
+        pipe = _load(p, r, s)
+        if (sec := offload_elapsed()) > 0:
+            r.timing("offload", sec)
+        cancelled = r.cancelled
+        if cancelled():
+            raise InterruptedError("cancelled")
+        device = pipe.device  # not _device(): the GPU setting may have changed while the model loaded
+        int8_attention = s.int8_attention and ck.int8_attention_is_available(torch.device(device))
+        if kitchen.int8_attention != int8_attention:
+            kitchen.int8_attention = int8_attention
+            torch.compiler.reset()  # each toggle would otherwise add graphs until the model hits its recompile_limit
+        if (denoiser_cache := getattr(pipe, "denoiser_cache", None)) is not None:
+            denoiser_cache.prepare(p.cache)  # may reset torch.compile, which drops the callbacks registered below
+            denoiser_cache.calibration = library.read_meta(library.denoiser(p)).calibration if p.cache else None
+        if p.loras:
+            pipelines.lora.set_weights(pipe.pipe, [lora.weight for lora in p.loras])
+        if (vae := getattr(pipe.pipe, "vae", None)) is not None:
+            pipelines.set_vae_tiling(vae, s.vae_tile_size if s.vae_tiling else None)
+        decode = preview.decoder(p.architecture, device, _dtype(s.vae_dtype), r.status)
 
-    previews = ThreadPoolExecutor(1, "preview") if decode is not None else None
-    pending: list[Future] = []
+        previews = ThreadPoolExecutor(1, "preview") if decode is not None else None
+        pending: list[Future] = []
 
-    def publish(image: torch.Tensor, decoded: torch.Event) -> None:
-        try:
-            if not pipelines.runtime.wait_event(decoded, cancelled, poll=0.005) or cancelled():
+        def publish(image: torch.Tensor, decoded: torch.Event) -> None:
+            try:
+                if not pipelines.runtime.wait_event(decoded, cancelled, poll=0.005) or cancelled():
+                    return
+                if image.device.type != "cpu":
+                    # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
+                    # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
+                    with pipelines.runtime.side_stream(image.device):
+                        image = image.cpu()
+                r.previews(preview.to_data_urls(image))
+            except Exception:  # a broken preview must never fail the generation itself
+                log.exception("preview failed")
+
+        def on_latents(latents: torch.Tensor | None) -> None:
+            pending[:] = [f for f in pending if not f.done()]
+            # The CPU runs a step ahead, so the last step's preview is usually still waiting for its decode on the GPU;
+            # skip only when two are in flight instead of queueing decodes faster than they publish
+            if previews is None or latents is None or len(pending) > 1:
                 return
-            if image.device.type != "cpu":
-                # A non_blocking D2H copy is only safe to read after a sync, and on Windows ROCm an event recorded
-                # after it is not enough. A blocking copy on an idle stream syncs without waiting for the denoiser.
-                with pipelines.runtime.side_stream(image.device):
-                    image = image.cpu()
-            r.previews(preview.to_data_urls(image))
-        except Exception:  # a broken preview must never fail the generation itself
-            log.exception("preview failed")
+            try:
+                image = decode(latents)  # type: ignore[misc]
+                decoded = torch.Event(latents.device)
+                decoded.record()
+                pending.append(previews.submit(publish, image, decoded))
+            except Exception:  # a broken preview must never fail the generation itself
+                log.exception("preview failed")
 
-    def on_latents(latents: torch.Tensor | None) -> None:
-        pending[:] = [f for f in pending if not f.done()]
-        # The CPU runs a step ahead, so the last step's preview is usually still waiting for its decode on the GPU;
-        # skip only when two are in flight instead of queueing decodes faster than they publish
-        if previews is None or latents is None or len(pending) > 1:
-            return
         try:
-            image = decode(latents)  # type: ignore[misc]
-            decoded = torch.Event(latents.device)
-            decoded.record()
-            pending.append(previews.submit(publish, image, decoded))
-        except Exception:  # a broken preview must never fail the generation itself
-            log.exception("preview failed")
-
-    try:
-        with (
-            _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
-            _compile_and_tuning_status(r.status, cancelled, on_compile_end=getattr(r, "compile_end", None)),
-        ):
-            return pipe.generate(
-                p,
-                r.step,
-                cancelled,
-                on_status=r.status,
-                on_total_steps=r.total_steps,
-                on_latents=on_latents,
-                rng_device="cpu" if s.cpu_rng else device,
-                seeds=seeds,
-            )
-    finally:
-        if previews is not None:
-            previews.shutdown()  # jobs clears job.previews after we return; don't let a late preview land after that
-        pipelines.offload.reset_streamed_blocks()
+            with (
+                _tunable_op(s.tunable_op and torch.cuda.is_available(), p, cancelled),
+                _compile_and_tuning_status(
+                    r.status,
+                    cancelled,
+                    on_compile_end=getattr(r, "compile_end", None),
+                    on_compile_time=lambda sec: r.timing("compile", sec),
+                ),
+            ):
+                images, meta = pipe.generate(
+                    p,
+                    r.step,
+                    cancelled,
+                    on_status=r.status,
+                    on_total_steps=r.total_steps,
+                    on_latents=on_latents,
+                    rng_device="cpu" if s.cpu_rng else device,
+                    seeds=seeds,
+                )
+                return images, meta | {"cpu_offload": s.cpu_offload}
+        finally:
+            if previews is not None:
+                previews.shutdown()  # jobs clears job.previews after we return; don't let a late preview land after that
+            pipelines.offload.reset_streamed_blocks()
+            if (sec := offload_elapsed()) > 0:
+                r.timing("offload", sec)
 
 
 _TUNABLE_POLL_INTERVAL = 0.2
@@ -403,6 +414,7 @@ def _compile_and_tuning_status(
     cancelled: Callable[[], bool],
     *,
     on_compile_end: Callable[[], None] | None = None,
+    on_compile_time: Callable[[float], None] | None = None,
 ):
     """Report torch.compile graphs and TunableOp GEMMs as they happen; neither exposes a total, so show counts.
 
@@ -412,6 +424,8 @@ def _compile_and_tuning_status(
     compiles = 0
     compiling = False
     compile_start_results: int | None = None
+    compile_t0: float | None = None
+    compile_sec = 0.0
 
     tunable = torch.cuda.tunable
     tuning = torch.cuda.is_available() and tunable.is_enabled() and tunable.tuning_is_enabled()
@@ -423,9 +437,11 @@ def _compile_and_tuning_status(
         return sum("*" not in row[1] for row in tunable.get_results())
 
     def handle_compile_start(_args) -> None:
-        nonlocal compiles, compiling, compile_start_results
+        nonlocal compiles, compiling, compile_start_results, compile_t0
         if cancelled():
             raise InterruptedError("cancelled")
+        if compile_t0 is None:
+            compile_t0 = time.perf_counter()
         if tuning and not has_log:
             compile_start_results = concrete_results()
         compiles += 1
@@ -433,10 +449,15 @@ def _compile_and_tuning_status(
         on_status("compiling", graphs=compiles)
 
     def handle_compile_end(_args) -> None:
-        nonlocal compiling
+        nonlocal compiling, compile_t0, compile_sec
         compiling = False
         if on_compile_end is not None:
             on_compile_end()
+        if compile_t0 is not None:
+            compile_sec += time.perf_counter() - compile_t0
+            compile_t0 = None
+            if on_compile_time is not None:
+                on_compile_time(compile_sec)
 
     def poll(baseline: int | None) -> None:
         last = baseline
@@ -479,6 +500,10 @@ def _compile_and_tuning_status(
     try:
         yield
     finally:
+        if compile_t0 is not None:
+            compile_sec += time.perf_counter() - compile_t0
+            if on_compile_time is not None:
+                on_compile_time(compile_sec)
         callback_handler.remove_start_callback(handle_compile_start)
         callback_handler.remove_end_callback(handle_compile_end)
         stop.set()

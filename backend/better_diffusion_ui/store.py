@@ -36,6 +36,8 @@ class ImageMeta(schemas.SamplingOptions):
     sampler: str
     scheduler: str | None = None
     duration_sec: float
+    timings: schemas.Timings | None = Field(None, exclude_if=lambda v: v is None)
+    cpu_offload: schemas.CpuOffloadMode | None = Field(None, exclude_if=lambda v: v is None)
     batch_id: str | None = None
     batch_size: int | None = None
     batch_count: int | None = None

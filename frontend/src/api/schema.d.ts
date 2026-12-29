@@ -1130,6 +1130,9 @@ export interface components {
             scheduler?: string | null;
             /** Duration Sec */
             duration_sec: number;
+            timings?: components["schemas"]["Timings"] | null;
+            /** Cpu Offload */
+            cpu_offload?: ("off" | "model" | "streaming" | "sequential") | null;
             /** Batch Id */
             batch_id?: string | null;
             /** Batch Size */
@@ -1187,6 +1190,13 @@ export interface components {
              * @description Elapsed seconds of completed stages
              */
             stage_durations?: {
+                [key: string]: number;
+            };
+            /**
+             * Overhead Durations
+             * @description Elapsed seconds of compile/offload overhead within this round
+             */
+            overhead_durations?: {
                 [key: string]: number;
             };
             /**
@@ -1855,6 +1865,37 @@ export interface components {
              * @default 0.2
              */
             threshold: number;
+        };
+        /**
+         * Timings
+         * @description Per-stage elapsed seconds for a generation round; compile, tunable_op, and offload are included in the stages above.
+         */
+        Timings: {
+            /** Downloading */
+            downloading?: number | null;
+            /** Loading */
+            loading?: number | null;
+            /** Encoding */
+            encoding?: number | null;
+            /** Generating */
+            generating?: number | null;
+            /** Decoding */
+            decoding?: number | null;
+            /**
+             * Compile
+             * @description Included in stages above: torch.compile time
+             */
+            compile?: number | null;
+            /**
+             * Tunable Op
+             * @description Included in stages above: TunableOp GEMM tuning time
+             */
+            tunable_op?: number | null;
+            /**
+             * Offload
+             * @description Included in stages above: CPU offload setup and weight transfer time
+             */
+            offload?: number | null;
         };
         /** ValidationError */
         ValidationError: {

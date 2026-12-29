@@ -42,7 +42,7 @@ def _reporter(**overrides) -> SimpleNamespace:
     def noop(*_a, **_k) -> None:
         pass
 
-    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "previews", "model_hash"), noop)
+    methods = dict.fromkeys(("step", "total_steps", "status", "progress", "previews", "timing", "model_hash"), noop)
     return SimpleNamespace(**(methods | {"cancelled": lambda: False} | overrides))
 
 
@@ -1330,6 +1330,10 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
                 assert job_ok.progress is None
                 r.previews(["data:image/jpeg;base64,AA=="])
                 assert job_ok.previews == ["data:image/jpeg;base64,AA=="]
+                r.timing("compile", 1.25)
+                r.timing("tunable_op", 0.75)
+                r.timing("offload", 0.5)
+                r.status("decoding")
                 return [Image.new("RGB", (8, 8))], {"prediction": "v_prediction"}
             if p.seed == 2:
                 r.progress(0.4)
@@ -1365,7 +1369,12 @@ def test_jobs_submit_and_worker_lifecycle(tmp_path, monkeypatch):
     assert job_ok.stage_started_at is None
     assert job_ok.stage == "finishing"
     assert "generating" in job_ok.stage_durations
+    assert "finishing" in job_ok.stage_durations
     assert job_ok.images == [saved[0]]
+    assert saved[0].timings is not None
+    assert saved[0].timings.generating is not None
+    assert saved[0].timings.decoding is not None
+    assert (saved[0].timings.compile, saved[0].timings.tunable_op, saved[0].timings.offload) == (1.25, 0.75, 0.5)
     assert (job_ok.images[0].sampler, job_ok.images[0].prediction, job_ok.images[0].steps, job_ok.images[0].model) == (
         "Euler a",
         "v_prediction",
@@ -1437,6 +1446,16 @@ def test_job_reporter_dynamic_stages_monotonic_and_activity() -> None:
     r.status("decoding")
     assert job.stage == "finishing"
     assert "generating" in job.stage_durations
+
+    r.timing("compile", 0.0)
+    r.timing("offload", -1.0)
+    assert job.overhead_durations == {}
+    r.timing("compile", 2.345)
+    r.timing("tunable_op", 1.234)
+    r.timing("offload", 0.456)
+    assert job.overhead_durations == {"compile": 2.35, "tunable_op": 1.23, "offload": 0.46}
+    r.start_batch(1)
+    assert job.overhead_durations == {}
 
 
 def test_run_job_queue_threshold_records_only_real_wait(tmp_path, monkeypatch) -> None:
@@ -1598,6 +1617,58 @@ def test_tunable_status_tracker_transitions(tmp_path) -> None:
         tracker.close()
 
 
+def test_tunable_status_tracker_timing_and_compile_overlap(monkeypatch, tmp_path) -> None:
+    log_file = tmp_path / "tunableop.log"
+    log_file.touch()
+    now = 1.0
+    monkeypatch.setattr(tunable_log.time, "perf_counter", lambda: now)
+    timings: list[tuple[str, float]] = []
+    on_status = lambda _phase, /, **_args: None
+    on_timing = lambda key, sec: timings.append((key, sec))
+    tracker = tunable_log.TunableStatusTracker(log_file)
+    try:
+        # Outside compile: accumulate full span, no compile overlap
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
+        tracker.poll(on_status, on_timing)
+        now = 2.5
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
+        tracker.poll(on_status, on_timing)
+        assert timings == [("tunable_op", pytest.approx(1.5))]
+        assert tracker.compile_overlap == pytest.approx(0.0)
+
+        # During compile: span counts toward both tunable_op and compile_overlap
+        now = 3.0
+        tracker.compile_start(1)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_2(2) out of 12 candidates\n")
+        tracker.poll(on_status, on_timing)
+        now = 5.0
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_2(2) Default\n".encode())
+        tracker.poll(on_status, on_timing)
+        assert timings[-1] == ("tunable_op", pytest.approx(3.5))
+        assert tracker.compile_overlap == pytest.approx(2.0)
+
+        # Active span crossing compile_end splits cleanly at compile_end
+        now = 6.0
+        tracker.compile_start(2)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_3(3) out of 12 candidates\n")
+        tracker.poll(on_status, on_timing)
+        now = 7.0
+        tracker.compile_end(on_status, on_timing)
+        assert timings[-1] == ("tunable_op", pytest.approx(4.5))
+        assert tracker.compile_overlap == pytest.approx(3.0)
+        now = 9.0
+        assert tracker.finish(on_timing) == pytest.approx(6.5)
+        assert timings[-1] == ("tunable_op", pytest.approx(6.5))
+        assert tracker.compile_overlap == pytest.approx(3.0)
+    finally:
+        tracker.close()
+
+
 def test_compile_and_tuning_status_when_log_exists_only_cancels(monkeypatch, tmp_path) -> None:
     from torch._dynamo.callback import callback_handler
 
@@ -1638,6 +1709,96 @@ def test_compile_and_tuning_status_when_log_exists_only_cancels(monkeypatch, tmp
             threading.Event().wait(0.005)
 
     assert disabled == [False]
+
+
+def test_compile_and_tuning_status_accumulates_compile_time(monkeypatch) -> None:
+    from torch._dynamo.callback import callback_handler
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    now = 10.0
+    monkeypatch.setattr(engine.time, "perf_counter", lambda: now)
+
+    reported: list[float] = []
+    with engine._compile_and_tuning_status(
+        lambda _p, /, **_a: None,
+        lambda: False,
+        on_compile_time=reported.append,
+    ):
+        callback_handler.run_start_callbacks(None)
+        now = 12.5
+        callback_handler.run_end_callbacks(None)
+        now = 20.0
+        callback_handler.run_start_callbacks(None)
+        now = 21.25
+        callback_handler.run_end_callbacks(None)
+    assert reported == [2.5, 3.75]
+
+    reported.clear()
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        engine._compile_and_tuning_status(
+            lambda _p, /, **_a: None,
+            lambda: False,
+            on_compile_time=reported.append,
+        ),
+    ):
+        now = 30.0
+        callback_handler.run_start_callbacks(None)
+        now = 31.5
+        raise RuntimeError("boom")
+    assert reported == [1.5]
+
+
+def test_track_offload_no_double_count_and_excludes_compute_sync(monkeypatch) -> None:
+    offload = engine.pipelines.offload
+    now = 100.0
+    monkeypatch.setattr(offload.time, "perf_counter", lambda: now)
+
+    with offload.track_offload() as elapsed:
+        with offload.time_offload:
+            now += 1.0
+            with offload.time_offload:
+                now += 2.0
+            now += 0.5
+        assert elapsed() == pytest.approx(3.5)
+
+    class _FakeStream:
+        def __init__(self, _dev):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            pass
+
+    def fake_sync(_dev):
+        nonlocal now
+        now += 10.0  # GPU compute wait, must not count toward offload time
+
+    fake_backend = SimpleNamespace(
+        Stream=_FakeStream, current_stream=lambda: None, stream=_FakeStream, synchronize=fake_sync
+    )
+    monkeypatch.setattr(torch, "get_device_module", lambda _dev: fake_backend)
+    monkeypatch.setattr(torch.Tensor, "record_stream", lambda *_a: None)
+
+    block = torch.nn.Linear(2, 2)
+    offload.stream_blocks([block], torch.device("cpu"), prefetch=False)
+    pre_hook = next(iter(block._forward_pre_hooks.values()))
+    post_hook = next(iter(block._forward_hooks.values()))
+    orig_to = torch.Tensor.to
+
+    def slow_to(self, *args, **kwargs):
+        nonlocal now
+        now += 0.25
+        return orig_to(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "to", slow_to)
+    with offload.track_offload() as elapsed:
+        pre_hook(block, ())
+        assert elapsed() == pytest.approx(0.5)  # weight + bias copies
+        post_hook(block, (), None)
+        assert elapsed() == pytest.approx(0.5)  # fake_sync's 10.0s excluded
 
 
 @pytest.mark.parametrize(("verbose", "filename"), [("0", "file"), ("2", "err"), ("2", "missing")])
@@ -1862,8 +2023,9 @@ def test_generate_snapshots_settings_before_download(monkeypatch):
     )
 
     p = engine.GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1)
-    engine.generate(p, _reporter(), settings.load())
+    _images, meta = engine.generate(p, _reporter(), settings.load())
 
+    assert meta == {"cpu_offload": "model"}
     assert seen == {
         "load_dtype": torch.float16,
         "load_device": "cuda:0",
@@ -1935,7 +2097,7 @@ def test_generate_ignores_preview_decode_error(monkeypatch, caplog):
         _reporter(),
         settings.SystemSettings(),
     )
-    assert len(imgs) == 1 and imgs[0].size == (8, 8) and meta == {}
+    assert len(imgs) == 1 and imgs[0].size == (8, 8) and meta == {"cpu_offload": "model"}
     assert "preview failed" in caplog.text
 
 

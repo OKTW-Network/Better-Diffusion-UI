@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job, type JobStage } from '@/api/client'
+import { cancelJob, createJob, getJob, type GenerateParams, type ImageMeta, type Job, type JobStage, type TimingKey } from '@/api/client'
 import { addImages, isFinal, jobsAhead, lastRoundImages, mergeJob } from '@/api/events'
 import { IMAGES_KEY } from '@/api/queryKeys'
 import { useServerEvents } from '@/hooks/useServerEvents'
@@ -13,6 +13,7 @@ export interface JobStatusView {
   stageLabel: string
   stages: JobStage[]
   stageDurations: Partial<Record<JobStage, number>>
+  overheadDurations: Partial<Record<TimingKey, number>>
   stageStartedAt: number | null
   clockOffset: number
   text: string | null
@@ -115,6 +116,7 @@ export function useGenerationJob({
   function describeJob(j: Job): JobStatusView {
     const stages = (j.stages ?? []) as JobStage[]
     const durations = (j.stage_durations ?? {}) as Partial<Record<JobStage, number>>
+    const overheadDurations = (j.overhead_durations ?? {}) as Partial<Record<TimingKey, number>>
     const batchCount = j.params.batch_count ?? 1
     const batchProgress =
       batchCount > 1
@@ -125,6 +127,7 @@ export function useGenerationJob({
       stageLabel: stageLabel(j.stage),
       stages,
       stageDurations: durations,
+      overheadDurations,
       stageStartedAt: j.stage_started_at ?? null,
       clockOffset: serverEvents.clockOffset,
       progress: jobProgress(j),

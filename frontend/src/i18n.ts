@@ -1,7 +1,7 @@
 import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
-import type { Job } from '@/api/client'
+import type { Job, TimingKey } from '@/api/client'
 import { formatBytes } from '@/lib/utils'
 import en, { type Locale } from '@/locales/en'
 
@@ -77,6 +77,12 @@ const STAGE_KEYS: Record<Stage, keyof Locale> = {
   generating: 'stageGenerating',
   finishing: 'stageFinishing',
 }
+
+export const OVERHEAD_LABELS = [
+  ['compile', 'profileFieldTorchCompile'],
+  ['tunable_op', 'profileFieldTunableOp'],
+  ['offload', 'cpuOffload'],
+] as const satisfies readonly (readonly [TimingKey, keyof Locale])[]
 
 /** Localized label for a macro job stage (or "Starting" before the worker enters one). */
 export function stageLabel(stage: Job['stage'] | undefined): string {

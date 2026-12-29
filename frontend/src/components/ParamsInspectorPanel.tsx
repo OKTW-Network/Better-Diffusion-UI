@@ -9,8 +9,19 @@ import {
   type SamplingOptions,
 } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import { CPU_OFFLOAD_LABEL_BY_MODE } from '@/components/settings/options'
+import { OVERHEAD_LABELS } from '@/i18n'
 import { CACHE_METHODS, cacheParamValues } from '@/lib/cache'
+import { formatStageDuration } from '@/lib/generation'
 import { cn } from '@/lib/utils'
+
+const TIMING_STAGES = [
+  ['downloading', 'stageDownloading'],
+  ['loading', 'stageLoading'],
+  ['encoding', 'stageEncoding'],
+  ['generating', 'stageGenerating'],
+  ['decoding', 'stageDecoding'],
+] as const
 
 const OPTION_LABELS = {
   shift: 'shift',
@@ -140,6 +151,20 @@ export function ParamsInspectorPanel({
             : []),
         ]
       : null
+  const timingRows = params.timings
+    ? [
+        ...TIMING_STAGES.flatMap(([key, labelKey]) => {
+          const val = params.timings?.[key]
+          return val != null ? [{ key, label: t(labelKey), value: val, overhead: false }] : []
+        }),
+        ...OVERHEAD_LABELS.flatMap(([key, labelKey]) => {
+          const val = params.timings?.[key]
+          return val != null
+            ? [{ key, label: t('timingIncl', { label: t(labelKey) }), value: val, overhead: true }]
+            : []
+        }),
+      ]
+    : []
 
   return (
     <aside
@@ -392,10 +417,40 @@ export function ParamsInspectorPanel({
             )}
             {params.created_at && (
               <>
-                <div className="flex items-center justify-between gap-2">
-                  <span>{t('duration')}</span>
-                  <span className="tabular-nums text-foreground/80">{params.duration_sec}s</span>
-                </div>
+                {params.duration_sec != null && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{t('duration')}</span>
+                    <span className="tabular-nums text-foreground/80">
+                      {formatStageDuration(params.duration_sec)}
+                    </span>
+                  </div>
+                )}
+                {timingRows.length > 0 && (
+                  <div className="grid gap-0.5 pl-2.5 text-[11px]">
+                    {timingRows.map((row) => (
+                      <div
+                        key={row.key}
+                        className={cn(
+                          'flex items-center justify-between gap-2',
+                          row.overhead && 'text-muted-foreground/80',
+                        )}
+                      >
+                        <span>{row.label}</span>
+                        <span className={cn('tabular-nums', !row.overhead && 'text-foreground/70')}>
+                          {formatStageDuration(row.value)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {params.cpu_offload && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{t('cpuOffload')}</span>
+                    <span className="truncate text-foreground/80">
+                      {t(CPU_OFFLOAD_LABEL_BY_MODE[params.cpu_offload])}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span>{t('created')}</span>
                   <span className="tabular-nums text-foreground/80">

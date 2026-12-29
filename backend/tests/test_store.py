@@ -104,6 +104,32 @@ def test_cache_is_written_only_when_on(tmp_path, monkeypatch):
     assert on_parameters.endswith(", Cache: seacache warmup=5 tail=2 threshold=0.35 beta=1.5 order=1")
 
 
+def test_timings_roundtrip_and_omit_unset_fields(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
+
+    bare = store.save(Image.new("RGB", (8, 8)), FIELDS)
+    with Image.open(store.path_of(bare.id)) as im:
+        bare_raw = json.loads(im.info["better_diffusion_ui"])
+        assert "timings" not in bare_raw and "cpu_offload" not in bare_raw
+    bare_read = store.read(store.path_of(bare.id))
+    assert bare_read.timings is None and bare_read.cpu_offload is None
+
+    timings = {"loading": 2.5, "generating": 10.2, "decoding": 0.8, "compile": 1.4, "offload": 0.9}
+    timed = store.save(Image.new("RGB", (8, 8)), FIELDS | {"timings": timings, "cpu_offload": "streaming"})
+    with Image.open(store.path_of(timed.id)) as im:
+        raw = json.loads(im.info["better_diffusion_ui"])
+    assert raw["timings"] == timings
+    assert raw["cpu_offload"] == "streaming"
+    timed_read = store.read(store.path_of(timed.id))
+    assert timed_read.timings.model_dump(exclude_none=True) == timings
+    assert timed_read.cpu_offload == "streaming"
+
+    off = store.save(Image.new("RGB", (8, 8)), FIELDS | {"cpu_offload": "off"})
+    with Image.open(store.path_of(off.id)) as im:
+        assert json.loads(im.info["better_diffusion_ui"])["cpu_offload"] == "off"
+    assert store.read(store.path_of(off.id)).cpu_offload == "off"
+
+
 def test_save_retries_on_same_second_id_collision(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "OUTPUTS", tmp_path)
     monkeypatch.setattr(

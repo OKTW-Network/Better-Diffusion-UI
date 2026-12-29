@@ -302,7 +302,9 @@ const zhCN: Locale = {
   stageLoading: '加载模型',
   stageEncoding: '编码提示词',
   stageGenerating: '生成图片',
+  stageDecoding: '解码图片',
   stageFinishing: '解码保存',
+  timingIncl: '含 {{label}}',
 
   statusConverting: '正在转换 {{name}} 精度',
   statusMovingToGpu: '正在将模型移至 GPU',

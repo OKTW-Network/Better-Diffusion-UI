@@ -24,7 +24,7 @@ import {
   usePromptAssistSettings,
   type PromptAssist,
 } from '@/hooks/usePromptAssist'
-import { stageLabel } from '@/i18n'
+import { OVERHEAD_LABELS, stageLabel } from '@/i18n'
 import { formatStageDuration } from '@/lib/generation'
 import type { PromptAssistSettings } from '@/lib/promptAssist'
 import { cn, isFieldHighlighted, type HighlightTarget } from '@/lib/utils'
@@ -171,6 +171,21 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
                     {duration}
                   </span>
                 )}
+              </li>
+            )
+          })}
+          {OVERHEAD_LABELS.map(([k, labelKey]) => {
+            const sec = view.overheadDurations[k]
+            if (sec == null) return null
+            return (
+              <li
+                key={k}
+                className="flex items-center gap-2 pl-5 text-[11px] leading-snug text-muted-foreground/80"
+              >
+                <span className="shrink-0">{t('timingIncl', { label: t(labelKey) })}</span>
+                <span className="ml-auto shrink-0 pl-2 tabular-nums">
+                  {formatStageDuration(sec)}
+                </span>
               </li>
             )
           })}

@@ -20,6 +20,28 @@ Seed = Annotated[
 Stage = Literal["queued", "downloading", "loading", "encoding", "generating", "finishing"]
 STAGE_ORDER: tuple[Stage, ...] = ("queued", "downloading", "loading", "encoding", "generating", "finishing")
 Activity = Literal["compiling", "tuning"]
+TimingKey = Literal["compile", "tunable_op", "offload"]
+
+
+class Timings(BaseModel):
+    """Per-stage elapsed seconds for a generation round; compile, tunable_op, and offload are included in the stages above."""
+
+    downloading: float | None = Field(None, exclude_if=lambda v: v is None)
+    loading: float | None = Field(None, exclude_if=lambda v: v is None)
+    encoding: float | None = Field(None, exclude_if=lambda v: v is None)
+    generating: float | None = Field(None, exclude_if=lambda v: v is None)
+    decoding: float | None = Field(None, exclude_if=lambda v: v is None)
+    compile: float | None = Field(
+        None, exclude_if=lambda v: v is None, description="Included in stages above: torch.compile time"
+    )
+    tunable_op: float | None = Field(
+        None, exclude_if=lambda v: v is None, description="Included in stages above: TunableOp GEMM tuning time"
+    )
+    offload: float | None = Field(
+        None,
+        exclude_if=lambda v: v is None,
+        description="Included in stages above: CPU offload setup and weight transfer time",
+    )
 
 
 Phase = Literal[
@@ -54,6 +76,7 @@ class JobReporter(Protocol):
     def status(self, phase: Phase, /, **args: str | int) -> None: ...
     def progress(self, fraction: float | None, /) -> None: ...
     def previews(self, data_urls: list[str], /) -> None: ...
+    def timing(self, key: TimingKey, seconds: float, /) -> None: ...
     def start_batch(self, batch_index: int, /) -> None: ...
     def model_hash(self, model: Path, sha256: str, size: int, mtime_ns: int, /) -> None: ...
     def cancelled(self) -> bool: ...

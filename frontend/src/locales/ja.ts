@@ -304,7 +304,9 @@ const ja: Locale = {
   stageLoading: 'モデル読込',
   stageEncoding: 'プロンプト処理',
   stageGenerating: '画像生成',
+  stageDecoding: 'デコード',
   stageFinishing: '仕上げ',
+  timingIncl: 'うち {{label}}',
 
   statusConverting: '{{name}} の精度を変換中',
   statusMovingToGpu: 'モデルを GPU に移動中',

@@ -47,6 +47,7 @@ def _fake_child(conn, cancel, s):
         if p.prompt == "wait":
             conn.send(("error", InterruptedError("cancelled" if cancel.wait(10) else "never cancelled"), "tb"))
         else:
+            conn.send(("timing", "offload", 1.25))
             conn.send(("step", 1))
             conn.send(("done", ["image"], {"prediction": "v_prediction"}))
 
@@ -70,6 +71,7 @@ def _generate(prompt, events, cancelled=lambda: False):
         total_steps=lambda n: None,
         previews=lambda urls: None,
         progress=lambda p: None,
+        timing=lambda key, sec: events.append(("timing", key, sec)),
     )
     return worker_process.generate(GenerateParams(prompt=prompt), reporter)
 
@@ -78,7 +80,7 @@ def test_job_runs_in_child_and_survives_a_crash(fake_child, caplog):
     events = []
     with caplog.at_level(logging.INFO, "better_diffusion_ui"):
         assert _generate("cat", events) == (["image"], {"prediction": "v_prediction"})
-    assert events == [("loading_model", {"name": "SDXL"}), ("step", 1)]
+    assert events == [("loading_model", {"name": "SDXL"}), ("timing", "offload", 1.25), ("step", 1)]
     assert "from child" in caplog.text
 
     with pytest.raises(InterruptedError, match="^cancelled\n"):
@@ -146,6 +148,7 @@ def _tuning_child(conn, cancel, s):
             f.write("└──found fastest for Gemm_2(2) Default\n".encode())
         time.sleep(0.4)
         conn.send(("compile_end",))
+        conn.send(("timing", "compile", 1.5))
         conn.send(("done", ["image"], {}))
 
 
@@ -158,12 +161,16 @@ def test_worker_process_tails_tunable_log_while_child_is_blocked(fake_child, mon
 
     events: list[tuple] = []
     assert _generate("cat", events) == (["image"], {})
-    assert events == [
+    assert [e for e in events if e[0] != "timing"] == [
         ("compiling", {"graphs": 1}),
         ("tuning", {"tuned": 0}),
         ("tuning", {"tuned": 1}),
         ("compiling", {"graphs": 1}),
     ]
+    tunable_timings = [e[2] for e in events if e[0] == "timing" and e[1] == "tunable_op"]
+    compile_timings = [e[2] for e in events if e[0] == "timing" and e[1] == "compile"]
+    assert tunable_timings and tunable_timings[-1] > 0
+    assert len(compile_timings) == 1 and 0 <= compile_timings[0] < 1.5
 
 
 def _prompt_echo_child(conn, cancel, s):
@@ -214,12 +221,67 @@ def test_worker_process_drains_tunable_log_before_step(fake_child, monkeypatch, 
 
     events: list[tuple] = []
     assert _generate("cat", events) == (["image"], {})
-    assert events == [
+    assert [e for e in events if e[0] != "timing"] == [
         ("tuning", {"tuned": 0}),
         ("tuning", {"tuned": 1}),
         ("step", 1),
         ("step", 2),
     ]
+    tunable_timings = [e[2] for e in events if e[0] == "timing" and e[1] == "tunable_op"]
+    assert tunable_timings and tunable_timings[-1] > 0
+
+
+def _calibration_child(conn, cancel, s):
+    conn.send(("ready", {0: _info(0)}))
+    log_file = Path(os.environ["PYTORCH_TUNABLEOP_VERBOSE_FILENAME"])
+    while True:
+        try:
+            conn.recv()
+        except EOFError:
+            return
+        conn.send(("start_batch", 0))
+        conn.send(("status", "compiling", {"graphs": 1}))
+        time.sleep(0.1)
+        with log_file.open("ab") as f:
+            f.write(b"finding fastest for Gemm_1(1) out of 12 candidates\n")
+        time.sleep(0.3)
+        with log_file.open("ab") as f:
+            f.write("└──found fastest for Gemm_1(1) Default\n".encode())
+        time.sleep(0.1)
+        conn.send(("compile_end",))
+        conn.send(("timing", "compile", 1.0))
+        conn.send(("start_batch", 1))
+        conn.send(("status", "compiling", {"graphs": 1}))
+        conn.send(("compile_end",))
+        conn.send(("timing", "compile", 2.0))
+        conn.send(("done", ["image"], {}))
+
+
+def test_worker_process_resets_tunable_timings_on_start_batch(fake_child, monkeypatch, tmp_path):
+    log_file = tmp_path / "tunableop.log"
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE", "2")
+    monkeypatch.setenv("PYTORCH_TUNABLEOP_VERBOSE_FILENAME", str(log_file))
+    monkeypatch.setattr(settings, "load", lambda: settings.SystemSettings(tunable_op=True))
+    monkeypatch.setattr(worker_process, "_child", _calibration_child)
+
+    events: list[tuple] = []
+    reporter = SimpleNamespace(
+        step=lambda s: events.append(("step", s)),
+        cancelled=lambda: False,
+        status=lambda phase, /, **args: events.append((phase, args)),
+        total_steps=lambda n: None,
+        previews=lambda urls: None,
+        progress=lambda p: None,
+        timing=lambda key, sec: events.append(("timing", key, sec)),
+        start_batch=lambda i: events.append(("start_batch", i)),
+    )
+    assert worker_process.generate(GenerateParams(prompt="cat"), reporter) == (["image"], {})
+
+    split = events.index(("start_batch", 1))
+    round0, round1 = events[:split], events[split + 1 :]
+    assert any(e[0] == "timing" and e[1] == "tunable_op" and e[2] > 0 for e in round0)
+    assert next(e[2] for e in round0 if e[0] == "timing" and e[1] == "compile") < 1.0
+    assert [e for e in round1 if e[0] == "timing"] == [("timing", "compile", 2.0)]
 
 
 def test_run_job_persists_resolved_prediction_from_worker(tmp_path, monkeypatch):

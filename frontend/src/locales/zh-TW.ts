@@ -302,7 +302,9 @@ const zhTW: Locale = {
   stageLoading: '載入模型',
   stageEncoding: '編碼提示詞',
   stageGenerating: '生成圖片',
+  stageDecoding: '解碼圖片',
   stageFinishing: '解碼儲存',
+  timingIncl: '含 {{label}}',
 
   statusConverting: '正在轉換 {{name}} 精度',
   statusMovingToGpu: '正在將模型移至 GPU',

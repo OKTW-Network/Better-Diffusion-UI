@@ -7,6 +7,8 @@ import hashlib
 import os
 import sys
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -131,18 +133,28 @@ class TunableStatusTracker:
         self._compiles = 0
         self._shown: Literal["compiling", "tuning"] | None = None
         self._last = (0, 0)
+        self._tuning_t0: float | None = None
+        self._tuning_sec = 0.0
+        self._compile_overlap = 0.0
 
-    def compile_start(self, graphs: int) -> None:
-        self._compiling = True
-        self._compiles = graphs
-        self._shown = "compiling"
+    def _flush_span(self, now: float, *, keep_active: bool) -> bool:
+        if self._tuning_t0 is None:
+            return False
+        dt = max(0.0, now - self._tuning_t0)
+        self._tuning_sec += dt
+        if self._compiling:
+            self._compile_overlap += dt
+        self._tuning_t0 = now if keep_active else None
+        return dt > 0
 
-    def compile_end(self, on_status: schemas.OnStatus) -> None:
-        self._compiling = False
-        self.poll(on_status)
+    @property
+    def compile_overlap(self) -> float:
+        live = (
+            max(0.0, time.perf_counter() - self._tuning_t0) if self._compiling and self._tuning_t0 is not None else 0.0
+        )
+        return self._compile_overlap + live
 
-    def poll(self, on_status: schemas.OnStatus) -> None:
-        state = self._watcher.poll()
+    def _emit_status(self, state: tuple[int, int], on_status: schemas.OnStatus) -> None:
         started, tuned = state
         active = started > tuned
         if active or (not self._compiling and state != self._last):
@@ -154,6 +166,50 @@ class TunableStatusTracker:
             self._shown = "compiling"
             self._last = state
             on_status("compiling", graphs=self._compiles)
+
+    def compile_start(self, graphs: int) -> None:
+        if self._tuning_t0 is not None and not self._compiling:
+            self._flush_span(time.perf_counter(), keep_active=True)
+        self._compiling = True
+        self._compiles = graphs
+        self._shown = "compiling"
+
+    def compile_end(
+        self, on_status: schemas.OnStatus, on_timing: Callable[[schemas.TimingKey, float], None] | None = None
+    ) -> None:
+        now = time.perf_counter()
+        state = self._watcher.poll()
+        active = state[0] > state[1]
+        if self._flush_span(now, keep_active=active) and on_timing is not None and self._tuning_sec > 0:
+            on_timing("tunable_op", self._tuning_sec)
+        self._compiling = False
+        self._emit_status(state, on_status)
+
+    def poll(
+        self, on_status: schemas.OnStatus, on_timing: Callable[[schemas.TimingKey, float], None] | None = None
+    ) -> None:
+        now = time.perf_counter()
+        state = self._watcher.poll()
+        started, tuned = state
+        active = started > tuned
+        if active:
+            if self._tuning_t0 is None:
+                self._tuning_t0 = now
+        elif self._flush_span(now, keep_active=False) and on_timing is not None and self._tuning_sec > 0:
+            on_timing("tunable_op", self._tuning_sec)
+        self._emit_status(state, on_status)
+
+    def reset_timings(self) -> None:
+        self._flush_span(time.perf_counter(), keep_active=False)
+        self._tuning_sec = 0.0
+        self._compile_overlap = 0.0
+
+    def finish(self, on_timing: Callable[[schemas.TimingKey, float], None] | None = None) -> float:
+        self._watcher.poll()
+        self._flush_span(time.perf_counter(), keep_active=False)
+        if on_timing is not None and self._tuning_sec > 0:
+            on_timing("tunable_op", self._tuning_sec)
+        return self._tuning_sec
 
     def close(self) -> None:
         self._watcher.close()

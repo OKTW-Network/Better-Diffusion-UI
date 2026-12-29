@@ -191,35 +191,38 @@ def _apply_offload(
         return []
 
     loading.report_phase("setting_up_offload")
-    dev = torch.device(device)
-    exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
-    modules = [*extra.values(), *(getattr(pipe, name, None) for name in _OFFLOAD_ORDER)]
-    # accelerate's hooks fail on a module without parameters, which has nothing to offload anyway
-    modules = [mod for mod in modules if isinstance(mod, torch.nn.Module) and next(mod.parameters(), None) is not None]
-    if offload == "model":
-        hooks: list[Any] = []
-        prev_hook = None
-        for mod in modules:
+    with offload_mod.time_offload:
+        dev = torch.device(device)
+        exec_device = torch.device(f"{dev.type}:0") if dev.type != "cpu" and dev.index is None else dev
+        modules = [*extra.values(), *(getattr(pipe, name, None) for name in _OFFLOAD_ORDER)]
+        # accelerate's hooks fail on a module without parameters, which has nothing to offload anyway
+        modules = [
+            mod for mod in modules if isinstance(mod, torch.nn.Module) and next(mod.parameters(), None) is not None
+        ]
+        if offload == "model":
+            hooks: list[Any] = []
+            prev_hook = None
+            for mod in modules:
+                loading.check_cancelled()
+                _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
+                hooks.append(prev_hook)
             loading.check_cancelled()
-            _, prev_hook = cpu_offload_with_hook(mod, exec_device, prev_module_hook=prev_hook)
-            hooks.append(prev_hook)
+            return hooks
+        if offload == "streaming":
+            offload_mod.apply_streaming_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
+            offload_mod.apply_streaming_offload(SimpleNamespace(components=extra), exec_device)
+            loading.check_cancelled()
+            return []
+
+        blocks = pipe.transformer.transformer_blocks
+        with offload_mod.detached_modules(modules, blocks):
+            for mod in modules:
+                loading.check_cancelled()
+                cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
         loading.check_cancelled()
-        return hooks
-    if offload == "streaming":
-        offload_mod.apply_streaming_offload(pipe, exec_device, pipe.transformer.transformer_blocks)
-        offload_mod.apply_streaming_offload(SimpleNamespace(components=extra), exec_device)
+        offload_mod.stream_blocks(blocks, exec_device, prefetch=False)
         loading.check_cancelled()
         return []
-
-    blocks = pipe.transformer.transformer_blocks
-    with offload_mod.detached_modules(modules, blocks):
-        for mod in modules:
-            loading.check_cancelled()
-            cpu_offload(mod, exec_device, offload_buffers=len(mod._parameters) > 0)
-    loading.check_cancelled()
-    offload_mod.stream_blocks(blocks, exec_device, prefetch=False)
-    loading.check_cancelled()
-    return []
 
 
 def t5_weighted_ids(tokenizer: Any, chunks: list[prompt_syntax.Chunk]) -> tuple[torch.Tensor, torch.Tensor] | None:

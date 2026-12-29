@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -11,8 +12,9 @@ from typing import Any
 
 import accelerate
 import torch
-from accelerate.hooks import CpuOffload
+from accelerate.hooks import AlignDevicesHook, CpuOffload
 from diffusers.hooks import apply_group_offloading
+from diffusers.hooks.group_offloading import GroupOffloadingHook
 from diffusers.models.transformers.transformer_z_image import ZImageTransformerBlock
 
 from .. import schemas
@@ -22,6 +24,43 @@ from .runtime import PipelineRunner, wait_event
 _STREAMED: weakref.WeakSet[torch.nn.Module] = weakref.WeakSet()  # blocks offloaded by stream_blocks
 _STREAM_RESETTERS: weakref.WeakKeyDictionary[torch.nn.Module, Callable[[], None]] = weakref.WeakKeyDictionary()
 
+_offload_sec: float | None = None
+_offload_depth = 0
+_offload_t0 = 0.0
+
+
+class _OffloadTimer:
+    __slots__ = ()
+
+    def __enter__(self) -> None:
+        global _offload_depth, _offload_t0
+        if _offload_sec is not None:
+            if _offload_depth == 0:
+                _offload_t0 = time.perf_counter()
+            _offload_depth += 1
+
+    def __exit__(self, *_exc: object) -> None:
+        global _offload_depth, _offload_sec
+        if _offload_sec is not None and _offload_depth > 0:
+            _offload_depth -= 1
+            if _offload_depth == 0:
+                _offload_sec += time.perf_counter() - _offload_t0
+
+
+time_offload = _OffloadTimer()
+
+
+@contextmanager
+def track_offload() -> Generator[Callable[[], float]]:
+    """Accumulate wall-clock seconds spent in offload setup and weight transfers inside this block."""
+    global _offload_sec, _offload_depth
+    prev_sec, prev_depth = _offload_sec, _offload_depth
+    _offload_sec, _offload_depth = 0.0, 0
+    try:
+        yield lambda: _offload_sec or 0.0
+    finally:
+        _offload_sec, _offload_depth = prev_sec, prev_depth
+
 
 class _KeepWeightsOffload(CpuOffload):
     """Model offload that puts the original CPU weights back instead of copying them from the GPU into new RAM."""
@@ -30,22 +69,60 @@ class _KeepWeightsOffload(CpuOffload):
 
     @torch.compiler.disable
     def pre_forward(self, module: torch.nn.Module, *args: Any, **kwargs: Any) -> Any:
-        if self.cpu_weights is None:
-            self.cpu_weights = {p: p.data for p in module.parameters() if p.device.type == "cpu"}
-        return super().pre_forward(module, *args, **kwargs)
+        with time_offload:
+            if self.cpu_weights is None:
+                self.cpu_weights = {p: p.data for p in module.parameters() if p.device.type == "cpu"}
+            return super().pre_forward(module, *args, **kwargs)
 
     def init_hook(self, module: torch.nn.Module) -> torch.nn.Module:
-        for p, cpu in (self.cpu_weights or {}).items():
-            if p.dtype == cpu.dtype:  # diffusers casts an fp16 SDXL VAE while it is on the GPU
-                p.data = cpu
-        self.cpu_weights = None
-        return super().init_hook(module)
+        with time_offload:
+            for p, cpu in (self.cpu_weights or {}).items():
+                if p.dtype == cpu.dtype:  # diffusers casts an fp16 SDXL VAE while it is on the GPU
+                    p.data = cpu
+            self.cpu_weights = None
+            return super().init_hook(module)
 
     def detach_hook(self, module: torch.nn.Module) -> torch.nn.Module:
         return self.init_hook(module)  # diffusers removes the hooks before it moves the pipeline to the CPU
 
 
 accelerate.big_modeling.CpuOffload = _KeepWeightsOffload  # what cpu_offload_with_hook creates, for diffusers too
+
+_orig_group_pre_forward = GroupOffloadingHook.pre_forward
+_orig_group_post_forward = GroupOffloadingHook.post_forward
+
+
+def _timed_group_pre_forward(self: GroupOffloadingHook, module: torch.nn.Module, *args: Any, **kwargs: Any) -> Any:
+    with time_offload:
+        return _orig_group_pre_forward(self, module, *args, **kwargs)
+
+
+def _timed_group_post_forward(self: GroupOffloadingHook, module: torch.nn.Module, output: Any) -> Any:
+    with time_offload:
+        return _orig_group_post_forward(self, module, output)
+
+
+GroupOffloadingHook.pre_forward = _timed_group_pre_forward
+GroupOffloadingHook.post_forward = _timed_group_post_forward
+
+_orig_align_onload = AlignDevicesHook._onload_weights
+_orig_align_offload = AlignDevicesHook._offload_weights
+
+
+@torch.compiler.disable
+def _timed_align_onload(self: AlignDevicesHook, module: torch.nn.Module) -> None:
+    with time_offload:
+        _orig_align_onload(self, module)
+
+
+@torch.compiler.disable
+def _timed_align_offload(self: AlignDevicesHook, module: torch.nn.Module) -> None:
+    with time_offload:
+        _orig_align_offload(self, module)
+
+
+AlignDevicesHook._onload_weights = _timed_align_onload
+AlignDevicesHook._offload_weights = _timed_align_offload
 
 
 @contextmanager
@@ -163,18 +240,20 @@ def stream_blocks(blocks: Sequence[torch.nn.Module], device: torch.device, prefe
 
     @torch.compiler.disable
     def before(index: int, _module: torch.nn.Module, _args: Any) -> None:
-        if index not in loaded:
-            onload(index)
-        if prefetch:
-            copy_stream.synchronize()  # usually done already; polling's 0.5 ms Windows sleep slowed SDXL steps 3%
-            if index + 1 < len(blocks):
-                onload(index + 1)
+        with time_offload:
+            if index not in loaded:
+                onload(index)
+            if prefetch:
+                copy_stream.synchronize()  # usually done already; polling's 0.5 ms Windows sleep slowed SDXL steps 3%
+                if index + 1 < len(blocks):
+                    onload(index + 1)
 
     @torch.compiler.disable
     def after(index: int, _module: torch.nn.Module, _args: Any, _output: Any) -> None:
-        for tensor, cpu in offloaded[index].items():
-            tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
-        loaded.discard(index)
+        with time_offload:
+            for tensor, cpu in offloaded[index].items():
+                tensor.data = cpu  # record_stream frees the GPU copy once the GPU is done with this block
+            loaded.discard(index)
         if not prefetch:
             # The next block is copied into the memory this one just freed. An event is not enough here: on ROCm, a copy
             # queued right after one can run before earlier kernels
@@ -216,13 +295,16 @@ def apply_diffusion_pipeline_offload(
     if offload != "off":
         loading.report_phase("setting_up_offload")
     if offload == "model" and hasattr(pipe, "enable_model_cpu_offload"):
-        pipe.enable_model_cpu_offload(device=device)
+        with time_offload:
+            pipe.enable_model_cpu_offload(device=device)
     elif offload == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
-        with detached_modules(pipe.components.values(), streamed):
-            pipe.enable_sequential_cpu_offload(device=device)
-        stream_blocks(streamed, torch.device(device), prefetch=False)
+        with time_offload:
+            with detached_modules(pipe.components.values(), streamed):
+                pipe.enable_sequential_cpu_offload(device=device)
+            stream_blocks(streamed, torch.device(device), prefetch=False)
     elif offload == "streaming":
-        apply_streaming_offload(pipe, torch.device(device), streamed)
+        with time_offload:
+            apply_streaming_offload(pipe, torch.device(device), streamed)
     else:
         pipe.to(device)
     loading.check_cancelled()

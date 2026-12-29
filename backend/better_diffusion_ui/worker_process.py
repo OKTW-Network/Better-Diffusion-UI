@@ -93,6 +93,9 @@ class _PipeReporter:
     def previews(self, data_urls: list[str], /) -> None:
         self._send(("previews", data_urls))
 
+    def timing(self, key: schemas.TimingKey, seconds: float, /) -> None:
+        self._send(("timing", key, seconds))
+
     def start_batch(self, batch_index: int, /) -> None:
         self._send(("start_batch", batch_index))
 
@@ -242,11 +245,11 @@ def _run_in_child(kind: str, p: models.GenerateParams, r: schemas.JobReporter, s
                 if r.cancelled():
                     _cancel.set()
                 try:
-                    ready = _conn.poll(0.1)
+                    ready = _conn.poll(0.05 if tunable is not None else 0.1)
                 except OSError:  # Windows raises here once the child is gone; _recv reports it
                     ready = True
                 if tunable is not None:
-                    tunable.poll(r.status)
+                    tunable.poll(r.status, r.timing)
                 if not ready:
                     continue
                 event, *args = _recv()
@@ -258,13 +261,23 @@ def _run_in_child(kind: str, p: models.GenerateParams, r: schemas.JobReporter, s
                     raise e
                 if event == "compile_end":
                     if tunable is not None:
-                        tunable.compile_end(r.status)
+                        tunable.compile_end(r.status, r.timing)
+                elif event == "timing":
+                    if args[0] == "compile" and tunable is not None:
+                        r.timing("compile", max(0.0, args[1] - tunable.compile_overlap))
+                    else:
+                        r.timing(*args)
+                elif event == "start_batch":
+                    if tunable is not None and args[0] > 0:
+                        tunable.reset_timings()
+                    r.start_batch(*args)
                 elif event == "status":
                     if tunable is not None and args[0] == "compiling":
                         tunable.compile_start(int(args[1].get("graphs", 1)))
                     r.status(args[0], **args[1])
                 else:
-                    getattr(r, event)(*args)  # step, total_steps, previews, progress, start_batch or model_hash
+                    getattr(r, event)(*args)  # step, total_steps, previews, progress or model_hash
         finally:
             if tunable is not None:
+                tunable.finish(r.timing)
                 tunable.close()

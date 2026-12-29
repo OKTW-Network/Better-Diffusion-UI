@@ -308,7 +308,9 @@ const en = {
   stageLoading: 'Loading Model',
   stageEncoding: 'Encoding Prompt',
   stageGenerating: 'Generating',
+  stageDecoding: 'Decoding',
   stageFinishing: 'Finishing',
+  timingIncl: 'incl. {{label}}',
 
   statusConverting: 'Converting {{name}} precision',
   statusMovingToGpu: 'Moving model to GPU',

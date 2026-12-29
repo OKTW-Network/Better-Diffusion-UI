@@ -33,6 +33,9 @@ class Job(BaseModel):
     stage_durations: dict[schemas.Stage, float] = Field(
         default_factory=dict, description="Elapsed seconds of completed stages"
     )
+    overhead_durations: dict[schemas.TimingKey, float] = Field(
+        default_factory=dict, description="Elapsed seconds of compile/offload overhead within this round"
+    )
     stage_started_at: float | None = Field(None, description="Unix timestamp (seconds) when the current stage started")
     phase: schemas.Phase | None = Field(None, description="Current non-step phase; the UI turns it into localized text")
     phase_args: dict[str, str | int] = Field(
@@ -249,6 +252,44 @@ class _JobReporter:
     def previews(self, data_urls: list[str], /) -> None:
         self._job.previews = data_urls
 
+    def timing(self, key: schemas.TimingKey, seconds: float, /) -> None:
+        rounded = round(seconds, 2)
+        if rounded > 0:
+            self._job.overhead_durations = {**self._job.overhead_durations, key: rounded}
+
+    def finish_decoding(self) -> float | None:
+        if self._job.stage == "finishing" and self._stage_t0 is not None:
+            return round(time.perf_counter() - self._stage_t0, 2)
+        return None
+
+    def round_timings(self, decoding_sec: float | None) -> schemas.Timings | None:
+        sd = self._job.stage_durations
+        od = self._job.overhead_durations
+        fields = {
+            k: v
+            for k, v in (
+                ("downloading", sd.get("downloading")),
+                ("loading", sd.get("loading")),
+                ("encoding", sd.get("encoding")),
+                ("generating", sd.get("generating")),
+                ("decoding", decoding_sec),
+                ("compile", od.get("compile")),
+                ("tunable_op", od.get("tunable_op")),
+                ("offload", od.get("offload")),
+            )
+            if v is not None
+        }
+        return schemas.Timings(**fields) if fields else None
+
+    def finish_stage(self) -> None:
+        job = self._job
+        if job.stage is not None and self._stage_t0 is not None:
+            job.stage_durations = {
+                **job.stage_durations,
+                job.stage: round(time.perf_counter() - self._stage_t0, 2),
+            }
+            self._stage_t0 = None
+
     def model_hash(self, model: Path, sha256: str, size: int, mtime_ns: int, /) -> None:
         try:
             library.update_meta(model, sha256=sha256, hashed_size=size, hashed_mtime_ns=mtime_ns)
@@ -263,7 +304,7 @@ class _JobReporter:
         # Reset stage monotonicity so subsequent rounds can enter generating/finishing cleanly.
         _clear_transient(job)
         job.step, job.step_rate = 0, None
-        job.stage, job.stages, job.stage_durations = None, [], {}
+        job.stage, job.stages, job.stage_durations, job.overhead_durations = None, [], {}, {}
         self._step_s0, self._step_t0, self._stage_t0 = None, 0.0, None
 
 
@@ -359,8 +400,17 @@ async def _run_job(job: Job) -> None:
             if job.cancel:  # diffusers still returns half-denoised images after an interrupt; drop them
                 job.status = "cancelled"
                 return
+            decoding_sec = reporter.finish_decoding()
             reporter.status("saving")
-            round_fields = base_fields | meta | {"duration_sec": round(time.perf_counter() - round_start, 2)}
+            timings = reporter.round_timings(decoding_sec)
+            round_fields = (
+                base_fields
+                | meta
+                | {
+                    "duration_sec": round(time.perf_counter() - round_start, 2),
+                    **({"timings": timings} if timings is not None else {}),
+                }
+            )
             offset = batch_idx * p.batch_size
             hashes = await asyncio.to_thread(library.hashes, p)
             saved = [
@@ -374,6 +424,23 @@ async def _run_job(job: Job) -> None:
             ]
             job.images = [*job.images, *saved]
             job.previews = []
+            reporter.finish_stage()
+            stage_parts = [
+                f"{k}={v:.2f}s"
+                for k in ("downloading", "loading", "encoding", "generating", "decoding")
+                if timings is not None and (v := getattr(timings, k)) is not None
+            ]
+            if (finishing := job.stage_durations.get("finishing")) is not None:
+                saving_sec = round(max(0.0, finishing - decoding_sec), 2) if decoding_sec is not None else finishing
+                stage_parts.append(f"saving={saving_sec:.2f}s")
+            overhead_parts = [
+                f"{k}={v:.2f}s"
+                for k in ("compile", "tunable_op", "offload")
+                if timings is not None and (v := getattr(timings, k)) is not None
+            ]
+            if stage_parts or overhead_parts:
+                overhead = f" ({', '.join(overhead_parts)})" if overhead_parts else ""
+                log.info("Job %s: %stimings: %s%s", job.id, reporter._prefix(), ", ".join(stage_parts), overhead)
         job.status = "done"
     except Exception as e:  # one failed job must not kill the worker
         if job.cancel:
@@ -383,6 +450,7 @@ async def _run_job(job: Job) -> None:
             job.error = f"{type(e).__name__}: {e}"
             job.status = "error"
     finally:
+        reporter.finish_stage()
         _clear_transient(job)  # finished jobs stay in memory; don't keep their preview JPEGs
         details: list[str] = []
         if len(job.images) == 1:
