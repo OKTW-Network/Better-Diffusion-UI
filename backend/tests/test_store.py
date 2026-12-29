@@ -34,6 +34,10 @@ def test_save_roundtrip(tmp_path, monkeypatch):
 
     with Image.open(path) as im:
         params = im.info["parameters"]
+        raw = json.loads(im.info["better_diffusion_ui"])
+    assert all(v is not None for v in raw.values())
+    assert {"scheduler", "shift", "batch_id"}.isdisjoint(raw)
+    assert raw["cfg"] == 0.0 and raw["loras"] == []
     assert params == (
         "太空衣貓咪, a cat\nNegative prompt: blurry\n"
         "Steps: 4, Sampler: EulerAncestralDiscreteScheduler, CFG scale: 0.0, Seed: 42, "

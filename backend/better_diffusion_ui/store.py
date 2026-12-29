@@ -10,7 +10,6 @@ from pathlib import Path
 
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
-from pydantic import Field
 
 from . import DATA, schemas
 
@@ -36,14 +35,14 @@ class ImageMeta(schemas.SamplingOptions):
     sampler: str
     scheduler: str | None = None
     duration_sec: float
-    timings: schemas.Timings | None = Field(None, exclude_if=lambda v: v is None)
-    cpu_offload: schemas.CpuOffloadMode | None = Field(None, exclude_if=lambda v: v is None)
+    timings: schemas.Timings | None = None
+    cpu_offload: schemas.CpuOffloadMode | None = None
     batch_id: str | None = None
     batch_size: int | None = None
     batch_count: int | None = None
     batch_seed_mode: schemas.BatchSeedMode | None = None
     batch_pos: int | None = None
-    cache: schemas.CacheOptions | None = Field(None, exclude_if=lambda v: v is None)
+    cache: schemas.CacheOptions | None = None
 
 
 def path_of(image_id: str) -> Path | None:
@@ -113,7 +112,7 @@ def save(image: Image.Image, fields: dict, hashes: dict[str, str] | None = None)
     info = PngInfo()
     # Pillow switches to iTXt automatically for non-Latin-1 text (e.g. Chinese prompts)
     info.add_text("parameters", a1111_parameters(meta, hashes))
-    info.add_text("better_diffusion_ui", meta.model_dump_json())
+    info.add_text("better_diffusion_ui", meta.model_dump_json(exclude_none=True))
 
     tmp = path.with_suffix(".tmp")
     image.save(tmp, format="PNG", pnginfo=info)
