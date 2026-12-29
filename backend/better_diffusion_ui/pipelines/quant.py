@@ -15,7 +15,16 @@ import comfy_kitchen as ck
 import torch
 import torch.nn.functional as F
 from comfy_kitchen.backends import eager
-from comfy_kitchen.backends.eager.svdquant import _unpack_int4_row_major
+from comfy_kitchen.backends.eager.svdquant import (
+    _GELU_UNSIGNED_SHIFT,
+    _INT4_GROUP_SIZE,
+    _TILE_PACKED_BLOCK_N,
+    _tile_packed_lora_up_to_natural,
+    _tile_packed_scales_to_natural,
+    _tile_packed_weight_to_row_major,
+    _unpack_int4_row_major,
+    _unpack_uint4_row_major,
+)
 from comfy_kitchen.backends.eager.w4a8_int8 import _dequant_int4_grouped_to_int8
 from gguf import GGML_QUANT_SIZES
 from torch.utils._pytree import tree_map
@@ -27,22 +36,59 @@ _FP8 = {"float8_e4m3fn": torch.float8_e4m3fn, "float8_e5m2": torch.float8_e5m2}
 _GROUPED_BITS = {"w3a8_int8": 3, "asym_w4a8_int8": 4, "w5a8_int8": 5, "w6a8_int8": 6}
 # Elements per block scale along K
 _BLOCK_SCALED = {"mxfp8": 32, "nvfp4": 16}
-_SUPPORTED = (*_FP8, "int8_tensorwise", "convrot_w4a4", *_GROUPED_BITS, *_BLOCK_SCALED, "gguf")
+_SUPPORTED = (
+    *_FP8,
+    "int8_tensorwise",
+    "convrot_w4a4",
+    *_GROUPED_BITS,
+    *_BLOCK_SCALED,
+    "awq_w4a16",
+    "svdquant_w4a4",
+    "gguf",
+)
 _TENSOR_KEYS = (
     "weight",
     "weight_scale",
+    "weight_zero",
     "weight_zero_point",
     "weight_s_rel",
     "weight_s_channel",
     "weight_codebook",
     "weight_scale_2",
     "weight_correction",
+    "proj_down",
+    "proj_up",
+    "smooth_factor",
     "pre_quant_scale",
     "weight_columns",
 )
 _SIDE_KEYS = (*_TENSOR_KEYS[1:], "input_scale")
+# comfy-kitchen's state_dict_tensors() prefixes these side tensors with `weight_`
+_SIDE_ALIASES = {
+    "weight_zeros": "weight_zero",
+    "weight_proj_down": "proj_down",
+    "weight_proj_up": "proj_up",
+    "weight_smooth_factor": "smooth_factor",
+}
+_STRAY_SUFFIXES = (
+    ".weight_scale",
+    ".scale_weight",
+    ".weight_zero_point",
+    ".weight_zero",
+    ".proj_down",
+    *(f".{a}" for a in _SIDE_ALIASES),
+)
 # Per-output-row tensors that a row split (fused qkv chunk) must slice; scalars and codebooks are shared
-_ROW_KEYS = ("weight", "weight_scale", "weight_zero_point", "weight_s_rel", "weight_s_channel", "weight_correction")
+_ROW_KEYS = (
+    "weight",
+    "weight_scale",
+    "weight_zero",
+    "weight_zero_point",
+    "weight_s_rel",
+    "weight_s_channel",
+    "weight_correction",
+    "proj_up",
+)
 # Unsloth prequantized files: torchao tensor subclasses saved as <layer>._weight_<field>
 _TORCHAO_FORMATS = {"Float8Tensor": "float8_e4m3fn", "Int8Tensor": "int8_tensorwise"}
 _H4 = ((1, 1, 1, -1), (1, 1, -1, 1), (1, -1, 1, 1), (-1, 1, 1, 1))
@@ -115,6 +161,29 @@ def _int8_grid(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor]) -> to
     return q
 
 
+def _row_dim(fmt: str, key: str) -> int:
+    if key in ("weight_correction", "weight_zero"):
+        return 1
+    if key == "weight_scale" and fmt in ("awq_w4a16", "svdquant_w4a4"):
+        return 1
+    return 0
+
+
+def _unpack_svdquant_tiles(tensors: dict[str, torch.Tensor]) -> None:
+    tensors["weight"] = _tile_packed_weight_to_row_major(tensors["weight"])
+    tensors["weight_scale"] = _tile_packed_scales_to_natural(tensors["weight_scale"])
+    tensors["proj_up"] = _tile_packed_lora_up_to_natural(tensors["proj_up"])
+
+
+def _dequant_svdquant_residual(t: dict[str, torch.Tensor], dtype: torch.dtype) -> torch.Tensor:
+    wgt = _tile_packed_weight_to_row_major(t["weight"])
+    wscales = _tile_packed_scales_to_natural(t["weight_scale"])
+    n, cols = wgt.shape
+    k = cols * 2
+    w_int = _unpack_int4_row_major(wgt).to(dtype).view(n, k // _INT4_GROUP_SIZE, _INT4_GROUP_SIZE)
+    return (w_int * wscales.to(dtype).t().unsqueeze(-1)).view(n, k)
+
+
 def _gguf_shape(conf: dict[str, Any], q: torch.Tensor) -> tuple[int, ...]:
     """Shape of a GGUF tensor stored as [..., bytes of whole blocks]."""
     block, block_bytes = GGML_QUANT_SIZES[conf["kind"]]
@@ -131,6 +200,17 @@ def dequantize(fmt: str, conf: dict[str, Any], t: dict[str, torch.Tensor], dtype
         w = gguf_blocks.DECODERS[conf["kind"]](blocks, *codebook).reshape(_gguf_shape(conf, q))
         if (columns := t.get("weight_columns")) is not None:
             w = w[:, columns]
+    elif fmt == "awq_w4a16":
+        group = int(_option(conf, "group_size", 64))
+        n, cols = q.shape
+        k = cols * 2
+        w_uint = _unpack_uint4_row_major(q).to(dtype).view(n, k // group, group)
+        w = ((w_uint - 8.0) * scale.to(dtype).t().unsqueeze(-1) + t["weight_zero"].to(dtype).t().unsqueeze(-1)).view(
+            n, k
+        )
+    elif fmt == "svdquant_w4a4":
+        w_res = _dequant_svdquant_residual(t, torch.float32) / t["smooth_factor"].float().view(1, -1)
+        w = w_res + _tile_packed_lora_up_to_natural(t["proj_up"]).float() @ t["proj_down"].float().t()
     elif fmt in _GROUPED_BITS:
         w = kernels.dequantize_w4a8_int8_weight(**_grouped_args(conf, t), output_dtype=dtype)
     elif fmt == "convrot_w4a4" and not torch.compiler.is_compiling():  # its PyTorch version rotates in slower fp32
@@ -170,6 +250,8 @@ class QuantWeight:
         q = tensors["weight"]
         if fmt in _FP8 and not q.is_floating_point():
             q = tensors["weight"] = q.view(_FP8[fmt])
+        if fmt in ("awq_w4a16", "svdquant_w4a4") and q.dtype == torch.uint8:
+            q = tensors["weight"] = q.view(torch.int8)
         if (s_rel := tensors.get("weight_s_rel")) is not None and s_rel.dtype == torch.uint8:
             tensors["weight_s_rel"] = s_rel.view(torch.float8_e4m3fn)
         self.layer, self.format, self.conf = layer, fmt, conf
@@ -182,39 +264,82 @@ class QuantWeight:
         q = self.tensors["weight"]
         if self.format == "gguf":
             return _gguf_shape(self.conf, q)
-        if q.dim() != 2:
+        if self.format == "svdquant_w4a4":
+            scale = self.tensors.get("weight_scale")
+            proj_down = self.tensors.get("proj_down")
+            proj_up = self.tensors.get("proj_up")
+            smooth = self.tensors.get("smooth_factor")
+            if q.dim() == 4:
+                if tuple(q.shape[2:]) != (32, 128):
+                    raise ValueError(f"{self.layer}: svdquant_w4a4 has invalid tile-packed shape {tuple(q.shape)}")
+                n, k = q.shape[0] * _TILE_PACKED_BLOCK_N, q.shape[1] * _INT4_GROUP_SIZE
+                expected_scale = (q.shape[0], q.shape[1], _TILE_PACKED_BLOCK_N)
+            elif q.dim() == 2:
+                n, cols = q.shape
+                k = cols * 2
+                if k % _INT4_GROUP_SIZE:
+                    raise ValueError(f"{self.layer}: svdquant_w4a4 K={k} must be divisible by {_INT4_GROUP_SIZE}")
+                expected_scale = (k // _INT4_GROUP_SIZE, n)
+            else:
+                raise ValueError(f"quantized weight of {self.layer} must be 2D or 4D, got {tuple(q.shape)}")
+            if scale is None or scale.shape != expected_scale:
+                raise ValueError(f"{self.layer}: svdquant_w4a4 needs weight_scale of shape {expected_scale}")
+            if proj_down is None or proj_down.dim() != 2 or proj_down.shape[0] != k:
+                raise ValueError(f"{self.layer}: svdquant_w4a4 needs proj_down of shape [K, R] with K={k}")
+            r = proj_down.shape[1]
+            tiled = q.dim() == 4 and proj_up is not None and proj_up.dim() == 3
+            expected_up = (q.shape[0], r, _TILE_PACKED_BLOCK_N) if tiled else (n, r)
+            if proj_up is None or proj_up.shape != expected_up:
+                raise ValueError(f"{self.layer}: svdquant_w4a4 needs proj_up of shape {expected_up}")
+            if smooth is None or smooth.shape != (k,):
+                raise ValueError(f"{self.layer}: svdquant_w4a4 needs smooth_factor of shape ({k},)")
+            rotate = False
+        elif q.dim() != 2:
             raise ValueError(f"quantized weight of {self.layer} must be 2D, got {tuple(q.shape)}")
-        n, cols = q.shape
-        if self.format in _FP8 or self.format == "int8_tensorwise":
-            k, rotate = cols, _option(self.conf, "convrot", False)
-            scale = self.tensors.get("weight_scale")
-            if scale is None and self.format == "int8_tensorwise":
-                raise ValueError(f"{self.layer}: int8_tensorwise needs weight_scale")
-            for key in ("weight_scale", "weight_zero_point"):
-                if (t := self.tensors.get(key)) is not None and t.numel() not in (1, n):
-                    raise ValueError(f"{self.layer}: {key} must be per-tensor or per-row, got {tuple(t.shape)}")
-        elif self.format == "convrot_w4a4":
-            k, rotate = cols * 2, True
-        elif self.format in _BLOCK_SCALED:
-            k, rotate = cols * (2 if self.format == "nvfp4" else 1), False
-            rt, ct = _scale_tiles(n, k // _BLOCK_SCALED[self.format])
-            scale = self.tensors.get("weight_scale")
-            if k % _BLOCK_SCALED[self.format] or scale is None or scale.numel() != rt * ct * 512:
-                raise ValueError(f"{self.layer}: {self.format} needs weight_scale in cuBLAS's tiled block-scale layout")
-            if self.format == "nvfp4" and "weight_scale_2" not in self.tensors:
-                raise ValueError(f"{self.layer}: nvfp4 needs weight_scale_2")
         else:
-            bits = _GROUPED_BITS[self.format]
-            s_rel, s_channel = self.tensors.get("weight_s_rel"), self.tensors.get("weight_s_channel")
-            if s_rel is None or s_channel is None or s_rel.dim() != 2 or s_rel.shape[0] != n:
-                raise ValueError(f"{self.layer}: {self.format} needs weight_s_rel [N, K/G] and weight_s_channel [N]")
-            k = s_rel.shape[1] * int(_option(self.conf, "group_size", 16))
-            if k * bits != cols * 8 or (bits == 3 and "weight_codebook" not in self.tensors):
-                raise ValueError(f"{self.layer}: packed width {cols} does not match K={k} at {bits} bits")
-            correction = self.tensors.get("weight_correction")
-            if correction is not None and correction.shape != (s_rel.shape[1], n):
-                raise ValueError(f"{self.layer}: weight_correction must be [K/G, N], got {tuple(correction.shape)}")
-            rotate = True
+            n, cols = q.shape
+            if self.format in _FP8 or self.format == "int8_tensorwise":
+                k, rotate = cols, _option(self.conf, "convrot", False)
+                scale = self.tensors.get("weight_scale")
+                if scale is None and self.format == "int8_tensorwise":
+                    raise ValueError(f"{self.layer}: int8_tensorwise needs weight_scale")
+                for key in ("weight_scale", "weight_zero_point"):
+                    if (t := self.tensors.get(key)) is not None and t.numel() not in (1, n):
+                        raise ValueError(f"{self.layer}: {key} must be per-tensor or per-row, got {tuple(t.shape)}")
+            elif self.format == "convrot_w4a4":
+                k, rotate = cols * 2, True
+            elif self.format == "awq_w4a16":
+                k, rotate = cols * 2, False
+                group = int(_option(self.conf, "group_size", 64))
+                if group <= 0 or k % group:
+                    raise ValueError(f"{self.layer}: awq_w4a16 K={k} must be divisible by group_size={group}")
+                for key in ("weight_scale", "weight_zero"):
+                    if (t := self.tensors.get(key)) is None or t.shape != (k // group, n):
+                        raise ValueError(f"{self.layer}: awq_w4a16 needs {key} of shape {(k // group, n)}")
+            elif self.format in _BLOCK_SCALED:
+                k, rotate = cols * (2 if self.format == "nvfp4" else 1), False
+                rt, ct = _scale_tiles(n, k // _BLOCK_SCALED[self.format])
+                scale = self.tensors.get("weight_scale")
+                if k % _BLOCK_SCALED[self.format] or scale is None or scale.numel() != rt * ct * 512:
+                    raise ValueError(
+                        f"{self.layer}: {self.format} needs weight_scale in cuBLAS's tiled block-scale layout"
+                    )
+                if self.format == "nvfp4" and "weight_scale_2" not in self.tensors:
+                    raise ValueError(f"{self.layer}: nvfp4 needs weight_scale_2")
+            else:
+                bits = _GROUPED_BITS[self.format]
+                s_rel, s_channel = self.tensors.get("weight_s_rel"), self.tensors.get("weight_s_channel")
+                if s_rel is None or s_channel is None or s_rel.dim() != 2 or s_rel.shape[0] != n:
+                    raise ValueError(
+                        f"{self.layer}: {self.format} needs weight_s_rel [N, K/G] and weight_s_channel [N]"
+                    )
+                k = s_rel.shape[1] * int(_option(self.conf, "group_size", 16))
+                if k * bits != cols * 8 or (bits == 3 and "weight_codebook" not in self.tensors):
+                    raise ValueError(f"{self.layer}: packed width {cols} does not match K={k} at {bits} bits")
+                correction = self.tensors.get("weight_correction")
+                if correction is not None and correction.shape != (s_rel.shape[1], n):
+                    raise ValueError(f"{self.layer}: weight_correction must be [K/G, N], got {tuple(correction.shape)}")
+                rotate = True
         if rotate:
             group = int(_option(self.conf, "convrot_groupsize", 256))
             if group < 4 or group & (group - 1) or group.bit_length() % 2 == 0 or k % group:
@@ -232,11 +357,19 @@ class QuantWeight:
         tensors, tiled = dict(self.tensors), self.format in _BLOCK_SCALED
         if dim != 0 or (tiled and self.shape[0] % (128 * chunks)) or self.conf.get("reshaped"):
             return self.dequantize().chunk(chunks, dim)
+        if self.format == "svdquant_w4a4" and tensors["weight"].dim() == 4:
+            if self.shape[0] % (_TILE_PACKED_BLOCK_N * chunks) == 0:
+                parts = [dict(tensors) for _ in range(chunks)]
+                for key in ("weight", "weight_scale", "proj_up"):
+                    for part, piece in zip(parts, tensors[key].chunk(chunks, 0)):
+                        part[key] = piece
+                return tuple(QuantWeight(self.layer, self.conf, p) for p in parts)
+            _unpack_svdquant_tiles(tensors)
         if tiled:
             tensors["weight_scale"] = tensors["weight_scale"].reshape(self.shape[0], -1)
         parts = [dict(tensors) for _ in range(chunks)]
         for key in _ROW_KEYS:
-            rows = 1 if key == "weight_correction" else 0
+            rows = _row_dim(self.format, key)
             if (t := tensors.get(key)) is not None and t.dim() > rows and t.shape[rows] == self.shape[0]:
                 for part, piece in zip(parts, t.chunk(chunks, rows)):
                     part[key] = piece
@@ -264,17 +397,36 @@ class QuantLinear(torch.nn.Linear):
     A Linear subclass so peft wraps it with LoRA and group offload treats it as a leaf layer.
     """
 
-    def __init__(self, qw: QuantWeight, dtype: torch.dtype, bias: torch.nn.Parameter | None) -> None:
+    def __init__(
+        self,
+        qw: QuantWeight,
+        dtype: torch.dtype,
+        bias: torch.nn.Parameter | None,
+        shape: tuple[int, int] | None = None,
+    ) -> None:
         torch.nn.Module.__init__(self)  # nn.Linear.__init__ would allocate a dense weight
         self.format, self.conf, self.dtype = qw.format, qw.conf, dtype
-        self.out_features, self.in_features = qw.shape
-        q = qw.tensors["weight"]
+        self.out_features, self.in_features = shape or qw.shape
+        tensors = dict(qw.tensors)
+        # HIP's scaled_mm_svdquant_w4a4 only supports 2D natural layout
+        if self.format == "svdquant_w4a4" and torch.version.hip and tensors["weight"].dim() == 4:
+            _unpack_svdquant_tiles(tensors)
+        if self.format in ("awq_w4a16", "svdquant_w4a4") and dtype in (torch.float16, torch.bfloat16):
+            for key in ("weight_scale", "weight_zero", "proj_down", "proj_up", "smooth_factor"):
+                if key in tensors and tensors[key].is_floating_point() and tensors[key].dtype != dtype:
+                    tensors[key] = tensors[key].to(dtype)
+        q = tensors["weight"]
         self._fp8 = q.dtype if q.is_floating_point() else None
         # Non-floating parameter: offload hooks move it like a weight, and model.dtype lookups skip it
         self.qweight = torch.nn.Parameter(q.view(torch.int8) if self._fp8 else q, requires_grad=False)
-        for key, tensor in qw.tensors.items():
+        for key, tensor in tensors.items():
             if key != "weight":
                 self.register_buffer(key, tensor)
+        shift_bias = None
+        if self.format == "svdquant_w4a4" and _option(self.conf, "act_unsigned", False):
+            w_res = _dequant_svdquant_residual(tensors, torch.float32)
+            shift_bias = (w_res * (_GELU_UNSIGNED_SHIFT / tensors["smooth_factor"].float())).sum(1).to(dtype)
+        self.register_buffer("_shift_bias", shift_bias)
         self.bias = bias
         self.quant_matmul = False
         # The kernels raise on, or run slower than dense with, other rotation groups
@@ -284,6 +436,10 @@ class QuantLinear(torch.nn.Linear):
             self._fused_op = "int8_linear"
         elif self.format in _GROUPED_BITS and rotation == 256:
             self._fused_op = "w4a8_int8_linear"
+        elif self.format == "awq_w4a16" and int(_option(self.conf, "group_size", 64)) % 8 == 0:
+            self._fused_op = "gemv_awq_w4a16"
+        elif self.format == "svdquant_w4a4":
+            self._fused_op = "scaled_mm_svdquant_w4a4"
 
     def _tensors(self) -> dict[str, torch.Tensor]:
         tensors = {k: getattr(self, k) for k in _TENSOR_KEYS[1:] if hasattr(self, k)}
@@ -292,18 +448,68 @@ class QuantLinear(torch.nn.Linear):
 
     @property
     def weight(self) -> torch.Tensor:
-        return dequantize(self.format, self.conf, self._tensors(), self.dtype)
+        return dequantize(self.format, self.conf, self._tensors(), self.dtype)[: self.out_features, : self.in_features]
+
+    def _can_fuse(self, device: torch.device) -> bool:
+        if not self._fused_op:
+            return False
+        ops = (
+            ("quantize_svdquant_w4a4", "scaled_mm_svdquant_w4a4")
+            if self._fused_op == "scaled_mm_svdquant_w4a4"
+            else (self._fused_op,)
+        )
+        return all(kitchen.accelerates(op, device) for op in ops)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.format in ("awq_w4a16", "svdquant_w4a4"):
+            fused = (
+                self.quant_matmul
+                and x.numel() > 0
+                and x.dtype == self.dtype
+                and self.dtype in (torch.float16, torch.bfloat16)
+                and self._can_fuse(x.device)
+            )
+            if not fused:
+                bias = self.bias
+                if self._shift_bias is not None:
+                    bias = self._shift_bias if bias is None else bias + self._shift_bias
+                return F.linear(x, self.weight, bias)
+            out = self._svdquant_fused(x) if self.format == "svdquant_w4a4" else self._fused_linear(x)
+            y = self.lora_activations(x, out)
+            return y if self.bias is None else y + self.bias
         # _int_mm needs more than 16 rows; tiny inputs such as timestep embeddings stay on the dense path
         if not self.quant_matmul or x.numel() // self.in_features <= 16:
             return F.linear(x, self.weight, self.bias)
-        fused = self._fused_op and kitchen.accelerates(self._fused_op, x.device)
-        y = self.lora_activations(x, self._fused_linear(x) if fused else self._quant_matmul(x))
+        y = self.lora_activations(x, self._fused_linear(x) if self._can_fuse(x.device) else self._quant_matmul(x))
         return y if self.bias is None else y + self.bias
+
+    def _svdquant_fused(self, x: torch.Tensor) -> torch.Tensor:
+        t = self._tensors()
+        act_unsigned = bool(_option(self.conf, "act_unsigned", False))
+        x2d = x.reshape(-1, self.in_features).contiguous()
+        m = x2d.shape[0]
+        x_main = x2d + _GELU_UNSIGNED_SHIFT if act_unsigned else x2d
+        lora_x = x2d if act_unsigned else None
+        q_x, ascales, lora_act = ck.quantize_svdquant_w4a4(
+            x_main, smooth=t["smooth_factor"], lora_down=t["proj_down"], act_unsigned=act_unsigned, lora_x=lora_x
+        )
+        y = ck.scaled_mm_svdquant_w4a4(
+            q_x, t["weight"], ascales, t["weight_scale"], lora_act, t["proj_up"], bias=None, act_unsigned=act_unsigned
+        )[:m]
+        return y.to(x.dtype).view(*x.shape[:-1], self.out_features)
 
     def _fused_linear(self, x: torch.Tensor) -> torch.Tensor:
         t = self._tensors()
+        if self._fused_op == "gemv_awq_w4a16":
+            y = ck.gemv_awq_w4a16(
+                x,
+                t["weight"],
+                t["weight_scale"],
+                t["weight_zero"],
+                bias=None,
+                group_size=int(_option(self.conf, "group_size", 64)),
+            )
+            return y.to(x.dtype)
         if self._fused_op == "w4a8_int8_linear":
             return ck.w4a8_int8_linear(x, **_grouped_args(self.conf, t), out_dtype=x.dtype)
         rotation = _rotation(self.format, self.conf)
@@ -387,10 +593,13 @@ def group_quantized_layers(state_dict: dict[str, torch.Tensor], metadata: dict[s
         layers[key.removesuffix(".comfy_quant")] = json.loads(state_dict.pop(key).numpy().tobytes())
     for layer, conf in layers.items():
         tensors = {s: state_dict.pop(f"{layer}.{s}") for s in ("weight", *_SIDE_KEYS) if f"{layer}.{s}" in state_dict}
+        for alias, canonical in _SIDE_ALIASES.items():
+            if (t := state_dict.pop(f"{layer}.{alias}", None)) is not None:
+                tensors.setdefault(canonical, t)
         if "weight" in tensors:
             state_dict[f"{layer}.weight"] = QuantWeight(layer, conf, tensors)
     # Otherwise load_state_dict(strict=False) drops the scales and the raw weights decode to noise
-    if stray := [k for k in state_dict if k.endswith((".weight_scale", ".scale_weight", ".weight_zero_point"))]:
+    if stray := [k for k in state_dict if k.endswith(_STRAY_SUFFIXES)]:
         raise ValueError(f"unrecognized quantization format: {stray[0]} has no comfy_quant / torchao marker")
     return state_dict
 
@@ -402,15 +611,20 @@ def enable_quant_matmul(module: torch.nn.Module, device: str, compiled: bool) ->
     more than the matmul saves.
     """
     fp8_works: dict[torch.dtype, bool] = {}
+    dev = torch.device(device)
     for layer in module.modules():
+        if not isinstance(layer, QuantLinear):
+            continue
+        if layer.format in ("awq_w4a16", "svdquant_w4a4"):
+            layer.quant_matmul = not compiled and not hasattr(layer, "pre_quant_scale") and layer._can_fuse(dev)
+            continue
         if (
-            not isinstance(layer, QuantLinear)
-            or layer.format in ("gguf", *_BLOCK_SCALED)
+            layer.format in ("gguf", *_BLOCK_SCALED)
             or hasattr(layer, "weight_correction")
             or hasattr(layer, "pre_quant_scale")
             or layer.in_features % 16
             or layer.out_features % 16
-            or not (compiled or (layer._fused_op and kitchen.accelerates(layer._fused_op, torch.device(device))))
+            or not (compiled or layer._can_fuse(dev))
         ):
             continue
         if fp8 := layer._fp8:
@@ -424,6 +638,13 @@ def enable_quant_matmul(module: torch.nn.Module, device: str, compiled: bool) ->
             layer.quant_matmul = fp8_works[fp8]
         else:
             layer.quant_matmul = not hasattr(layer, "weight_zero_point")
+
+
+def _accepted_shapes(fmt: str, expected: tuple[int, int]) -> tuple[tuple[int, int], ...]:
+    if fmt not in _BLOCK_SCALED:
+        return (expected,)
+    align = _BLOCK_SCALED[fmt]
+    return (expected, (-(-expected[0] // align) * align, -(-expected[1] // align) * align))
 
 
 def install_quantized_layers(
@@ -445,15 +666,21 @@ def install_quantized_layers(
             module = model.get_submodule(name)
         except AttributeError:
             continue
-        if isinstance(module, torch.nn.Linear):
-            if qw.shape != (module.out_features, module.in_features):
-                raise ValueError(
-                    f"{name}: quantized weight is {tuple(qw.shape)}, model expects "
-                    f"{(module.out_features, module.in_features)}"
-                )
+        is_linear = isinstance(module, torch.nn.Linear)
+        expected = (
+            tuple(module.weight.shape)
+            if is_linear or (qw.format in _BLOCK_SCALED and module.weight.dim() == 2)
+            else None
+        )
+        if expected is not None and qw.shape not in _accepted_shapes(qw.format, expected):
+            raise ValueError(f"{name}: quantized weight is {tuple(qw.shape)}, model expects {expected}")
+        if is_linear:
             parent, _, attr = name.rpartition(".")
-            setattr(model.get_submodule(parent), attr, QuantLinear(qw, dtype_for(key), module.bias))
+            setattr(model.get_submodule(parent), attr, QuantLinear(qw, dtype_for(key), module.bias, shape=expected))
             swapped.add(name)
         else:
-            state_dict[key] = qw.dequantize(dtype_for(key)).reshape(module.weight.shape)
+            w = qw.dequantize(dtype_for(key))
+            if expected is not None:
+                w = w[: expected[0], : expected[1]]
+            state_dict[key] = w.reshape(module.weight.shape)
     return swapped

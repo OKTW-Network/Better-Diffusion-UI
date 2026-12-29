@@ -2,10 +2,12 @@ import json
 
 import pytest
 import torch
+from comfy_kitchen.backends.eager.svdquant import _GELU_UNSIGNED_SHIFT
+from peft import LoraConfig, inject_adapter_in_model
 from safetensors.torch import save_file
 
 from better_diffusion_ui import kitchen
-from better_diffusion_ui.pipelines import quant
+from better_diffusion_ui.pipelines import lora, quant
 from better_diffusion_ui.pipelines.loading import instantiate_and_load, load_weights
 from better_diffusion_ui.pipelines.quant import QuantLinear, QuantWeight, enable_quant_matmul
 
@@ -210,24 +212,51 @@ def _tiled(scales: torch.Tensor) -> torch.Tensor:
     return out.view(padded_rows, padded_cols)
 
 
+def _nvfp4(w: torch.Tensor, pre_scale: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
+    n, k = w.shape
+    smoothed = (w if pre_scale is None else w / pre_scale).view(n, -1, 16)
+    scale_2 = smoothed.abs().amax() / (448 * 6)
+    block_scales = (smoothed.abs().amax(-1) / 6 / scale_2).to(torch.float8_e4m3fn)
+    values = smoothed / (block_scales.float() * scale_2).clamp_min(1e-12)[..., None]
+    grid = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6])
+    codes = ((values.abs()[..., None] - grid).abs().argmin(-1) | ((values < 0).long() << 3)).view(n, k)
+    out = {
+        "weight": ((codes[:, 0::2] << 4) | codes[:, 1::2]).to(torch.uint8),
+        "weight_scale": _tiled(block_scales.float()).to(torch.float8_e4m3fn),
+        "weight_scale_2": scale_2,
+    }
+    if pre_scale is not None:
+        out["pre_quant_scale"] = pre_scale
+    return out
+
+
+def _mxfp8(w: torch.Tensor) -> dict[str, torch.Tensor]:
+    n, k = w.shape
+    exp = torch.ceil(torch.log2(w.view(n, -1, 32).abs().amax(-1).clamp_min(1e-12) / 448))
+    return {
+        "weight": (w.view(n, -1, 32) / 2 ** exp[..., None]).view(n, k).to(torch.float8_e4m3fn),
+        "weight_scale": _tiled(exp + 127).to(torch.uint8),
+    }
+
+
+def _attach_lora(model: torch.nn.Module, name: str, x: torch.Tensor) -> torch.Tensor:
+    inject_adapter_in_model(
+        LoraConfig(r=4, lora_alpha=4, target_modules=[name], init_lora_weights=False), model, adapter_name="lora0"
+    )
+    delta = model[name].lora_B["lora0"](model[name].lora_A["lora0"](x))
+    pipe = type("P", (), {"components": {"transformer": model}})()
+    lora.unwrap_peft(pipe)
+    lora.set_weights(pipe, [0.5])
+    return delta
+
+
 def test_mxfp8_and_nvfp4_layers_load_quantized_and_match_dense(tmp_path, monkeypatch) -> None:
     torch.manual_seed(0)
     w_mx, w_nv, w_fp8 = torch.randn(N, K), torch.randn(N, K), torch.randn(N, K)
     pre_scale = torch.linspace(0.25, 4, K)  # inputs are multiplied by it, so stored weights are divided by it
-    exp = torch.ceil(torch.log2(w_mx.view(N, -1, 32).abs().amax(-1) / 448))
-    smoothed = (w_nv / pre_scale).view(N, -1, 16)
-    scale_2 = smoothed.abs().amax() / (448 * 6)
-    block_scales = (smoothed.abs().amax(-1) / 6 / scale_2).to(torch.float8_e4m3fn)
-    values = smoothed / (block_scales.float() * scale_2)[..., None]
-    grid = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6])
-    codes = ((values.abs()[..., None] - grid).abs().argmin(-1) | ((values < 0).long() << 3)).view(N, K)
     sd = {
-        "mx.weight": (w_mx.view(N, -1, 32) / 2 ** exp[..., None]).view(N, K).to(torch.float8_e4m3fn),
-        "mx.weight_scale": _tiled(exp + 127).to(torch.uint8),
-        "nv.weight": ((codes[:, 0::2] << 4) | codes[:, 1::2]).to(torch.uint8),
-        "nv.weight_scale": _tiled(block_scales.float()).to(torch.float8_e4m3fn),
-        "nv.weight_scale_2": scale_2,
-        "nv.pre_quant_scale": pre_scale,
+        **{f"mx.{key}": v for key, v in _mxfp8(w_mx).items()},
+        **{f"nv.{key}": v for key, v in _nvfp4(w_nv, pre_scale).items()},
         **{f"{n}.bias": torch.zeros(N) for n in (*_LAYERS, "mx", "nv")},
         **{f"{n}.weight": torch.randn(N, K) for n in _LAYERS},
         "fp8.weight": (w_fp8 / pre_scale).to(torch.float8_e4m3fn),
@@ -323,3 +352,302 @@ def test_quant_weight_chunk_splits_rows_without_dequantizing(tmp_path) -> None:
         assert all(isinstance(p, QuantWeight) for p in parts)
         assert [p.shape for p in parts] == [torch.Size((qw.shape[0] // 2, K))] * 2
         torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), qw.dequantize())
+
+
+def _awq(w: torch.Tensor, group: int = 64, *, alias: bool = False) -> dict[str, torch.Tensor]:
+    n, k = w.shape
+    wg = w.view(n, k // group, group)
+    low = wg.amin(-1)
+    scale = ((wg.amax(-1) - low) / 15).clamp_min(1e-6)
+    codes = ((wg - low[..., None]) / scale[..., None]).round().clamp(0, 15).to(torch.int32).view(n, k)
+    zeros = (low + 8 * scale).t().contiguous()
+    return {
+        "weight": (codes[:, 0::2] | (codes[:, 1::2] << 4)).to(torch.uint8).view(torch.int8),
+        "weight_scale": scale.t().contiguous(),
+        "weight_zeros" if alias else "weight_zero": zeros,
+        "comfy_quant": _marker({"format": "awq_w4a16", "group_size": group}),
+    }
+
+
+def _pack_tile_w4a4(qweight: torch.Tensor, wscales: torch.Tensor, proj_up: torch.Tensor):
+    n, k_half = qweight.shape
+    k_groups = k_half // 32
+    n_tiles = n // 128
+    q_tile = qweight.view(n_tiles, 32, 4, k_groups, 32).permute(0, 3, 1, 2, 4).reshape(n_tiles, k_groups, 32, 128)
+    s_tile = wscales.view(k_groups, n_tiles, 128).permute(1, 0, 2).contiguous()
+    u_tile = proj_up.view(n_tiles, 128, proj_up.shape[1]).permute(0, 2, 1).contiguous()
+    return q_tile.contiguous(), s_tile, u_tile
+
+
+def _svdquant(
+    w_res: torch.Tensor,
+    proj_down: torch.Tensor,
+    proj_up: torch.Tensor,
+    smooth: torch.Tensor,
+    *,
+    tile_packed: bool = False,
+    act_unsigned: bool = False,
+    alias: bool = False,
+) -> dict[str, torch.Tensor]:
+    n, k = w_res.shape
+    wg = w_res.view(n, k // 64, 64)
+    scale = (wg.abs().amax(-1) / 7).clamp_min(1e-6)
+    codes = ((wg / scale[..., None]).round().clamp(-7, 7).to(torch.int32) & 0xF).view(n, k)
+    qweight = (codes[:, 0::2] | (codes[:, 1::2] << 4)).to(torch.uint8).view(torch.int8)
+    wscales = scale.t().contiguous()
+    if tile_packed:
+        qweight, wscales, proj_up = _pack_tile_w4a4(qweight, wscales, proj_up)
+    down_key, up_key, smooth_key = (
+        ("weight_proj_down", "weight_proj_up", "weight_smooth_factor")
+        if alias
+        else ("proj_down", "proj_up", "smooth_factor")
+    )
+    return {
+        "weight": qweight,
+        "weight_scale": wscales,
+        down_key: proj_down,
+        up_key: proj_up,
+        smooth_key: smooth,
+        "comfy_quant": _marker({"format": "svdquant_w4a4", "act_unsigned": act_unsigned}),
+    }
+
+
+def test_awq_w4a16_loads_chunks_runs_fused_and_with_lora(tmp_path, monkeypatch) -> None:
+    torch.manual_seed(0)
+    n, k = 64, 128
+    w_a, w_b = torch.randn(n, k), torch.randn(n, k)
+    bias = torch.randn(n)
+    sd = {
+        **{f"a.{key}": v for key, v in _awq(w_a, alias=False).items()},
+        **{f"b.{key}": v for key, v in _awq(w_b, alias=True).items()},
+        "a.bias": bias,
+        "b.bias": bias.clone(),
+    }
+    save_file(sd, tmp_path / "awq.safetensors")
+
+    def factory():
+        return torch.nn.ModuleDict({"a": torch.nn.Linear(k, n), "b": torch.nn.Linear(k, n)})
+
+    loaded = load_weights(tmp_path / "awq.safetensors")
+    model = instantiate_and_load(factory, dict(loaded), torch.bfloat16, "test")
+    for name, w in (("a", w_a), ("b", w_b)):
+        layer = model[name]
+        assert isinstance(layer, QuantLinear)
+        assert (layer.weight.float() - w).norm() / w.norm() < 0.15
+
+    parts = loaded["a.weight"].chunk(2, dim=0)
+    assert all(isinstance(p, QuantWeight) for p in parts)
+    torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), loaded["a.weight"].dequantize())
+
+    x_small = torch.randn(2, k, dtype=torch.bfloat16)
+    x_big = torch.randn(32, k, dtype=torch.bfloat16)
+    exp_small, exp_big = model["a"](x_small), model["a"](x_big)
+
+    monkeypatch.setattr(kitchen, "accelerates", lambda *_: True)
+    enable_quant_matmul(model, "cpu", compiled=True)
+    assert not model["a"].quant_matmul
+    enable_quant_matmul(model, "cpu", compiled=False)
+    assert model["a"].quant_matmul
+
+    torch.testing.assert_close(model["a"](x_small), exp_small, atol=2e-2, rtol=2e-2)
+    torch.testing.assert_close(model["a"](x_big), exp_big, atol=2e-2, rtol=2e-2)
+    # fp32 inputs stay on the dense path even when quant_matmul is enabled
+    fp32_layer = QuantLinear(loaded["a.weight"], torch.float32, bias.float())
+    enable_quant_matmul(fp32_layer, "cpu", compiled=False)
+    assert fp32_layer.quant_matmul
+    x_fp32 = x_small.float()
+    torch.testing.assert_close(fp32_layer(x_fp32), x_fp32 @ fp32_layer.weight.T + bias.float())
+
+    # LoRA works on both fused and dense paths
+    delta = _attach_lora(model, "a", x_small)
+    torch.testing.assert_close(model["a"](x_small), exp_small + 0.5 * delta, atol=2e-2, rtol=2e-2)
+    model["a"].quant_matmul = False
+    torch.testing.assert_close(model["a"](x_small), exp_small + 0.5 * delta, atol=2e-2, rtol=2e-2)
+
+    bad = dict(sd)
+    del bad["a.weight_zero"]
+    save_file(bad, tmp_path / "awq_missing.safetensors")
+    with pytest.raises(ValueError, match="weight_zero"):
+        load_weights(tmp_path / "awq_missing.safetensors")
+
+
+@pytest.mark.parametrize("tile_packed,act_unsigned", [(False, False), (False, True), (True, False), (True, True)])
+def test_svdquant_w4a4_loads_chunks_runs_fused_and_with_lora(
+    tmp_path, monkeypatch, tile_packed: bool, act_unsigned: bool
+) -> None:
+    monkeypatch.setattr(torch.version, "hip", None)
+    torch.manual_seed(0)
+    n, k, r = 256, 128, 8
+    w_res = torch.randn(n, k)
+    proj_down = torch.randn(k, r) * 0.1
+    proj_up = torch.randn(n, r) * 0.1
+    smooth = torch.linspace(0.5, 2.0, k)
+    bias = torch.randn(n)
+    sd = {
+        **{
+            f"s.{key}": v
+            for key, v in _svdquant(
+                w_res, proj_down, proj_up, smooth, tile_packed=tile_packed, act_unsigned=act_unsigned, alias=tile_packed
+            ).items()
+        },
+        "s.bias": bias,
+    }
+    save_file(sd, tmp_path / "svdq.safetensors")
+
+    def factory():
+        return torch.nn.ModuleDict({"s": torch.nn.Linear(k, n)})
+
+    loaded = load_weights(tmp_path / "svdq.safetensors")
+    model = instantiate_and_load(factory, dict(loaded), torch.bfloat16, "test")
+    layer = model["s"]
+    assert isinstance(layer, QuantLinear)
+    assert layer.qweight.dim() == (4 if tile_packed else 2)
+
+    parts = loaded["s.weight"].chunk(2, dim=0)
+    assert all(isinstance(p, QuantWeight) for p in parts)
+    torch.testing.assert_close(torch.cat([p.dequantize() for p in parts]), loaded["s.weight"].dequantize())
+
+    x = torch.randn(4, k, dtype=torch.bfloat16)
+    if act_unsigned:
+        x = x.abs()
+    x_main = (x + _GELU_UNSIGNED_SHIFT) if act_unsigned else x
+    ref = (x_main.float() / smooth) @ w_res.T + (x.float() @ proj_down) @ proj_up.T + bias
+    dense_out = layer(x)
+    assert (dense_out.float() - ref).norm() / ref.norm() < 0.15
+    if act_unsigned:
+        nobias_layer = QuantLinear(loaded["s.weight"], torch.bfloat16, None)
+        torch.testing.assert_close(nobias_layer(x), dense_out - bias.to(torch.bfloat16), atol=0.1, rtol=0.05)
+
+    # Non-tile-aligned chunk and HIP 4D-to-2D unpack on tile-packed weights
+    if tile_packed:
+        with monkeypatch.context() as m:
+            m.setattr(torch.version, "hip", "6.0")
+            hip_layer = QuantLinear(loaded["s.weight"], torch.bfloat16, bias.to(torch.bfloat16))
+        assert hip_layer.qweight.dim() == 2
+        torch.testing.assert_close(hip_layer(x), dense_out)
+
+        small_data = _svdquant(
+            w_res[:128], proj_down, proj_up[:128], smooth, tile_packed=True, act_unsigned=act_unsigned
+        )
+        small_qw = QuantWeight("s", {"format": "svdquant_w4a4", "act_unsigned": act_unsigned}, small_data)
+        small_parts = small_qw.chunk(2, dim=0)
+        assert all(isinstance(p, QuantWeight) and p.tensors["weight"].dim() == 2 for p in small_parts)
+        torch.testing.assert_close(torch.cat([p.dequantize() for p in small_parts]), small_qw.dequantize())
+
+    monkeypatch.setattr(kitchen, "accelerates", lambda *_: True)
+    enable_quant_matmul(model, "cpu", compiled=True)
+    assert not layer.quant_matmul
+    enable_quant_matmul(model, "cpu", compiled=False)
+    assert layer.quant_matmul
+
+    fused_out = layer(x)
+    assert (fused_out.float() - dense_out.float()).norm() / dense_out.float().norm() < 0.2
+
+    # LoRA must see unshifted x even when act_unsigned=True
+    delta = _attach_lora(model, "s", x)
+    torch.testing.assert_close(layer(x), fused_out + 0.5 * delta, atol=0.1, rtol=0.05)
+    layer.quant_matmul = False
+    torch.testing.assert_close(layer(x), dense_out + 0.5 * delta, atol=0.1, rtol=0.05)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA or AMD GPU")
+def test_fused_awq_on_gpu() -> None:
+    torch.manual_seed(0)
+    n, k = 256, 256
+    awq_qw = QuantWeight("awq", {"format": "awq_w4a16", "group_size": 64}, _awq(torch.randn(n, k)))
+    awq_layer = QuantLinear(awq_qw, torch.bfloat16, None).to("cuda")
+    x_awq = torch.randn(4, k, device="cuda", dtype=torch.bfloat16)
+    with torch.inference_mode():
+        awq_dense = awq_layer(x_awq)
+        enable_quant_matmul(awq_layer, "cuda", compiled=False)
+        if not awq_layer.quant_matmul:
+            pytest.skip("no fused kernel for this GPU")
+        awq_fused = awq_layer(x_awq)
+        assert (awq_fused.float() - awq_dense.float()).norm() / awq_dense.float().norm() < 0.02
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA or AMD GPU")
+@pytest.mark.parametrize("tile_packed,act_unsigned", [(False, False), (True, False), (False, True)])
+def test_fused_svdquant_on_gpu(tile_packed: bool, act_unsigned: bool) -> None:
+    torch.manual_seed(0)
+    n, k, r = 256, 256, 16
+    svdq_data = _svdquant(
+        torch.randn(n, k),
+        torch.randn(k, r) * 0.1,
+        torch.randn(n, r) * 0.1,
+        torch.linspace(0.5, 2.0, k),
+        tile_packed=tile_packed,
+        act_unsigned=act_unsigned,
+    )
+    svdq_qw = QuantWeight("svdq", {"format": "svdquant_w4a4", "act_unsigned": act_unsigned}, svdq_data)
+    svdq_layer = QuantLinear(svdq_qw, torch.bfloat16, None).to("cuda")
+    x = torch.randn(32, k, device="cuda", dtype=torch.bfloat16)
+    if act_unsigned:
+        x = x.abs()
+    with torch.inference_mode():
+        svdq_dense = svdq_layer(x)
+        enable_quant_matmul(svdq_layer, "cuda", compiled=False)
+        if not svdq_layer.quant_matmul:
+            pytest.skip("no fused kernel for this GPU")
+        svdq_fused = svdq_layer(x)
+        assert (svdq_fused.float() - svdq_dense.float()).norm() / svdq_dense.float().norm() < 0.2
+
+
+def test_padded_nvfp4_and_mxfp8_layers_slice_to_model_shape(tmp_path) -> None:
+    torch.manual_seed(0)
+    out_f, in_f = 20, 136
+    nv_n, nv_k = 32, 144  # 16-aligned
+    mx_n, mx_k = 32, 160  # 32-aligned
+    w_nv = torch.zeros(nv_n, nv_k)
+    w_nv[:out_f, :in_f] = torch.randn(out_f, in_f)
+    w_mx = torch.zeros(mx_n, mx_k)
+    w_mx[:out_f, :in_f] = torch.randn(out_f, in_f)
+
+    sd = {
+        **{f"nv.{key}": v for key, v in _nvfp4(w_nv).items()},
+        **{f"mx.{key}": v for key, v in _mxfp8(w_mx).items()},
+    }
+    metadata = {
+        "_quantization_metadata": json.dumps({"layers": {"nv": {"format": "nvfp4"}, "mx": {"format": "mxfp8"}}})
+    }
+    save_file(sd, tmp_path / "pad.safetensors", metadata=metadata)
+
+    def factory():
+        return torch.nn.ModuleDict(
+            {"nv": torch.nn.Linear(in_f, out_f, bias=False), "mx": torch.nn.Linear(in_f, out_f, bias=False)}
+        )
+
+    model = instantiate_and_load(factory, load_weights(tmp_path / "pad.safetensors"), torch.float32, "test")
+    x = torch.randn(3, in_f)
+    for name, w, tol in (("nv", w_nv[:out_f, :in_f], 0.15), ("mx", w_mx[:out_f, :in_f], 0.05)):
+        layer = model[name]
+        assert isinstance(layer, QuantLinear)
+        assert (layer.out_features, layer.in_features) == (out_f, in_f)
+        assert layer.weight.shape == (out_f, in_f)
+        assert (layer.weight - w).norm() / w.norm() < tol
+        torch.testing.assert_close(layer(x), x @ layer.weight.T)
+
+    # Non-padded mismatch is still rejected
+    def bad_factory():
+        return torch.nn.ModuleDict(
+            {"nv": torch.nn.Linear(in_f, 10, bias=False), "mx": torch.nn.Linear(in_f, out_f, bias=False)}
+        )
+
+    with pytest.raises(ValueError, match="expects"):
+        instantiate_and_load(bad_factory, load_weights(tmp_path / "pad.safetensors"), torch.float32, "test")
+
+    # Non-Linear module with padded 2D nvfp4 weight slices cleanly; mismatch is rejected
+    def _param_mod(rows: int) -> torch.nn.Module:
+        mod = torch.nn.Module()
+        mod.nv = torch.nn.Module()
+        mod.nv.weight = torch.nn.Parameter(torch.empty(rows, in_f))
+        mod.mx = torch.nn.Linear(in_f, out_f, bias=False)
+        return mod
+
+    non_linear = instantiate_and_load(
+        lambda: _param_mod(out_f), load_weights(tmp_path / "pad.safetensors"), torch.float32, "test"
+    )
+    assert non_linear.nv.weight.shape == (out_f, in_f)
+
+    with pytest.raises(ValueError, match="expects"):
+        instantiate_and_load(lambda: _param_mod(10), load_weights(tmp_path / "pad.safetensors"), torch.float32, "test")

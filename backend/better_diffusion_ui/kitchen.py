@@ -15,6 +15,7 @@ registry.disable("triton")
 # shortcut: NVIDIA only, since on AMD these kernels are slower than plain PyTorch; add AMD once a release has
 # Comfy-Org/comfy-kitchen#254
 _NVIDIA_ONLY = ("adaln", "rms_adaln")
+_MIN_CUDA_CAP = {"quantize_svdquant_w4a4": (8, 0), "scaled_mm_svdquant_w4a4": (8, 0)}
 
 int8_attention = False  # whether attention() uses INT8; engine sets it before each generation
 
@@ -28,7 +29,11 @@ def _has_kernel(op: str) -> bool:
 
 def accelerates(op: str, device: torch.device) -> bool:
     """Whether a fused kernel can run `op` on device. Never under torch.compile, which would trace into the kernel."""
-    return not torch.compiler.is_compiling() and device.type == "cuda" and _has_kernel(op)
+    if torch.compiler.is_compiling() or device.type != "cuda" or not _has_kernel(op):
+        return False
+    if not torch.version.hip and (min_cap := _MIN_CUDA_CAP.get(op)) is not None:
+        return torch.cuda.get_device_capability(device) >= min_cap
+    return True
 
 
 def rms_rope(

@@ -6,7 +6,7 @@ import pytest
 from better_diffusion_ui import models, server, vram
 from better_diffusion_ui.settings import SystemSettings
 
-_BYTES = {"F32": 4, "BF16": 2, "I8": 1, "F8_E4M3": 1}
+_BYTES = {"F32": 4, "BF16": 2, "I8": 1, "U8": 1, "F8_E4M3": 1}
 PLAIN = SystemSettings(cpu_offload="model")
 
 
@@ -74,6 +74,18 @@ def test_quantized_weights_keep_their_size_and_unscaled_fp8_is_cast(model_root):
     components = _moss(model_root)
     _save(model_root / "moss_image/transformer/dit.safetensors", fp8, metadata)
     assert dense - _estimate("moss_image", components, matmul).generating == 1_000_000
+
+
+@pytest.mark.parametrize("shape", [(2, 2, 32, 128), (256, 64)])
+@pytest.mark.parametrize("dtype", ["I8", "U8"])
+def test_packed_int4_weight_counts_logical_workspace(model_root, shape, dtype):
+    packed = {"layers.0.proj.q.weight": (dtype, *shape)}
+    metadata = {"_quantization_metadata": json.dumps({"layers": {"layers.0.proj.q": {"format": "svdquant_w4a4"}}})}
+    components = _moss(model_root)
+    _save(model_root / "moss_image/transformer/dit.safetensors", packed, metadata)
+    no_mm = _estimate("moss_image", components, PLAIN.model_copy(update={"quant_matmul": False})).generating
+    with_mm = _estimate("moss_image", components, PLAIN.model_copy(update={"quant_matmul": True})).generating
+    assert no_mm - with_mm == 8 * 256 * 128
 
 
 def test_weights_the_loader_drops_are_not_counted(model_root):

@@ -24,6 +24,8 @@ from .schemas import ModuleWeights, Size
 
 _FLOAT = ("F64", "F32", "F16", "BF16")
 _FP8 = ("F8_E4M3", "F8_E5M2")
+_PACKED_INT4 = ("nvfp4", "awq_w4a16", "svdquant_w4a4", "convrot_w4a4", "asym_w4a8_int8")
+_INT4_SIDES = ("weight_scale_2", "weight_zero", "weight_zeros", "proj_down", "weight_proj_down")
 _GGUF = "GGUF"  # stands in for every quantized GGUF type
 _MAX_HEADER = 100_000_000  # the format's own limit
 # The innermost repeated block of a tensor name: what streaming and sequential offload move at once
@@ -139,7 +141,7 @@ def _module(arch: str, slot: str, key: str) -> str | None:
     return slot
 
 
-def _keeps_fp8(arch: str, module: str, key: str, header: dict[str, Any], quantized: set[str]) -> bool:
+def _keeps_fp8(arch: str, module: str, key: str, header: dict[str, Any], quantized: dict[str, str]) -> bool:
     """Whether an FP8 tensor stays FP8 in memory; the loaders cast most unscaled ones to the compute dtype."""
     layer = key.removesuffix(".weight")
     return (
@@ -154,11 +156,11 @@ def _keeps_fp8(arch: str, module: str, key: str, header: dict[str, Any], quantiz
 def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[str, ModuleWeights]:
     """Sizes of each module in a component, from the header of every shard."""
     tensors: dict[str, Any] = {}
-    quantized: set[str] = set()
+    quantized: dict[str, str] = {}
     for header in headers:
         tensors.update(header)
         if raw := (tensors.pop("__metadata__", None) or {}).get("_quantization_metadata"):
-            quantized.update(json.loads(raw)["layers"])
+            quantized.update({k: v.get("format", "") for k, v in json.loads(raw)["layers"].items()})
     layers: dict[str, dict[str | None, dict[str, list[int]]]] = defaultdict(lambda: defaultdict(dict))
     quant_layer: dict[str, int] = defaultdict(int)
     gguf_layer: dict[str, int] = defaultdict(int)
@@ -168,8 +170,13 @@ def summarize(arch: str, slot: str, headers: Iterable[dict[str, Any]]) -> dict[s
         dtype, numel = info["dtype"], prod(info["shape"])
         start, end = info["data_offsets"]
         dense = dtype in _FLOAT or (dtype in _FP8 and not _keeps_fp8(arch, module, key, tensors, quantized))
-        if not dense and len(info["shape"]) == 2 and dtype in ("I8", *_FP8):
-            quant_layer[module] = max(quant_layer[module], numel)
+        ndim = len(info["shape"])
+        if not dense and ndim in (2, 4) and (dtype in ("I8", *_FP8) or (dtype == "U8" and key.endswith(".weight"))):
+            layer = key.removesuffix(".weight")
+            int4 = (
+                ndim == 4 or quantized.get(layer) in _PACKED_INT4 or any(f"{layer}.{s}" in tensors for s in _INT4_SIDES)
+            )
+            quant_layer[module] = max(quant_layer[module], 2 * numel if int4 else numel)
         if dtype == _GGUF:
             gguf_layer[module] = max(gguf_layer[module], numel)
         block = m.group() if (m := _BLOCK_RE.match(key)) else None
