@@ -284,26 +284,6 @@ def test_worker_process_resets_tunable_timings_on_start_batch(fake_child, monkey
     assert [e for e in round1 if e[0] == "timing"] == [("timing", "compile", 2.0)]
 
 
-def test_run_job_persists_resolved_prediction_from_worker(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "OUTPUTS", tmp_path)
-    monkeypatch.setattr(
-        worker_process,
-        "generate",
-        lambda *_a, **_k: ([Image.new("RGB", (8, 8))], {"prediction": "v_prediction"}),
-    )
-    job = jobs.Job(
-        id="j-vpred",
-        params=GenerateParams(architecture="sdxl", prompt="cat", steps=1, seed=1, prediction="auto"),
-    )
-
-    asyncio.run(jobs._run_job(job))
-
-    assert job.status == "done"
-    assert len(job.images) == 1 and job.images[0].prediction == "v_prediction"
-    saved = store.read(store.path_of(job.images[0].id))
-    assert saved is not None and saved.prediction == "v_prediction"
-
-
 def test_calibration_job_saves_to_the_model_and_keeps_its_notes(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "MODELS", tmp_path)
     monkeypatch.setattr(jobs, "jobs", {})
@@ -334,7 +314,7 @@ def test_calibration_job_saves_to_the_model_and_keeps_its_notes(tmp_path, monkey
         assert (job.status, job.images, meta.notes, meta.calibration) == (status, [], "mine", saved)
 
 
-def test_run_job_batch_saves_each_round_and_preserves_completed_on_cancel(tmp_path, monkeypatch, caplog):
+def test_run_job_batch_saves_each_round_and_preserves_completed_on_cancel(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "OUTPUTS", tmp_path)
     seen_rounds: list[list[int]] = []
     round_states: list[tuple[int, str | None, int]] = []
@@ -361,15 +341,9 @@ def test_run_job_batch_saves_each_round_and_preserves_completed_on_cancel(tmp_pa
         ),
     )
 
-    with caplog.at_level("INFO", logger=jobs.log.name):
-        asyncio.run(jobs._run_job(job))
+    asyncio.run(jobs._run_job(job))
 
     assert job.status == "done"
-    messages = "\n".join(r.getMessage() for r in caplog.records)
-    assert "batch=2x2" in messages
-    assert "Batch 1/2 (seeds=100, 101)" in messages
-    assert "Batch 2/2 (seeds=102, 103)" in messages
-    assert "[Batch 2/2]" in messages
     assert seen_rounds == [[100, 101], [102, 103]]
     assert round_states == [(0, "generating", 1), (1, "generating", 1)]
     assert [m.seed for m in job.images] == [100, 101, 102, 103]

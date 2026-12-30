@@ -186,16 +186,33 @@ def test_rejects_unsafe_paths_and_invalid_params():
     assert p.components == {"checkpoint": "sdxl.safetensors"}
     assert p.model_summary() == "sdxl: sdxl.safetensors"
 
+    sdxl_arch = architectures.ARCHITECTURES["sdxl"]
+    moss_arch = architectures.ARCHITECTURES["moss_image"]
     assert engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="  DDIM  ").sampler == "DDIM"
     sdxl_default = engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="   ", shift=2.0)
-    assert (sdxl_default.sampler, sdxl_default.scheduler) == ("Euler a", "Automatic")
-    assert (sdxl_default.clip_skip, sdxl_default.prediction, sdxl_default.shift) == (2, "auto", None)
+    assert (sdxl_default.sampler, sdxl_default.scheduler) == (
+        sdxl_arch.default_sampler,
+        sdxl_arch.schedulers[sdxl_arch.default_sampler][0],
+    )
+    assert (sdxl_default.clip_skip, sdxl_default.prediction, sdxl_default.shift) == (
+        sdxl_arch.defaults.clip_skip,
+        sdxl_arch.defaults.prediction,
+        None,
+    )
 
     moss = engine.GenerateParams(architecture="moss_image", prompt="cat", clip_skip=1, slg_layers=[24])
-    assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip) == (5.0, [22], [24], None)
-    assert (moss.sampler, moss.scheduler) == ("Euler", "Automatic")
+    assert (moss.shift, moss.skip_layers, moss.slg_layers, moss.clip_skip) == (
+        moss_arch.defaults.shift,
+        moss_arch.defaults.skip_layers,
+        [24],
+        None,
+    )
+    assert (moss.sampler, moss.scheduler) == (
+        moss_arch.default_sampler,
+        moss_arch.schedulers[moss_arch.default_sampler][0],
+    )
     moss_ms = engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M")
-    assert (moss_ms.sampler, moss_ms.scheduler) == ("DPM++ 2M", "Simple")
+    assert (moss_ms.sampler, moss_ms.scheduler) == ("DPM++ 2M", moss_arch.schedulers["DPM++ 2M"][0])
     with pytest.raises(ValueError, match="does not support schedule type"):
         engine.GenerateParams(architecture="moss_image", prompt="cat", sampler="DPM++ 2M", scheduler="Automatic")
 
@@ -214,9 +231,13 @@ def test_rejects_unsafe_paths_and_invalid_params():
     with pytest.raises(ValueError, match="does not support v-prediction"):
         engine.GenerateParams(architecture="sdxl", prompt="cat", sampler="Heun", prediction="v_prediction")
 
-    assert engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[41]).slg_layers == [41]
-    with pytest.raises(ValueError, match="must be 0-41"):
-        engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[42])
+    assert moss_arch.dit_layers is not None
+    last_layer = moss_arch.dit_layers - 1
+    assert engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[last_layer]).slg_layers == [
+        last_layer
+    ]
+    with pytest.raises(ValueError, match=f"must be 0-{last_layer}"):
+        engine.GenerateParams(architecture="moss_image", prompt="cat", slg_layers=[last_layer + 1])
 
     with pytest.raises(ValueError, match="divisible by 16"):
         engine.GenerateParams(

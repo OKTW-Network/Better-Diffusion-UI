@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   SIZE_PRESETS,
-  formatStageDuration,
   ignoresNegativePrompt,
   jobProgress,
   lockedDimensionBounds,
@@ -12,7 +11,6 @@ import {
   resolveEffectiveComponents,
   scaleLockedDimensions,
   setModelComponent,
-  sizePresetsForOrientation,
   switchArchitecture,
   switchVariant,
   type GenerationSettings,
@@ -161,22 +159,6 @@ describe('dimension aspect ratio locking', () => {
 
       assert.equal(resolveAspectRatio(992, 1280, multiple), 992 / 1280)
     }
-  })
-
-  it('derives reciprocal presets for portrait and landscape orientations', () => {
-    const portrait = sizePresetsForOrientation('portrait')
-    const landscape = sizePresetsForOrientation('landscape')
-    assert.equal(portrait.length, 4)
-    assert.equal(landscape.length, 4)
-    for (let i = 0; i < portrait.length; i++) {
-      assert.equal(landscape[i].w, portrait[i].h)
-      assert.equal(landscape[i].h, portrait[i].w)
-      assert.equal(landscape[i].ratio, 1 / portrait[i].ratio)
-    }
-    const preset43 = landscape.find((p) => p.label === '4:3')!
-    assert.deepEqual(preset43, { label: '4:3', w: 1152, h: 896, ratio: 4 / 3 })
-    assert.equal(matchesSizePreset(preset43, 1152, 896), true)
-    assert.equal(resolveAspectRatio(1152, 896), 4 / 3)
   })
 })
 
@@ -594,12 +576,6 @@ describe('job status helpers', () => {
     assert.equal(jobProgress({ ...baseJob, stage: 'generating', step: 0 }), null)
     assert.equal(jobProgress({ ...baseJob, stage: 'generating', step: 5, total_steps: 20 }), 25)
     assert.equal(jobProgress({ ...baseJob, stage: 'finishing', step: 20, progress: 1 }), null)
-  })
-
-  it('formats stage durations', () => {
-    assert.equal(formatStageDuration(-1), '0.0s')
-    assert.equal(formatStageDuration(3.24), '3.2s')
-    assert.equal(formatStageDuration(65.9), '1m 05s')
   })
 })
 

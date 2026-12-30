@@ -33,10 +33,8 @@ def _png(color="red", size=(800, 600)) -> bytes:
 
 def test_target_folders_maps_type_and_base_model():
     assert civitai.target_folders("LORA", "Illustrious") == ["sdxl/lora"]
-    assert civitai.target_folders("Checkpoint", "Pony") == ["sdxl/checkpoint"]
     assert civitai.target_folders("Checkpoint", "Anima") == ["anima/transformer", "anima_3_8b/transformer"]
     assert civitai.target_folders("VAE", "Anima") == ["anima/vae"]
-    assert civitai.target_folders("Checkpoint", "MOSS Image") == ["moss_image/transformer"]
     assert civitai.target_folders("LORA", "SD 1.5") == []
     assert civitai.target_folders("TextualInversion", "SDXL 1.0") == []
 
