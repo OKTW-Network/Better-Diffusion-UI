@@ -79,7 +79,7 @@ function SaveDialogBody({
   const { t } = useTranslation()
   const isPatch = mode === 'patch' && target != null
 
-  const availableFields = availableFieldsForArch(activeArch)
+  const availableFields = availableFieldsForArch(activeArch, undefined, effectiveGenParams.variant)
   const targetSaved = target ? savedFieldsOf(target) : null
 
   const [name, setName] = useState('')

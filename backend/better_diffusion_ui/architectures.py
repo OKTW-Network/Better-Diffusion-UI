@@ -5,6 +5,7 @@ from __future__ import annotations
 from .schemas import (
     ArchitectureId,
     ArchitectureInfo,
+    ArchitectureVariant,
     CacheOptions,
     ComponentSlot,
     DeepCacheCache,
@@ -157,7 +158,6 @@ TOKENIZER_SOURCES: dict[str, tuple[TokenizerSource, ...]] = {
         ),
     ),
     "z_image": (_Z_IMAGE_TOKENIZER,),
-    "z_image_turbo": (_Z_IMAGE_TOKENIZER,),
 }
 
 _SDXL_UNET = {"denoiser": ModuleWeights(Size(2567463684), Size(46260484), Size(49164800), Size(29492480))}
@@ -379,8 +379,6 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
     ),
     ("krea2", "text_encoder"): (_QWEN3_VL_4B,),
     ("krea2", "vae"): (_QWEN_IMAGE_VAE,),
-    ("krea2_turbo", "text_encoder"): (_QWEN3_VL_4B,),
-    ("krea2_turbo", "vae"): (_QWEN_IMAGE_VAE,),
     ("z_image", "diffusion_model"): (
         DefaultWeightSource(
             filename="z_image_bf16",
@@ -389,10 +387,6 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             weights=_Z_IMAGE,
             revision=Z_IMAGE_REVISION,
         ),
-    ),
-    ("z_image", "text_encoder"): (_QWEN3_4B,),
-    ("z_image", "vae"): (_FLUX_VAE,),
-    ("z_image_turbo", "diffusion_model"): (
         DefaultWeightSource(
             filename="z_image_turbo_fp32",
             repo_id="Tongyi-MAI/Z-Image-Turbo",
@@ -401,8 +395,8 @@ DEFAULT_WEIGHT_SOURCES: dict[tuple[ArchitectureId, str], tuple[DefaultWeightSour
             revision=Z_IMAGE_TURBO_REVISION,
         ),
     ),
-    ("z_image_turbo", "text_encoder"): (_QWEN3_4B,),
-    ("z_image_turbo", "vae"): (_FLUX_VAE,),
+    ("z_image", "text_encoder"): (_QWEN3_4B,),
+    ("z_image", "vae"): (_FLUX_VAE,),
 }
 
 
@@ -450,12 +444,29 @@ _SDXL_CACHES = [
     DeepCacheCache(method="deepcache"),
 ]
 _ANIMA_CACHES = _caches(teacache=0.1, seacache=0.2, easycache=0.08, speckcast=0.12)
+_ANIMA_TURBO_CACHES = _caches(warmup=3, teacache=0.1, seacache=0.3, easycache=0.15, speckcast=0.5)
 _ANIMA_3_8B_CACHES = _caches(teacache=0.4, seacache=0.3, easycache=0.3, speckcast=0.6)
 _MOSS_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.12, easycache=0.12, speckcast=0.12)
 _KREA2_CACHES = _caches(teacache=0.15, seacache=0.2, easycache=0.12, speckcast=0.15)
 _KREA2_TURBO_CACHES = _caches(warmup=3, teacache=0.15, seacache=0.3, easycache=0.12, speckcast=0.5)
 _Z_IMAGE_CACHES = _caches(warmup=10, teacache=0.15, seacache=0.2, easycache=0.25, speckcast=0.15)
 _Z_IMAGE_TURBO_CACHES = _caches(warmup=3, teacache=0.35, seacache=0.3, easycache=0.3, speckcast=0.5)
+
+
+def _with_variants(variants: list[ArchitectureVariant], **kwargs) -> ArchitectureInfo:
+    """Build an ArchitectureInfo whose top-level defaults mirror its first (default) variant."""
+    default = variants[0]
+    if default.default_sampler is not None:
+        kwargs["default_sampler"] = default.default_sampler
+    return ArchitectureInfo(
+        default_steps=default.default_steps,
+        default_cfg=default.default_cfg,
+        defaults=default.defaults,
+        caches=default.caches,
+        variants=variants,
+        **kwargs,
+    )
+
 
 ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
     "sdxl": ArchitectureInfo(
@@ -500,13 +511,32 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         v_pred_unsupported_samplers=SDXL_NO_V_PRED_SAMPLERS,
         v_pred_unsupported_schedules=SDXL_NO_V_PRED_SCHEDULES,
     ),
-    "anima": ArchitectureInfo(
+    "anima": _with_variants(
+        [
+            ArchitectureVariant(
+                id="standard",
+                label="Standard",
+                default_steps=30,
+                default_cfg=4.0,
+                defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
+                caches=_ANIMA_CACHES,
+                default_files={"diffusion_model": ["anima-aesthetic-v1.1.safetensors", "anima-base-v1.0.safetensors"]},
+            ),
+            ArchitectureVariant(
+                id="turbo",
+                label="Turbo",
+                default_steps=8,
+                default_cfg=1.0,
+                default_sampler="Euler",
+                defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
+                caches=_ANIMA_TURBO_CACHES,
+                default_files={"diffusion_model": ["anima-turbo-v1.2.safetensors", "anima-turbo-v1.2b.safetensors"]},
+            ),
+        ],
         id="anima",
         label="Anima",
         folder="anima",
         lora_folder="anima/lora",
-        default_steps=30,
-        default_cfg=4.0,
         dimension_multiple=16,
         slots=[
             _slot("anima", "diffusion_model", "Diffusion Model", "anima/transformer"),
@@ -516,8 +546,6 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         samplers=list(SHIFTED_FLOW_SAMPLERS),
         default_sampler="ER SDE",
         schedulers=SHIFTED_FLOW_SAMPLERS,
-        defaults=SamplingOptions(shift=3.0, a1111_prompt=True),
-        caches=_ANIMA_CACHES,
         negative_guides_below_one=True,
     ),
     "anima_3_8b": ArchitectureInfo(
@@ -569,57 +597,73 @@ ARCHITECTURES: dict[ArchitectureId, ArchitectureInfo] = {
         dit_layers=42,
         negative_guides_below_one=True,
     ),
-    **{
-        arch_id: ArchitectureInfo(
-            id=arch_id,
-            label=label,
-            folder="krea2",
-            lora_folder="krea2/lora",
-            default_steps=steps,
-            default_cfg=cfg,
-            dimension_multiple=16,
-            slots=[
-                _slot(arch_id, "diffusion_model", "Diffusion Model", "krea2/transformer"),
-                _slot(arch_id, "text_encoder", "Text Encoder (Qwen3-VL-4B)", "krea2/text_encoder"),
-                _slot(arch_id, "vae", "VAE (Qwen-Image)", "krea2/vae"),
-            ],
-            samplers=list(SHIFTED_FLOW_SAMPLERS),
-            default_sampler="Euler",
-            schedulers=SHIFTED_FLOW_SAMPLERS,
-            caches=caches,
-        )
+    "krea2": _with_variants(
         # no shift option: the runner sets the shift each checkpoint was distilled / trained with
-        for arch_id, label, steps, cfg, caches in (
-            ("krea2", "Krea 2 Raw", 28, 5.5, _KREA2_CACHES),
-            ("krea2_turbo", "Krea 2 Turbo", 8, 1.0, _KREA2_TURBO_CACHES),
-        )
-    },
-    **{
-        arch_id: ArchitectureInfo(
-            id=arch_id,
-            label=label,
-            folder=arch_id,
-            lora_folder="z_image/lora",
-            default_steps=steps,
-            default_cfg=cfg,
-            dimension_multiple=16,
-            slots=[
-                # separate, or the UI would pick one's local model for the other instead of downloading its default
-                _slot(arch_id, "diffusion_model", "Diffusion Model", f"{arch_id}/transformer"),
-                _slot(arch_id, "text_encoder", "Text Encoder (Qwen3-4B)", "z_image/text_encoder"),
-                _slot(arch_id, "vae", "VAE (FLUX.1)", "z_image/vae"),
-            ],
-            samplers=list(SHIFTED_FLOW_SAMPLERS),
-            default_sampler="Euler",
-            schedulers=SHIFTED_FLOW_SAMPLERS,
-            defaults=SamplingOptions(shift=shift),
-            caches=caches,
-        )
-        for arch_id, label, steps, cfg, shift, caches in (
-            ("z_image", "Z-Image", 28, 5.0, 6.0, _Z_IMAGE_CACHES),
-            ("z_image_turbo", "Z-Image Turbo", 8, 1.0, 3.0, _Z_IMAGE_TURBO_CACHES),
-        )
-    },
+        [
+            ArchitectureVariant(
+                id="raw",
+                label="Raw",
+                default_steps=28,
+                default_cfg=5.5,
+                caches=_KREA2_CACHES,
+            ),
+            ArchitectureVariant(
+                id="turbo",
+                label="Turbo",
+                default_steps=8,
+                default_cfg=1.0,
+                caches=_KREA2_TURBO_CACHES,
+            ),
+        ],
+        id="krea2",
+        label="Krea 2",
+        folder="krea2",
+        lora_folder="krea2/lora",
+        dimension_multiple=16,
+        slots=[
+            _slot("krea2", "diffusion_model", "Diffusion Model", "krea2/transformer"),
+            _slot("krea2", "text_encoder", "Text Encoder (Qwen3-VL-4B)", "krea2/text_encoder"),
+            _slot("krea2", "vae", "VAE (Qwen-Image)", "krea2/vae"),
+        ],
+        samplers=list(SHIFTED_FLOW_SAMPLERS),
+        default_sampler="Euler",
+        schedulers=SHIFTED_FLOW_SAMPLERS,
+    ),
+    "z_image": _with_variants(
+        [
+            ArchitectureVariant(
+                id="base",
+                label="Base",
+                default_steps=28,
+                default_cfg=5.0,
+                defaults=SamplingOptions(shift=6.0),
+                caches=_Z_IMAGE_CACHES,
+                default_files={"diffusion_model": ["z_image_bf16"]},
+            ),
+            ArchitectureVariant(
+                id="turbo",
+                label="Turbo",
+                default_steps=8,
+                default_cfg=1.0,
+                defaults=SamplingOptions(shift=3.0),
+                caches=_Z_IMAGE_TURBO_CACHES,
+                default_files={"diffusion_model": ["z_image_turbo_fp32"]},
+            ),
+        ],
+        id="z_image",
+        label="Z-Image",
+        folder="z_image",
+        lora_folder="z_image/lora",
+        dimension_multiple=16,
+        slots=[
+            _slot("z_image", "diffusion_model", "Diffusion Model", "z_image/transformer"),
+            _slot("z_image", "text_encoder", "Text Encoder (Qwen3-4B)", "z_image/text_encoder"),
+            _slot("z_image", "vae", "VAE (FLUX.1)", "z_image/vae"),
+        ],
+        samplers=list(SHIFTED_FLOW_SAMPLERS),
+        default_sampler="Euler",
+        schedulers=SHIFTED_FLOW_SAMPLERS,
+    ),
 }
 
 SLOT_FOLDERS = sorted(
@@ -632,6 +676,21 @@ GGUF_FOLDERS = {
     for slot in arch.slots
     if slot.key.startswith(("diffusion_model", "text_encoder"))
 } - {"sdxl/text_encoder", "sdxl/text_encoder_2"}
+
+
+def resolve_variant(arch: ArchitectureInfo, variant: str | None) -> ArchitectureVariant | None:
+    """Resolve an optional variant id against an architecture, defaulting to its first variant."""
+    if not arch.variants:
+        if variant is not None:
+            raise ValueError(f"{arch.label} does not support variants")
+        return None
+    if variant is None:
+        return arch.variants[0]
+    found = next((v for v in arch.variants if v.id == variant), None)
+    if found is None:
+        allowed = ", ".join(v.id for v in arch.variants)
+        raise ValueError(f"{arch.label} does not support variant '{variant}'; choose one of: {allowed}")
+    return found
 
 
 def find_default_source(

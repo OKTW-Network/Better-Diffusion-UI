@@ -33,7 +33,7 @@ BASE_MODELS: dict[str, tuple[schemas.ArchitectureId, ...]] = {
     "Krea 2": ("krea2",),
     "MOSS Image": ("moss_image",),
     "ZImageBase": ("z_image",),
-    "ZImageTurbo": ("z_image_turbo",),
+    "ZImageTurbo": ("z_image",),
 }
 # search filter option -> Civitai baseModels it covers
 BASE_MODEL_FILTERS: dict[str, list[str]] = {

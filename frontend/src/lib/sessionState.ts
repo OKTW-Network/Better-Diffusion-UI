@@ -14,6 +14,10 @@ export interface SessionState {
   jobId?: string
 }
 
+const LEGACY_ARCHITECTURES: Record<string, { architecture: GenerateParams['architecture']; variant: string }> = {
+  krea2_turbo: { architecture: 'krea2', variant: 'turbo' },
+}
+
 export function loadSessionState(): SessionState {
   const base: SessionState = {
     params: {
@@ -48,15 +52,19 @@ export function loadSessionState(): SessionState {
       saved.lockedRatio > 0
         ? saved.lockedRatio
         : null
+    const savedParams = { ...base.params, ...saved.params, components: { ...saved.params?.components } }
+    const legacy = Object.hasOwn(LEGACY_ARCHITECTURES, savedParams.architecture)
+      ? LEGACY_ARCHITECTURES[savedParams.architecture]
+      : undefined
+    if (legacy) {
+      savedParams.architecture = legacy.architecture
+      savedParams.variant = savedParams.variant || legacy.variant
+    }
     return {
       ...base,
       ...saved,
       lockedRatio,
-      params: {
-        ...base.params,
-        ...saved.params,
-        components: { ...saved.params?.components },
-      },
+      params: savedParams,
     }
   } catch {
     return base

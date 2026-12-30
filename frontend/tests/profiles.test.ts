@@ -843,3 +843,192 @@ it('applies a library model without losing unrelated settings', () => {
   assert.deepEqual(otherArchLora.genParams.components, { diffusion_model: 'anima.safetensors' })
   assert.deepEqual(otherArchLora.genParams.loras, [{ file: 'line.safetensors', weight: 0.6 }])
 })
+
+const makeModelEntry = (folder: string, name: string) => ({
+  folder,
+  name,
+  size: 1,
+  mtime: 1,
+  cover: null,
+  meta: {},
+})
+
+it('omits variant for variantless architectures and applies variant defaults on switch', () => {
+  const onlyModel = new Set<ProfileFieldKey>(['base_model'])
+  const sdxlPayload = captureProfilePayload(onlyModel, BASE_GEN, 'p', '', BASE_SYS, SDXL)
+  assert.equal(Object.hasOwn(sdxlPayload.generation, 'variant'), false)
+
+  const zArch = {
+    ...ANIMA,
+    id: 'z_image' as const,
+    label: 'Z-Image',
+    folder: 'z_image',
+    lora_folder: 'z_image/lora',
+    slots: [
+      {
+        key: 'diffusion_model',
+        label: 'Diffusion Model',
+        folder: 'z_image/transformer',
+        required: true,
+        default_files: ['z_image_bf16', 'z_image_turbo_fp32'],
+      },
+    ],
+    variants: [
+      {
+        id: 'base',
+        label: 'Base',
+        default_steps: 28,
+        default_cfg: 5,
+        default_sampler: 'Euler',
+        defaults: { shift: 6 },
+        caches: [],
+        default_files: { diffusion_model: ['z_image_bf16'] },
+      },
+      {
+        id: 'turbo',
+        label: 'Turbo',
+        default_steps: 8,
+        default_cfg: 1,
+        default_sampler: 'Euler',
+        defaults: { shift: 3 },
+        caches: [],
+        default_files: { diffusion_model: ['z_image_turbo_fp32'] },
+      },
+    ],
+  }
+  const cat = {
+    ...CATALOG,
+    architectures: [...CATALOG.architectures, zArch],
+    files: { ...CATALOG.files, 'z_image/transformer': ['z_image_bf16', 'z_image_turbo_fp32'] },
+  }
+  const turboPayload = captureProfilePayload(
+    onlyModel,
+    { ...BASE_GEN, architecture: 'z_image', variant: 'turbo', components: { diffusion_model: 'z_image_turbo_fp32' } },
+    'p',
+    '',
+    BASE_SYS,
+    zArch,
+  )
+  assert.equal(turboPayload.generation.variant, 'turbo')
+
+  const applied = applyProfileToGeneration(
+    {
+      genParams: {
+        ...BASE_GEN,
+        architecture: 'z_image',
+        variant: 'base',
+        steps: 28,
+        cfg: 5,
+        components: { diffusion_model: 'z_image_bf16' },
+      },
+      prompt: 'p',
+      negativePrompt: '',
+      lockedRatio: null,
+      showNegative: false,
+    },
+    { generation: { architecture: 'z_image', variant: 'turbo' } },
+    onlyModel,
+    cat,
+  )
+  assert.equal(applied.genParams.variant, 'turbo')
+  assert.equal(applied.genParams.steps, 8)
+  assert.equal(applied.genParams.cfg, 1)
+
+  // libraryModelProfile preserves Turbo when clicking custom/TE/VAE files, and switches on Base default
+  const turboWorkspace: GenerationSettings = {
+    ...BASE_GEN,
+    architecture: 'z_image',
+    variant: 'turbo',
+    steps: 8,
+    cfg: 1,
+    components: { diffusion_model: 'z_image_turbo_fp32', vae: 'flux1_vae.safetensors' },
+  }
+  const customPick = libraryModelProfile(
+    makeModelEntry('z_image/transformer', 'custom_turbo_q8.gguf'),
+    zArch,
+    turboWorkspace,
+    '',
+    cat,
+  )
+  assert.equal(customPick.generation.variant, 'turbo')
+  assert.equal(customPick.generation.components?.diffusion_model, 'custom_turbo_q8.gguf')
+
+  const vaePick = libraryModelProfile(
+    makeModelEntry('z_image/vae', 'custom_vae.safetensors'),
+    zArch,
+    turboWorkspace,
+    '',
+    cat,
+  )
+  assert.equal(vaePick.generation.variant, 'turbo')
+  assert.equal(vaePick.generation.components?.diffusion_model, 'z_image_turbo_fp32')
+
+  const baseDefaultPick = libraryModelProfile(
+    makeModelEntry('z_image/transformer', 'z_image_bf16'),
+    zArch,
+    turboWorkspace,
+    '',
+    cat,
+    'base',
+  )
+  assert.equal(baseDefaultPick.generation.variant, 'base')
+  assert.equal(baseDefaultPick.generation.components?.diffusion_model, 'z_image_bf16')
+
+  // filterByArch: false preserves variant on a variant-only profile even on SDXL workspace
+  const preservedVariant = captureProfilePayload(
+    onlyModel,
+    { ...BASE_GEN, architecture: 'sdxl', variant: 'turbo' },
+    'p',
+    '',
+    BASE_SYS,
+    SDXL,
+    { filterByArch: false, preserveOmittedFrom: { generation: { variant: 'turbo' }, system: {} } },
+  )
+  assert.equal(preservedVariant.generation.variant, 'turbo')
+
+  // Pre-variant same-arch profile (omitted variant) applied from Turbo switches back to Base
+  const legacyBaseApplied = applyProfileToGeneration(
+    { genParams: turboWorkspace, prompt: 'p', negativePrompt: '', lockedRatio: null, showNegative: false },
+    { generation: { architecture: 'z_image', components: { diffusion_model: 'z_image_bf16' } } },
+    onlyModel,
+    cat,
+  )
+  assert.equal(legacyBaseApplied.genParams.variant, 'base')
+  assert.equal(legacyBaseApplied.genParams.steps, 28)
+  assert.equal(legacyBaseApplied.genParams.cfg, 5)
+
+  // Unsupported variant-only profiles are flagged and leave workspace unchanged
+  const wrongVariantDiff = computeProfileDiff(
+    { genParams: turboWorkspace, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+    { generation: { variant: 'raw' }, system: {} },
+    onlyModel,
+    cat,
+  )
+  assert.deepEqual(wrongVariantDiff.unsupportedFields, ['base_model'])
+  const sdxlVariantDiff = computeProfileDiff(
+    { genParams: BASE_GEN, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+    { generation: { variant: 'turbo' }, system: {} },
+    onlyModel,
+    cat,
+  )
+  assert.deepEqual(sdxlVariantDiff.unsupportedFields, ['base_model'])
+
+  // mergeProfileDraft applies variant defaults for same-arch different or omitted variants
+  const legacyDraft = mergeProfileDraft(
+    { generation: { architecture: 'z_image', components: { diffusion_model: 'z_image_bf16' } }, system: {} },
+    turboWorkspace,
+    BASE_SYS,
+    cat,
+  )
+  assert.equal(legacyDraft.gen.variant, 'base')
+  assert.equal(legacyDraft.gen.steps, 28)
+  const turboDraft = mergeProfileDraft(
+    { generation: { architecture: 'z_image', variant: 'turbo' }, system: {} },
+    { ...turboWorkspace, variant: 'base', steps: 28, cfg: 5, components: { diffusion_model: 'z_image_bf16' } },
+    BASE_SYS,
+    cat,
+  )
+  assert.equal(turboDraft.gen.variant, 'turbo')
+  assert.equal(turboDraft.gen.steps, 8)
+  assert.equal(turboDraft.gen.cfg, 1)
+})

@@ -17,9 +17,7 @@ _LOADERS: dict[schemas.ArchitectureId, Callable[[LoadSpec], PipelineRunner]] = {
     "anima_3_8b": anima_3_8b.load,
     "moss_image": moss_image.load,
     "krea2": krea2.load,
-    "krea2_turbo": krea2.load,
     "z_image": z_image.load,
-    "z_image_turbo": z_image.load,
 }
 
 

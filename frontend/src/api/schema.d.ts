@@ -507,7 +507,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
+            id: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "z_image";
             /** Label */
             label: string;
             /** Folder */
@@ -540,6 +540,11 @@ export interface components {
              * @description Supported denoiser cache methods, each with this architecture's defaults
              */
             caches?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"])[];
+            /**
+             * Variants
+             * @description Optional model variants (e.g. Base vs Turbo); the first is the default
+             */
+            variants?: components["schemas"]["ArchitectureVariant"][];
             /** V Pred Unsupported Samplers */
             v_pred_unsupported_samplers?: string[];
             /** V Pred Unsupported Schedules */
@@ -555,6 +560,29 @@ export interface components {
              * @default false
              */
             negative_guides_below_one: boolean;
+        };
+        /** ArchitectureVariant */
+        ArchitectureVariant: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Default Steps */
+            default_steps: number;
+            /** Default Cfg */
+            default_cfg: number;
+            /** Default Sampler */
+            default_sampler?: string | null;
+            defaults?: components["schemas"]["SamplingOptions"];
+            /** Caches */
+            caches?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"])[];
+            /**
+             * Default Files
+             * @description Preferred default weight filenames per slot key for this variant
+             */
+            default_files?: {
+                [key: string]: string[];
+            };
         };
         /** Body_set_civitai_key_api_civitai_key_put */
         Body_set_civitai_key_api_civitai_key_put: {
@@ -860,7 +888,12 @@ export interface components {
              * @default sdxl
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "z_image";
+            /**
+             * Variant
+             * @description Architecture variant (e.g. turbo); omitted uses the default
+             */
+            variant?: string | null;
             /** Components */
             components?: {
                 [key: string]: string;
@@ -1100,7 +1133,9 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "z_image";
+            /** Variant */
+            variant?: string | null;
             /** Components */
             components: {
                 [key: string]: string;
@@ -1401,7 +1436,12 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture?: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
+            architecture?: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "z_image";
+            /**
+             * Variant
+             * @description Architecture variant (e.g. turbo); omitted uses the default
+             */
+            variant?: string | null;
             /** Components */
             components?: {
                 [key: string]: string;
@@ -1941,7 +1981,7 @@ export interface components {
              * Architecture
              * @enum {string}
              */
-            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "krea2_turbo" | "z_image" | "z_image_turbo";
+            architecture: "sdxl" | "sdxl_split" | "anima" | "anima_3_8b" | "moss_image" | "krea2" | "z_image";
             /** Components */
             components?: {
                 [key: string]: string;

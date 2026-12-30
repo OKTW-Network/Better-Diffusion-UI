@@ -57,8 +57,8 @@
 ### 模型、LoRA 與量化格式
 
 - **預設模型與 Civitai**：選單中的預設模型會自動下載。左側 **模型管理** 可瀏覽本機模型、設定封面與觸發詞（也能從 Civitai 自動補齊），切到 **Civitai** 即可搜尋或貼上模型網址一鍵下載（部分模型需先設定 Civitai API 金鑰）。
-- **Krea 2**：主模型須先同意 Krea 2 授權條款才能下載，因此不會自動下載。可從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重放入 `data/models/krea2/transformer/`，或在 **模型管理 → Civitai** 搜尋下載（仍應遵守該模型授權）。Text Encoder 與 VAE 會在首次生成時自動下載。架構請選擇對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
-- **Z-Image**：各元件會自動下載。Turbo 官方權重是 fp32，主模型約 24.6 GB（基礎版約 12.3 GB），載入時約需 25 GB 可用 RAM。想省空間或 RAM，可自行放入 bf16 或量化版。Turbo 預設 8 步、CFG 1、不使用負面提示詞。
+- **Krea 2**：主模型須先同意 Krea 2 授權條款才能下載，因此不會自動下載。可從 Hugging Face（[`krea/Krea-2-Raw`](https://huggingface.co/krea/Krea-2-Raw)、[`krea/Krea-2-Turbo`](https://huggingface.co/krea/Krea-2-Turbo) 或 [`Comfy-Org/Krea-2`](https://huggingface.co/Comfy-Org/Krea-2)）下載權重放入 `data/models/krea2/transformer/`，或在 **模型管理 → Civitai** 搜尋下載（仍應遵守該模型授權）。Text Encoder 與 VAE 會在首次生成時自動下載。變體請選擇對應的 Raw 或 Turbo（Turbo 預設 8 步、CFG 1、不使用負面提示詞）。
+- **Z-Image**：各元件會自動下載。Turbo 官方權重是 fp32，主模型約 24.6 GB（基礎版約 12.3 GB），載入時約需 25 GB 可用 RAM。想省空間或 RAM，可自行放入 bf16 或量化版。切換至 Turbo 變體時預設 8 步、CFG 1、不使用負面提示詞（Anima 亦提供 Turbo 變體，對應 `anima-turbo-v1.2` / `v1.2b`）。
 - **LoRA**：支援常見 kohya、ComfyUI 與 diffusers 格式，放入對應架構的 `lora/` 資料夾即可調整強度。決定強度後若要大量生成，可在 **系統** 分頁開啟 **融合 LoRA**，減少每步的額外耗時。
 - **量化模型與 GGUF**：支援 ComfyUI 與 Unsloth 常見的 FP8 / INT8 / W4A8 等量化 `.safetensors`，以及擴散模型與 Text Encoder 的 `.gguf`（Q2_K–Q8_0、IQ4，SDXL 僅 UNet 支援 GGUF，請選 Split 版）。放入對應元件資料夾即可自動辨識。建議在 **系統** 分頁開啟 **加速量化模型**（W4A4、FP8 模型與 Intel 顯示卡須同時開啟 `torch.compile`，GGUF 也建議開啟 以獲得接近原版的速度）。
 
@@ -73,8 +73,7 @@
 | **Anima 3.8B** | `data/models/anima_3_8b/` | `transformer/`、`text_encoder_2/`、`lora/`（共用 `anima/` 的 `text_encoder/` 與 `vae/`） |
 | **MOSS-Image** | `data/models/moss_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Krea 2 (Raw / Turbo)** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
-| **Z-Image** | `data/models/z_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
-| **Z-Image Turbo** | `data/models/z_image_turbo/` | `transformer/`（共用 `z_image/` 的 `text_encoder/`、`vae/` 與 `lora/`） |
+| **Z-Image (Base / Turbo)** | `data/models/z_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 
 支援分片 `.safetensors` 權重、軟連結（soft link）與 Windows 捷徑（`.lnk`，不支援網路位置），新增檔案後在介面按重新整理即可選用。
 

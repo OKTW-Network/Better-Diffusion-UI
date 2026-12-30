@@ -203,3 +203,18 @@ def test_delete_cleans_empty_dir_and_keeps_siblings(tmp_path, monkeypatch):
     assert store.list_images() == []
     assert store.delete(first.id) is False
     assert store.delete("../../etc/passwd") is False
+
+
+def test_read_migrates_legacy_arch_and_skips_corrupt_metadata(tmp_path):
+    def write_png(name: str, architecture):
+        path = tmp_path / name
+        info = store.PngInfo()
+        info.add_text(
+            "better_diffusion_ui", json.dumps(FIELDS | {"id": "x", "created_at": "", "architecture": architecture})
+        )
+        Image.new("RGB", (8, 8)).save(path, format="PNG", pnginfo=info)
+        return path
+
+    loaded = store.read(write_png("legacy.png", "krea2_turbo"))
+    assert loaded is not None and loaded.architecture == "krea2" and loaded.variant == "turbo"
+    assert store.read(write_png("bad.png", [])) is None

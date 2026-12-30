@@ -8,9 +8,14 @@ import { stripSafetensorsExt } from '@/lib/utils'
 export function formatArchLabel(
   archId: string | undefined | null,
   catalog: ModelsCatalog | undefined,
+  variantId?: string | null,
 ): string {
   if (!archId) return '—'
-  return catalog?.architectures.find((a) => a.id === archId)?.label ?? archId
+  const arch = catalog?.architectures.find((a) => a.id === archId)
+  const label = arch?.label ?? archId
+  if (!variantId) return label
+  const variantLabel = arch?.variants?.find((v) => v.id === variantId)?.label ?? variantId
+  return `${label} (${variantLabel})`
 }
 
 function truncateText(text: string, max = 48): string {
@@ -23,8 +28,9 @@ function formatBaseModel(
   arch: string | undefined | null,
   components: Record<string, string> | undefined | null,
   catalog: ModelsCatalog | undefined,
+  variant?: string | null,
 ): string {
-  const label = formatArchLabel(arch, catalog)
+  const label = formatArchLabel(arch, catalog, variant)
   const entries = components ?? {}
   const archInfo = catalog?.architectures.find((a) => a.id === arch)
   const preferredKeys = archInfo ? archInfo.slots.map((s) => s.key) : ['checkpoint', 'diffusion_model']
@@ -64,8 +70,12 @@ export function formatProfileFieldValue(
 ): string {
   switch (field) {
     case 'base_model': {
-      const v = value as { architecture?: string | null; components?: Record<string, string> | null } | null
-      return formatBaseModel(v?.architecture, v?.components, catalog)
+      const v = value as {
+        architecture?: string | null
+        variant?: string | null
+        components?: Record<string, string> | null
+      } | null
+      return formatBaseModel(v?.architecture, v?.components, catalog, v?.variant)
     }
     case 'loras':
       return formatLoras(value as ReadonlyArray<{ file: string; weight?: number }> | null, t)
@@ -162,7 +172,8 @@ export function profileMatchesQuery(
     p.name,
     p.notes,
     p.generation.architecture ?? '',
-    formatArchLabel(p.generation.architecture, catalog),
+    p.generation.variant ?? '',
+    formatArchLabel(p.generation.architecture, catalog, p.generation.variant),
     ...Object.values(p.generation.components ?? {}),
     ...(p.generation.loras ?? []).map((l) => l.file),
   ]

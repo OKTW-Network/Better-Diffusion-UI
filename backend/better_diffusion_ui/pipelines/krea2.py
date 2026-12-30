@@ -120,9 +120,9 @@ def _block_forward(
 Krea2TransformerBlock.forward = _block_forward
 
 
-def shift_for(arch: str, width: int, height: int) -> float:
+def shift_for(variant: str | None, width: int, height: int) -> float:
     """Krea2Pipeline's exponential time shift exp(mu) as the equivalent flow shift: e^mu / (e^mu + 1/t - 1)."""
-    if arch == "krea2_turbo":
+    if variant == "turbo":
         return math.exp(_TURBO_MU)
     seq_len = (height // 16) * (width // 16)
     return math.exp(calculate_shift(seq_len, _BASE_SEQ_LEN, _MAX_SEQ_LEN, _BASE_SHIFT, _MAX_SHIFT))
@@ -215,7 +215,7 @@ class Krea2Runner:
     ) -> tuple[list[Image.Image], dict[str, Any]]:
         batch_seeds = seeds or [p.seed]
         generator = runtime.make_generators(batch_seeds, rng_device or self.device)
-        shift = shift_for(p.architecture, p.width, p.height)
+        shift = shift_for(p.variant, p.width, p.height)
         # Krea2Pipeline's mu reaches set_timesteps, which the grid schedulers ignore, so the shift is set here
         self.pipe.scheduler = make_shifted_flow_scheduler(p.sampler, p.scheduler, shift, generator)
         unpacked = None

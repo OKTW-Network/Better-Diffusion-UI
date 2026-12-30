@@ -1,6 +1,8 @@
 import {
   SAMPLING_OPTION_KEYS,
   type ArchitectureInfo,
+  type ArchitectureVariant,
+  type CacheOptions,
   type GenerateParams,
   type ImageMeta,
   type Job,
@@ -9,6 +11,46 @@ import {
 } from '../api/client.ts'
 
 export type GenerationSettings = Omit<GenerateParams, 'prompt' | 'negative_prompt'>
+
+export function activeVariantOf(
+  arch: Partial<Pick<ArchitectureInfo, 'variants'>> | undefined,
+  variantId: string | null | undefined,
+): ArchitectureVariant | undefined {
+  const variants = arch?.variants
+  if (!variants?.length) return undefined
+  return (variantId ? variants.find((v) => v.id === variantId) : undefined) ?? variants[0]
+}
+
+export const resolvedVariantId = (
+  arch: Partial<Pick<ArchitectureInfo, 'variants'>> | undefined,
+  variantId: string | null | undefined,
+): string | null => activeVariantOf(arch, variantId)?.id ?? null
+
+export const isValidVariantForArch = (
+  arch: Partial<Pick<ArchitectureInfo, 'variants'>> | undefined,
+  variantId: string | null | undefined,
+): boolean => variantId == null || Boolean(arch?.variants?.some((v) => v.id === variantId))
+
+export function effectiveDefaults(
+  arch: ArchitectureInfo | undefined,
+  variantId?: string | null,
+): SamplingOptions {
+  return activeVariantOf(arch, variantId)?.defaults ?? arch?.defaults ?? {}
+}
+
+export function effectiveCaches(
+  arch: ArchitectureInfo | undefined,
+  variantId?: string | null,
+): CacheOptions[] {
+  return activeVariantOf(arch, variantId)?.caches ?? arch?.caches ?? []
+}
+
+export function effectiveDefaultSampler(
+  arch: ArchitectureInfo | undefined,
+  variantId?: string | null,
+): string | null {
+  return activeVariantOf(arch, variantId)?.default_sampler ?? arch?.default_sampler ?? null
+}
 
 export function ignoresNegativePrompt(
   arch: Pick<ArchitectureInfo, 'negative_guides_below_one'> | undefined,
@@ -181,14 +223,14 @@ export function resolveSamplerForArch(
   sampler: string | null | undefined,
   arch: ArchitectureInfo | undefined,
   prediction?: string | null,
+  variantId?: string | null,
 ): string | null {
   if (!arch) return sampler ?? null
   const samplers = availableSamplers(arch, prediction)
   if (samplers.length === 0) return null
   if (sampler && samplers.includes(sampler)) return sampler
-  return arch.default_sampler && samplers.includes(arch.default_sampler)
-    ? arch.default_sampler
-    : samplers[0]
+  const defaultSampler = effectiveDefaultSampler(arch, variantId)
+  return defaultSampler && samplers.includes(defaultSampler) ? defaultSampler : samplers[0]
 }
 
 export function resolveScheduleForArch(
@@ -212,16 +254,18 @@ export const pickSamplingOptions = (m: Partial<SamplingOptions>) =>
     (typeof SAMPLING_OPTION_KEYS)[number]
   >
 
-export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings) {
+export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings, variantId?: string | null) {
+  const variant = activeVariantOf(arch, variantId)
   return {
     architecture: arch.id,
-    steps: arch.default_steps,
-    cfg: arch.default_cfg,
-    sampler: arch.default_sampler ?? null,
+    variant: variant?.id ?? null,
+    steps: variant?.default_steps ?? arch.default_steps,
+    cfg: variant?.default_cfg ?? arch.default_cfg,
+    sampler: effectiveDefaultSampler(arch, variantId),
     scheduler: null,
     ...RESET_SAMPLING_OPTIONS,
     a1111_prompt: p.a1111_prompt,
-    cache: arch.caches?.find((c) => c.method === p.cache?.method) ?? null,
+    cache: effectiveCaches(arch, variantId).find((c) => c.method === p.cache?.method) ?? null,
     width: clampDimension(p.width, arch.dimension_multiple),
     height: clampDimension(p.height, arch.dimension_multiple),
   }
@@ -252,8 +296,60 @@ export function cleanComponents(components: Record<string, string> | undefined):
   return out
 }
 
+function slotDefaultsForVariant(
+  arch: Partial<Pick<ArchitectureInfo, 'id' | 'variants'>>,
+  slot: ArchitectureInfo['slots'][number],
+  variantId?: string | null,
+): string[] {
+  return activeVariantOf(arch, variantId)?.default_files?.[slot.key] ?? slot.default_files ?? []
+}
+
+function otherDefaultsForSlot(
+  arch: Partial<Pick<ArchitectureInfo, 'id' | 'variants'>>,
+  slot: ArchitectureInfo['slots'][number],
+  variantId: string | null | undefined,
+  architectures: ModelsCatalog['architectures'] | undefined,
+): Set<string> {
+  const ownDefaults = slotDefaultsForVariant(arch, slot, variantId)
+  const own = new Set(ownDefaults)
+  const others = new Set<string>()
+  const activeVariant = activeVariantOf(arch, variantId)
+  for (const v of arch.variants ?? []) {
+    if (v.id === activeVariant?.id) continue
+    for (const f of v.default_files?.[slot.key] ?? []) {
+      if (!own.has(f)) others.add(f)
+    }
+  }
+  for (const other of architectures ?? []) {
+    if (other.id === arch.id) continue
+    for (const s of other.slots) {
+      if (s.folder !== slot.folder) continue
+      for (const f of s.default_files ?? []) {
+        if (!own.has(f)) others.add(f)
+      }
+    }
+  }
+  return others
+}
+
+function inheritedComponents(
+  params: GenerationSettings,
+  targetArch: ArchitectureInfo,
+  prevArch: ArchitectureInfo | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!prevArch) return out
+  for (const slot of targetArch.slots) {
+    if (isPrimaryModelSlot(slot.key)) continue
+    const prevSlot = prevArch.slots.find((s) => s.key === slot.key && s.folder === slot.folder)
+    const value = prevSlot ? params.components?.[slot.key]?.trim() : undefined
+    if (value) out[slot.key] = value
+  }
+  return out
+}
+
 export function resolveEffectiveComponents(
-  params: Pick<GenerationSettings, 'architecture' | 'components'>,
+  params: Pick<GenerationSettings, 'architecture' | 'variant' | 'components'>,
   catalog: ModelsCatalog | undefined,
 ): Record<string, string> {
   const out: Record<string, string> = { ...params.components }
@@ -261,7 +357,9 @@ export function resolveEffectiveComponents(
   if (catalog && arch) {
     for (const slot of arch.slots) {
       if (slot.required && !(slot.key in out)) {
-        const picked = defaultComponentForSlot(slot, catalog.files)
+        const ownDefaults = slotDefaultsForVariant(arch, slot, params.variant)
+        const otherDefaults = otherDefaultsForSlot(arch, slot, params.variant, catalog.architectures)
+        const picked = defaultComponentForSlot(slot, catalog.files, ownDefaults, otherDefaults)
         if (picked) out[slot.key] = picked
       }
     }
@@ -274,31 +372,77 @@ export function switchArchitecture(
   targetArch: ArchitectureInfo,
   prevArch: ArchitectureInfo | undefined,
   catalog: ModelsCatalog | undefined,
-  components = resolveEffectiveComponents({ architecture: targetArch.id, components: {} }, catalog),
+  components?: Record<string, string>,
+  variantId?: string | null,
 ): GenerationSettings {
+  const targetVariantId = resolvedVariantId(targetArch, variantId)
+  const nextComponents =
+    components ??
+    resolveEffectiveComponents(
+      {
+        architecture: targetArch.id,
+        variant: targetVariantId,
+        components: inheritedComponents(params, targetArch, prevArch),
+      },
+      catalog,
+    )
   const loras = targetArch.lora_folder === prevArch?.lora_folder ? (params.loras ?? []) : []
-  return { ...params, ...archDefaults(targetArch, params), components, loras }
+  return { ...params, ...archDefaults(targetArch, params, targetVariantId), components: nextComponents, loras }
+}
+
+export function switchVariant(
+  params: GenerationSettings,
+  arch: ArchitectureInfo,
+  variantId: string | null | undefined,
+  catalog: ModelsCatalog | undefined,
+  components?: Record<string, string>,
+): GenerationSettings {
+  const targetVariant = activeVariantOf(arch, variantId)
+  const targetVariantId = targetVariant?.id ?? null
+  const kept: Record<string, string> = {}
+  for (const slot of arch.slots) {
+    const value = params.components?.[slot.key]?.trim()
+    if (!value) continue
+    if (!isPrimaryModelSlot(slot.key) || !targetVariant?.default_files?.[slot.key]?.length) {
+      kept[slot.key] = value
+    }
+  }
+  const nextComponents =
+    components ??
+    resolveEffectiveComponents(
+      { architecture: arch.id, variant: targetVariantId, components: kept },
+      catalog,
+    )
+  return {
+    ...params,
+    ...archDefaults(arch, params, targetVariantId),
+    components: nextComponents,
+    loras: params.loras ?? [],
+  }
 }
 
 function defaultComponentForSlot(
   slot: ArchitectureInfo['slots'][number],
   files: ModelsCatalog['files'] | undefined,
+  ownDefaults?: readonly string[],
+  otherDefaults?: ReadonlySet<string>,
 ): string | undefined {
   const localFiles = files?.[slot.folder] ?? []
-  const defaults = slot.default_files ?? []
+  const defaults = ownDefaults ?? slot.default_files ?? []
   const localDefault = defaults.find((f) => localFiles.includes(f))
   if (isPrimaryModelSlot(slot.key)) {
-    return localDefault ?? localFiles[0] ?? defaults[0]
+    return localDefault ?? localFiles.find((f) => !otherDefaults?.has(f)) ?? defaults[0]
   }
   return localDefault ?? defaults[0] ?? localFiles[0]
 }
 
 export function removeDeletedModel(
   params: GenerationSettings,
-  arch: Pick<ArchitectureInfo, 'slots' | 'lora_folder'>,
+  arch: Pick<ArchitectureInfo, 'slots' | 'lora_folder'> & Partial<Pick<ArchitectureInfo, 'id' | 'variants'>>,
   folder: string,
   name: string,
   files: ModelsCatalog['files'] | undefined,
+  architectures?: ModelsCatalog['architectures'],
 ): GenerationSettings {
   let componentsChanged = false
   let primaryChanged = false
@@ -313,7 +457,12 @@ export function removeDeletedModel(
       !(slot.key in nextComponents) &&
       isPrimaryModelSlot(slot.key) &&
       slot.required &&
-      defaultComponentForSlot(slot, files) === name
+      defaultComponentForSlot(
+        slot,
+        files,
+        slotDefaultsForVariant(arch, slot, params.variant),
+        arch.id && architectures ? otherDefaultsForSlot(arch, slot, params.variant, architectures) : undefined,
+      ) === name
     ) {
       primaryChanged = true
     }

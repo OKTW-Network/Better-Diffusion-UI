@@ -58,6 +58,7 @@ const ja: Locale = {
   advancedOptions: '詳細オプション',
   nChanged: '{{n}} 件変更',
   modelArchitecture: 'モデルアーキテクチャ',
+  modelVariant: 'バリアント',
   refreshModels: 'モデルフォルダーを再読み込み',
   selectModel: 'モデルを選択…',
   builtInNone: '組み込み／なし',

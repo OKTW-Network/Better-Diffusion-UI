@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import gguf_header, models, schemas, settings
 from .architectures import ARCHITECTURES, find_default_source
@@ -60,9 +60,7 @@ _DENOISE: dict[schemas.ArchitectureId, tuple[float, float, int]] = {
     "anima_3_8b": _ANIMA,
     "moss_image": (467, 51, 16 << 20),
     "krea2": _KREA2,
-    "krea2_turbo": _KREA2,
     "z_image": _Z_IMAGE,
-    "z_image_turbo": _Z_IMAGE,
 }
 # Bytes per pixel, at 2 bytes per value, of the features a denoiser cache keeps for one image and guidance branch: a DiT
 # holds its hidden size per 16x16 px token, SDXL 320 channels per 8x8 px latent
@@ -73,9 +71,7 @@ _CACHED_FEATURES: dict[schemas.ArchitectureId, float] = {
     "anima_3_8b": 16,
     "moss_image": 24,
     "krea2": 48,
-    "krea2_turbo": 48,
     "z_image": 30,
-    "z_image_turbo": 30,
 }
 _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "sdxl": 1536,
@@ -84,9 +80,7 @@ _DECODE_PER_PIXEL: dict[schemas.ArchitectureId, int] = {
     "anima_3_8b": 3269,
     "moss_image": 1153,
     "krea2": 3269,
-    "krea2_turbo": 3269,
     "z_image": 1536,
-    "z_image_turbo": 1536,
 }
 _ENCODE: dict[schemas.ArchitectureId, int] = {  # at 512 tokens; CLIP at 77
     "sdxl": 16 << 20,
@@ -95,9 +89,7 @@ _ENCODE: dict[schemas.ArchitectureId, int] = {  # at 512 tokens; CLIP at 77
     "anima_3_8b": 250 << 20,
     "moss_image": 298 << 20,
     "krea2": 196 << 20,
-    "krea2_turbo": 196 << 20,
     "z_image": 196 << 20,
-    "z_image_turbo": 196 << 20,
 }
 
 
@@ -114,6 +106,11 @@ class VramRequest(BaseModel):
     slg_scale: float | None = None
     batch_size: int = Field(1, ge=1)
     cache: schemas.CacheOptions | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy(cls, data: Any) -> Any:
+        return schemas.migrate_legacy_architecture(data)
 
 
 class VramEstimate(BaseModel):

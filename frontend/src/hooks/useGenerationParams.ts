@@ -13,11 +13,13 @@ import {
   pickSamplingOptions,
   removeDeletedModel,
   resolveAspectRatio,
+  resolvedVariantId,
   resolveEffectiveComponents,
   resolveSamplerForArch,
   resolveScheduleForArch,
   setModelComponent,
   switchArchitecture,
+  switchVariant,
   type GenerationSettings,
 } from '@/lib/generation'
 import { applyProfileToGeneration, type ProfileFieldKey } from '@/lib/profiles'
@@ -44,10 +46,22 @@ export function useGenerationParams(
   const activeArch = archById(genParams.architecture)
 
   const effectiveGenParams: GenerationSettings = useMemo(() => {
-    const effectiveComponents = resolveEffectiveComponents(genParams, catalog)
-    const effectiveSampler = resolveSamplerForArch(genParams.sampler, activeArch, genParams.prediction)
+    const effectiveVariant = activeArch
+      ? resolvedVariantId(activeArch, genParams.variant)
+      : (genParams.variant ?? null)
+    const effectiveComponents = resolveEffectiveComponents(
+      { ...genParams, variant: effectiveVariant },
+      catalog,
+    )
+    const effectiveSampler = resolveSamplerForArch(
+      genParams.sampler,
+      activeArch,
+      genParams.prediction,
+      effectiveVariant,
+    )
     return {
       ...genParams,
+      variant: effectiveVariant,
       components: effectiveComponents,
       sampler: effectiveSampler,
       scheduler: resolveScheduleForArch(effectiveSampler, genParams.scheduler, activeArch, genParams.prediction),
@@ -71,6 +85,11 @@ export function useGenerationParams(
     setGenParams((p) => switchArchitecture(p, arch, activeArch, catalog))
   }
 
+  function changeVariant(variantId: string) {
+    if (!activeArch) return
+    setGenParams((p) => switchVariant(p, activeArch, variantId, catalog))
+  }
+
   function applyFields(patch: Partial<GenerateParams>) {
     const { prompt: nextPrompt, negative_prompt: nextNegative, ...rest } = patch
     if (nextPrompt !== undefined) setPrompt(nextPrompt)
@@ -85,13 +104,21 @@ export function useGenerationParams(
     const targetArch = archById(m.architecture)
     if (!targetArch) return false
     setGenParams((p) => {
-      if (p.architecture !== m.architecture) {
-        return { ...p, ...archDefaults(targetArch, p), components: { ...m.components }, loras: m.loras ?? [] }
+      const variant = resolvedVariantId(targetArch, m.variant)
+      const curVariant = resolvedVariantId(targetArch, p.variant)
+      if (p.architecture !== m.architecture || variant !== curVariant) {
+        return {
+          ...p,
+          ...archDefaults(targetArch, p, variant),
+          components: { ...m.components },
+          loras: m.loras ?? [],
+        }
       }
-      const sampler = resolveSamplerForArch(p.sampler, targetArch, null)
+      const sampler = resolveSamplerForArch(p.sampler, targetArch, null, variant)
       return {
         ...p,
         architecture: m.architecture,
+        variant,
         components: { ...m.components },
         loras: m.loras ?? [],
         prediction: null,
@@ -109,17 +136,19 @@ export function useGenerationParams(
 
   function applyAll(m: InspectedParams) {
     const targetArch = archById(m.architecture)
+    const variant = targetArch ? resolvedVariantId(targetArch, m.variant) : (m.variant ?? null)
     const sampling = matchHistorySampler(m, targetArch)
     setGenParams((p) => ({
       ...p,
       architecture: m.architecture,
+      variant,
       components: { ...m.components },
       loras: m.loras ?? [],
       width: m.width,
       height: m.height,
       steps: m.steps,
       cfg: m.cfg,
-      sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch),
+      sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch, undefined, variant),
       scheduler: sampling?.scheduler ?? null,
       ...pickSamplingOptions(m),
       cache: m.cache ?? null,
@@ -148,7 +177,7 @@ export function useGenerationParams(
   function forgetModel(e: ModelEntry) {
     setGenParams((p) => {
       const arch = archById(p.architecture)
-      return arch ? removeDeletedModel(p, arch, e.folder, e.name, catalog?.files) : p
+      return arch ? removeDeletedModel(p, arch, e.folder, e.name, catalog?.files, catalog?.architectures) : p
     })
   }
 
@@ -197,6 +226,7 @@ export function useGenerationParams(
     setSize,
     setComponent,
     changeArchitecture,
+    changeVariant,
     applyFields,
     applyModel,
     applySize,

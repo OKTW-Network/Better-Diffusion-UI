@@ -18,6 +18,7 @@ interface GenerationSettingsTabProps {
   onRefreshModels: () => void
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
+  onVariantChange: (variantId: string) => void
   onComponentChange: (slotKey: string, value: string) => void
   cacheCalibration: CacheCalibrationControl
   highlightedField: HighlightTarget
@@ -33,6 +34,7 @@ export function GenerationSettingsTab({
   onRefreshModels,
   isRefreshingModels,
   onArchitectureChange,
+  onVariantChange,
   onComponentChange,
   cacheCalibration,
   highlightedField,
@@ -48,6 +50,7 @@ export function GenerationSettingsTab({
         onRefreshModels={onRefreshModels}
         isRefreshingModels={isRefreshingModels}
         onArchitectureChange={onArchitectureChange}
+        onVariantChange={onVariantChange}
         onComponentChange={onComponentChange}
         onChange={onChange}
         highlightedField={highlightedField}

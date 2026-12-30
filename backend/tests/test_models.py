@@ -231,11 +231,43 @@ def test_rejects_unsafe_paths_and_invalid_params():
             prompt="cat",
         )
 
+    from pydantic import ValidationError
+
+    from better_diffusion_ui import vram
+
+    anima = architectures.ARCHITECTURES["anima"]
+    default_v, turbo_v = anima.variants
+    assert (
+        models.GenerateParams(architecture="anima", prompt="cat").variant,
+        models.GenerateParams(architecture="anima", prompt="cat").sampler,
+    ) == (default_v.id, anima.default_sampler)
+    anima_turbo = models.GenerateParams(architecture="anima", variant="turbo", prompt="cat")
+    assert (anima_turbo.variant, anima_turbo.sampler) == (turbo_v.id, turbo_v.default_sampler)
+
+    z_image = architectures.ARCHITECTURES["z_image"]
+    assert models.GenerateParams(architecture="z_image", variant="turbo", prompt="cat").shift == (
+        z_image.variants[1].defaults.shift
+    )
+
+    legacy_krea = models.GenerateParams(architecture="krea2_turbo", prompt="cat")
+    assert (legacy_krea.architecture, legacy_krea.variant) == ("krea2", "turbo")
+
+    with pytest.raises(ValueError, match="does not support variants"):
+        models.GenerateParams(architecture="sdxl", variant="turbo", prompt="cat")
+    with pytest.raises(ValueError, match="does not support variant"):
+        models.GenerateParams(architecture="z_image", variant="fast", prompt="cat")
+
+    for bad in (["sdxl"], {"id": "sdxl"}):
+        with pytest.raises(ValidationError):
+            models.GenerateParams(architecture=bad, prompt="cat")
+        with pytest.raises(ValidationError):
+            vram.VramRequest(architecture=bad, width=512, height=512, cfg=1.0)
+
 
 def test_omitted_cache_parameters_use_the_architecture_defaults(monkeypatch):
     krea2 = architectures.ARCHITECTURES["krea2"]
     tuned = schemas.TeaCache(method="teacache", threshold=0.7, warmup=6)
-    monkeypatch.setattr(krea2, "caches", [tuned])
+    monkeypatch.setattr(krea2.variants[0], "caches", [tuned])
     params = lambda **cache: engine.GenerateParams(architecture="krea2", prompt="cat", cache=cache)
 
     p = params(method="teacache", warmup=3, tail=4)  # 3 is TeaCache's own default, but it was asked for here

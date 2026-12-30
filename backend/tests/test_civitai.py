@@ -48,8 +48,8 @@ def test_files_attached_to_a_checkpoint_go_into_their_own_folders():
     ]
     version = civitai.parse_version({"id": 1, "baseModel": "ZImageTurbo", "files": files}, "Checkpoint")
     assert [f.folders for f in version.files] == [
-        ["z_image_turbo/transformer"],
-        ["z_image_turbo/transformer"],
+        ["z_image/transformer"],
+        ["z_image/transformer"],
         ["z_image/vae"],
         ["z_image/text_encoder"],
     ]

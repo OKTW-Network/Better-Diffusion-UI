@@ -7,9 +7,11 @@ import re
 import secrets
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
+from pydantic import model_validator
 
 from . import DATA, schemas
 
@@ -23,6 +25,7 @@ class ImageMeta(schemas.SamplingOptions):
     created_at: str
     model: str
     architecture: schemas.ArchitectureId
+    variant: str | None = None
     components: dict[str, str]
     loras: list[schemas.LoraRef] = []  # noqa: RUF012
     prompt: str
@@ -43,6 +46,11 @@ class ImageMeta(schemas.SamplingOptions):
     batch_seed_mode: schemas.BatchSeedMode | None = None
     batch_pos: int | None = None
     cache: schemas.CacheOptions | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy(cls, data: Any) -> Any:
+        return schemas.migrate_legacy_architecture(data)
 
 
 def path_of(image_id: str) -> Path | None:

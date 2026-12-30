@@ -2,6 +2,7 @@
 import type { components } from './schema'
 
 export type ArchitectureInfo = components['schemas']['ArchitectureInfo']
+export type ArchitectureVariant = components['schemas']['ArchitectureVariant']
 export type SystemSettings = components['schemas']['SystemSettings']
 export type Profile = components['schemas']['Profile']
 export type ProfileWrite = components['schemas']['ProfileWrite']

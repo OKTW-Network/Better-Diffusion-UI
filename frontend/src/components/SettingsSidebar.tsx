@@ -23,6 +23,7 @@ interface SettingsSidebarProps {
   onRefreshModels: () => void
   isRefreshingModels: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
+  onVariantChange: (variantId: string) => void
   onComponentChange: (slotKey: string, value: string) => void
   cacheCalibration: CacheCalibrationControl
   deviceInfo: HealthInfo | undefined
@@ -49,6 +50,7 @@ export function SettingsSidebar({
   onRefreshModels,
   isRefreshingModels,
   onArchitectureChange,
+  onVariantChange,
   onComponentChange,
   cacheCalibration,
   deviceInfo,
@@ -157,6 +159,7 @@ export function SettingsSidebar({
             onRefreshModels={onRefreshModels}
             isRefreshingModels={isRefreshingModels}
             onArchitectureChange={onArchitectureChange}
+            onVariantChange={onVariantChange}
             onComponentChange={onComponentChange}
             cacheCalibration={cacheCalibration}
             highlightedField={highlightedField}

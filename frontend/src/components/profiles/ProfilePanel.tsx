@@ -227,7 +227,7 @@ export function ProfilePanel({
                   </span>
                   {p.generation.architecture && (
                     <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] leading-none font-medium text-primary">
-                      {formatArchLabel(p.generation.architecture, catalog)}
+                      {formatArchLabel(p.generation.architecture, catalog, p.generation.variant)}
                     </span>
                   )}
                   {hasMissing && (

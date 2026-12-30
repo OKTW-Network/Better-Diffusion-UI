@@ -163,9 +163,7 @@ SPECS: dict[str, _Spec] = {
     "anima": _QWEN_IMAGE_VAE,
     "anima_3_8b": _QWEN_IMAGE_VAE,
     "krea2": _QWEN_IMAGE_VAE,  # the runner unpacks its latents to [B, C, T, H, W]
-    "krea2_turbo": _QWEN_IMAGE_VAE,
     "z_image": _FLUX_VAE,
-    "z_image_turbo": _FLUX_VAE,
     "moss_image": _Spec(
         "madebyollin/taef2", "taef2.safetensors", "bd244ebfe4398c84fbf312a2f1c868c676b500e3",
         lambda: _taesd_decoder(32, use_midblock_gn=True), _diffusers_tiny_keys, _unpatchify,

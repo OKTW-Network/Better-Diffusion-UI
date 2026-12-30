@@ -58,6 +58,7 @@ const zhTW: Locale = {
   advancedOptions: '進階選項',
   nChanged: '已變更 {{n}} 項',
   modelArchitecture: '模型架構',
+  modelVariant: '模型變體',
   refreshModels: '重新整理模型資料夾',
   selectModel: '選擇模型…',
   builtInNone: '內建／無',

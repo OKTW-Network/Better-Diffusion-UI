@@ -14,7 +14,13 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { CACHE_METHODS, CACHE_PARAMS, CALIBRATED_METHODS, type CacheMethod } from '@/lib/cache'
-import { SDE_SAMPLERS, type GenerationSettings } from '@/lib/generation'
+import {
+  effectiveCaches,
+  effectiveDefaultSampler,
+  resolvedVariantId,
+  SDE_SAMPLERS,
+  type GenerationSettings,
+} from '@/lib/generation'
 import { sameValue } from '@/lib/profiles'
 import { cn, highlightClass, type HighlightTarget } from '@/lib/utils'
 
@@ -47,9 +53,10 @@ export function CacheSection({
   // the closing animation still shows the values that were just turned off
   const shown = cache ?? last
 
-  const methods = activeArch?.caches ?? []
+  const methods = effectiveCaches(activeArch, params.variant)
   const defaultsOf = (method: CacheMethod | undefined) => methods.find((c) => c.method === method)
-  const tunedKey = (method: CacheMethod) => `${params.architecture}:${method}`
+  const tunedKey = (method: CacheMethod) =>
+    `${params.architecture}:${resolvedVariantId(activeArch, params.variant) ?? ''}:${method}`
 
   const setCache = (next: CacheOptions | null) => {
     for (const used of [cache, next]) {
@@ -70,7 +77,7 @@ export function CacheSection({
   }
 
   const denoiser = activeArch?.slots[0]
-  const sampler = params.sampler ?? activeArch?.default_sampler
+  const sampler = params.sampler ?? effectiveDefaultSampler(activeArch, params.variant)
 
   const fields = shown && (
     <>

@@ -38,7 +38,13 @@ import { useGenerationJob } from '@/hooks/useGenerationJob'
 import { useGenerationParams } from '@/hooks/useGenerationParams'
 import { entryKey, useIdentifyAll } from '@/hooks/useModelActions'
 import { useTimedFlag } from '@/hooks/useTimedFlag'
-import { ignoresNegativePrompt, matchHistorySampler } from '@/lib/generation'
+import {
+  activeVariantOf,
+  effectiveCaches,
+  effectiveDefaults,
+  ignoresNegativePrompt,
+  matchHistorySampler,
+} from '@/lib/generation'
 import { FIELD_SPEC_BY_KEY, libraryModelProfile, savedFieldsOf, type ProfileFieldKey } from '@/lib/profiles'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
@@ -130,7 +136,11 @@ export default function App() {
   const { images: batchImages, focusedId: focusedBatchId } = batchView
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
-  const [pendingModel, setPendingModel] = useState<{ entry: ModelEntry; arch: ArchitectureInfo } | null>(null)
+  const [pendingModel, setPendingModel] = useState<{
+    entry: ModelEntry
+    arch: ArchitectureInfo
+    variantId?: string
+  } | null>(null)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [applied, showApplied] = useTimedFlag<{
     key: string | null
@@ -390,7 +400,15 @@ export default function App() {
   }
 
   const pendingModelProfile =
-    pendingModel && libraryModelProfile(pendingModel.entry, pendingModel.arch, genParams, prompt, catalog.data)
+    pendingModel &&
+    libraryModelProfile(
+      pendingModel.entry,
+      pendingModel.arch,
+      genParams,
+      prompt,
+      catalog.data,
+      pendingModel.variantId,
+    )
   const pendingModelFields = pendingModelProfile ? savedFieldsOf(pendingModelProfile) : new Set<ProfileFieldKey>()
 
   function confirmLibraryModel() {
@@ -405,10 +423,21 @@ export default function App() {
 
   function requestLibraryModel(e: ModelEntry) {
     const archs = catalog.data?.architectures ?? []
-    const arch = [activeArch, ...archs].find(
-      (a) => a && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
+    const matches = [activeArch, ...archs].filter(
+      (a): a is ArchitectureInfo =>
+        a !== undefined && (a.lora_folder === e.folder || a.slots.some((s) => s.folder === e.folder)),
     )
-    if (arch) setPendingModel({ entry: e, arch })
+    const arch =
+      matches.find((a) => a.slots.some((s) => s.folder === e.folder && s.default_files?.includes(e.name))) ??
+      matches[0]
+    if (!arch) return
+    const variantId =
+      e.folder === arch.lora_folder
+        ? undefined
+        : arch.variants?.find((v) =>
+            arch.slots.some((s) => s.folder === e.folder && v.default_files?.[s.key]?.includes(e.name)),
+          )?.id
+    setPendingModel({ entry: e, arch, variantId })
   }
 
   function handleModelDeleted(e: ModelEntry) {
@@ -524,6 +553,7 @@ export default function App() {
       onRefreshModels={handleRefreshModels}
       isRefreshingModels={catalog.isFetching}
       onArchitectureChange={params.changeArchitecture}
+      onVariantChange={params.changeVariant}
       onComponentChange={params.setComponent}
       cacheCalibration={{
         run: calibrateCache,
@@ -542,7 +572,11 @@ export default function App() {
     />
   )
 
-  const activeSummary = `${activeArch?.label ?? genParams.architecture} · ${genParams.width}×${genParams.height}`
+  const activeVariant = activeVariantOf(activeArch, genParams.variant)
+  const activeArchLabel = activeVariant
+    ? `${activeArch?.label ?? genParams.architecture} (${activeVariant.label})`
+    : (activeArch?.label ?? genParams.architecture)
+  const activeSummary = `${activeArchLabel} · ${genParams.width}×${genParams.height}`
   const batchTotalSetting = (genParams.batch_size ?? 1) * (genParams.batch_count ?? 1)
   const inspectorOpen = selectedHistory ? historyInspectorOpen : liveInspectorOpen
   const setInspectorOpen = selectedHistory ? setHistoryInspectorOpen : setLiveInspectorOpen
@@ -580,8 +614,8 @@ export default function App() {
               params={inspected}
               recentlyApplied={recentlyApplied}
               applicableSampler={matchHistorySampler(inspected, activeArch)}
-              optionDefaults={activeArch?.defaults}
-              supportedCaches={activeArch?.caches}
+              optionDefaults={effectiveDefaults(activeArch, genParams.variant)}
+              supportedCaches={effectiveCaches(activeArch, genParams.variant)}
               onApplyFields={applyFields}
               onApplyModel={applyModel}
               onApplySize={applySize}
@@ -611,9 +645,9 @@ export default function App() {
             ? t('negativeNoEffect', { cfg: genParams.cfg })
             : null,
           a1111Prompt:
-            activeArch?.defaults?.a1111_prompt == null
+            effectiveDefaults(activeArch, genParams.variant).a1111_prompt == null
               ? null
-              : (genParams.a1111_prompt ?? activeArch.defaults.a1111_prompt),
+              : (genParams.a1111_prompt ?? effectiveDefaults(activeArch, genParams.variant).a1111_prompt ?? null),
           onA1111PromptChange: (on) => params.set('a1111_prompt', on),
           mode: promptMode,
           onModeChange: setPromptMode,
@@ -663,8 +697,8 @@ export default function App() {
                   params={inspected}
                   recentlyApplied={recentlyApplied}
                   applicableSampler={matchHistorySampler(inspected, activeArch)}
-                  optionDefaults={activeArch?.defaults}
-                  supportedCaches={activeArch?.caches}
+                  optionDefaults={effectiveDefaults(activeArch, genParams.variant)}
+                  supportedCaches={effectiveCaches(activeArch, genParams.variant)}
                   onApplyFields={applyFields}
                   onApplyModel={applyModel}
                   onApplySize={applySize}

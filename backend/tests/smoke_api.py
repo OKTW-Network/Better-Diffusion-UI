@@ -30,14 +30,21 @@ def wait(job_id):
     return job
 
 
-def pick_local_components(arch, files):
+def pick_local_components(arch, files, variant=None):
     components = {}
     for slot in arch["slots"]:
         local_files = files.get(slot["folder"], [])
-        defaults = slot.get("default_files", [])
+        defaults = (variant or {}).get("default_files", {}).get(slot["key"]) or slot.get("default_files", [])
+        other_defaults = {
+            f
+            for v in arch.get("variants", [])
+            if v["id"] != (variant or {}).get("id")
+            for f in v.get("default_files", {}).get(slot["key"], [])
+            if f not in defaults
+        }
         pick = next((f for f in defaults if f in local_files), None)
-        if pick is None and slot["required"] and local_files:
-            pick = local_files[0]
+        if pick is None and slot["required"]:
+            pick = next((f for f in local_files if f not in other_defaults), None)
         if pick is not None:
             components[slot["key"]] = pick
         elif slot["required"]:
@@ -48,42 +55,48 @@ def pick_local_components(arch, files):
 catalog = call("GET", "/models")
 first_params = None
 for arch in catalog["architectures"]:
-    components = pick_local_components(arch, catalog["files"])
-    if components is None:
-        print(f"skip {arch['id']}: missing local component(s)")
-        continue
+    for variant in arch.get("variants") or [None]:
+        label = f"{arch['id']} ({variant['id']})" if variant else arch["id"]
+        components = pick_local_components(arch, catalog["files"], variant)
+        if components is None:
+            print(f"skip {label}: missing local component(s)")
+            continue
 
-    params = {
-        "architecture": arch["id"],
-        "components": components,
-        "prompt": "太空衣貓咪",
-        "negative_prompt": "模糊",
-        "width": 256,
-        "height": 256,
-        "steps": 2,
-        "cfg": arch["default_cfg"],
-        "seed": 1,
-    }
-    if first_params is None:
-        first_params = params
+        params = {
+            "architecture": arch["id"],
+            **({"variant": variant["id"]} if variant else {}),
+            "components": components,
+            "prompt": "太空衣貓咪",
+            "negative_prompt": "模糊",
+            "width": 256,
+            "height": 256,
+            "steps": 2,
+            "cfg": variant["default_cfg"] if variant else arch["default_cfg"],
+            "seed": 1,
+        }
+        if first_params is None:
+            first_params = params
 
-    job = wait(call("POST", "/jobs", params)["id"])
-    assert job["status"] == "done", job
-    assert len(job["images"]) == 1, job
-    with Image.open(store.path_of(job["images"][0]["id"])) as im:
-        assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
-        meta = json.loads(im.info["better_diffusion_ui"])
-        assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
-        assert "cache" not in meta, meta
-    assert any(m["id"] == job["images"][0]["id"] for m in call("GET", "/images"))
-
-    for cache in arch["caches"]:
-        cache["warmup"] = 3  # leaves some of the 8 steps to skip
-        job = wait(call("POST", "/jobs", params | {"sampler": "Euler", "steps": 8, "cache": cache})["id"])
+        job = wait(call("POST", "/jobs", params)["id"])
         assert job["status"] == "done", job
+        assert len(job["images"]) == 1, job
         with Image.open(store.path_of(job["images"][0]["id"])) as im:
-            assert json.loads(im.info["better_diffusion_ui"])["cache"] == cache, im.info
-    print(f"smoke {arch['id']} ok")
+            assert im.info["parameters"].startswith("太空衣貓咪\nNegative prompt: 模糊\nSteps: 2,"), im.info
+            meta = json.loads(im.info["better_diffusion_ui"])
+            assert meta["seed"] == "1" and meta["architecture"] == arch["id"], meta
+            if variant:
+                assert meta["variant"] == variant["id"], meta
+            assert "cache" not in meta, meta
+        assert any(m["id"] == job["images"][0]["id"] for m in call("GET", "/images"))
+
+        caches = variant["caches"] if variant else arch["caches"]
+        for cache in caches:
+            cache["warmup"] = 3  # leaves some of the 8 steps to skip
+            job = wait(call("POST", "/jobs", params | {"sampler": "Euler", "steps": 8, "cache": cache})["id"])
+            assert job["status"] == "done", job
+            with Image.open(store.path_of(job["images"][0]["id"])) as im:
+                assert json.loads(im.info["better_diffusion_ui"])["cache"] == cache, im.info
+        print(f"smoke {label} ok")
 
 if first_params is None:
     print(f"No architecture has its local .safetensors files ready in {catalog['models_dir']}.")

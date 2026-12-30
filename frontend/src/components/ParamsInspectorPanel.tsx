@@ -267,7 +267,9 @@ export function ParamsInspectorPanel({
           onApply={() => onApplyModel(params)}
         >
           <div className="grid gap-1 font-mono text-[11px] break-all">
-            <div className="font-sans text-xs font-medium">{params.architecture}</div>
+            <div className="font-sans text-xs font-medium">
+              {params.variant ? `${params.architecture} (${params.variant})` : params.architecture}
+            </div>
             {componentEntries.map(([slot, file]) => (
               <div key={slot} className="text-muted-foreground">
                 <span className="text-foreground/80">{slot}:</span> {file}

@@ -98,13 +98,13 @@ def test_lora_bias_on_a_layer_without_lora_weights_is_rejected(tmp_path) -> None
 
 
 @pytest.mark.parametrize(
-    ("arch", "cfg", "sampler", "shift", "text_length"),
+    ("variant", "cfg", "sampler", "shift", "text_length"),
     [
-        ("krea2", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256)), len("blurry") + 5),
-        ("krea2_turbo", 1.0, "Euler", math.exp(1.15), len("cat") + 5),
+        ("raw", 5.5, "DPM++ 2M", math.exp(0.5 + 0.65 * (512 - 256) / (6400 - 256)), len("blurry") + 5),
+        ("turbo", 1.0, "Euler", math.exp(1.15), len("cat") + 5),
     ],
 )
-def test_runner_maps_cfg_shift_text_length_and_previews(arch, cfg, sampler, shift, text_length) -> None:
+def test_runner_maps_cfg_shift_text_length_and_previews(variant, cfg, sampler, shift, text_length) -> None:
     pipe = _pipe(AutoencoderKLQwenImage(base_dim=8, dim_mult=[1, 1, 1, 1]))
     # one token per prompt character after the template's 34 prefix tokens
     pipe.tokenizer = lambda texts: SimpleNamespace(
@@ -126,7 +126,8 @@ def test_runner_maps_cfg_shift_text_length_and_previews(arch, cfg, sampler, shif
     # the negative prompt's states are ones, so a nonzero branch is the CFG one
     pipe.get_text_hidden_states = fake_encode
     params = engine.GenerateParams(
-        architecture=arch,
+        architecture="krea2",
+        variant=variant,
         prompt="cat",
         negative_prompt="blurry",
         width=512,

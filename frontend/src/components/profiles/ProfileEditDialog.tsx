@@ -34,10 +34,12 @@ import {
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  effectiveDefaults,
   resolveSamplerForArch,
   resolveScheduleForArch,
   setModelComponent,
   switchArchitecture,
+  switchVariant,
   type GenerationSettings,
 } from '@/lib/generation'
 import {
@@ -109,9 +111,9 @@ function EditDialogBody({
     (a) => a.id === genDraft.architecture,
   )
   const archKnown = draftArchIsKnown(profile, included, modelEdited)
-  const availableFields = availableFieldsForArch(activeArch, archKnown ? undefined : profile)
+  const availableFields = availableFieldsForArch(activeArch, archKnown ? undefined : profile, genDraft.variant)
   const activeIncluded = new Set([...included].filter((k) => availableFields.has(k)))
-  const defaults: SamplingOptions = activeArch?.defaults ?? {}
+  const defaults: SamplingOptions = effectiveDefaults(activeArch, genDraft.variant)
 
   const visibleGroups = PROFILE_GROUPS.filter((g) => g.fields.some((f) => availableFields.has(f.key)))
   const allExpanded = visibleGroups.length > 0 && visibleGroups.every((g) => expanded.has(g.id))
@@ -125,7 +127,7 @@ function EditDialogBody({
     const sampler =
       next && 'sampler' in next
         ? (next.sampler ?? null)
-        : resolveSamplerForArch(p.sampler, arch, prediction)
+        : resolveSamplerForArch(p.sampler, arch, prediction, p.variant)
     return {
       ...p,
       ...(next && 'prediction' in next ? { prediction } : {}),
@@ -171,6 +173,7 @@ function EditDialogBody({
   }
   const editModel = (update: (p: GenerationSettings) => GenerationSettings) => {
     editedKeysRef.current.add('architecture')
+    editedKeysRef.current.add('variant')
     editedKeysRef.current.add('components')
     setModelEdited(true)
     setGenDraft(update)
@@ -236,6 +239,7 @@ function EditDialogBody({
             activeArch={activeArch}
             catalog={catalog}
             onArchitectureChange={(arch) => editModel((p) => switchArchitecture(p, arch, activeArch, catalog))}
+            onVariantChange={(v) => activeArch && editModel((p) => switchVariant(p, activeArch, v, catalog))}
             onComponentChange={(slotKey, value) => editModel((p) => setModelComponent(p, slotKey, value))}
             onChange={setGen}
             highlightedField={null}

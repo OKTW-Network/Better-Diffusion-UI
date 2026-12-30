@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, ValidationError, create_model, field_validator, model_validator
 
-from . import DATA, models, settings
+from . import DATA, architectures, models, schemas, settings
 
 log = logging.getLogger(__name__)
 PROFILES = DATA / "profiles"
@@ -46,6 +46,11 @@ def _partial_model(
 
 
 class _ProfileGenerationBase(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy(cls, data: Any) -> Any:
+        return schemas.migrate_legacy_architecture(data)
+
     @model_validator(mode="after")
     def _validate_partial(self):
         models.validate_common_generation_fields(self)
@@ -314,8 +319,17 @@ def patch(profile_id: str, body: ProfilePatch) -> Profile | None:
                 continue
             changes = section_patch.model_dump(mode="json", exclude_unset=True)
             current = getattr(profile, section).model_dump(mode="json", exclude_unset=True)
-            setattr(profile, section, model_cls.model_validate({**current, **changes}))
             base = raw[section] if isinstance(raw.get(section), dict) else {}
+            if section == "generation":
+                base = schemas.migrate_legacy_architecture(base)
+                if "architecture" in changes and "variant" not in changes:
+                    new_arch = changes["architecture"]
+                    old_arch = current.get("architecture")
+                    arch_info = architectures.ARCHITECTURES.get(new_arch) if isinstance(new_arch, str) else None
+                    if new_arch != old_arch or (arch_info is not None and not arch_info.variants):
+                        current.pop("variant", None)
+                        base = {k: v for k, v in base.items() if k != "variant"}
+            setattr(profile, section, model_cls.model_validate({**current, **changes}))
             if _SKIP_RANGE & changes.keys():
                 # A stale invalid bound would make the next read drop the one being set
                 base = {k: v for k, v in base.items() if k not in _SKIP_RANGE or f"{section}.{k}" not in invalid}

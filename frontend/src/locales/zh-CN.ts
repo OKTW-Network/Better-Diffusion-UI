@@ -58,6 +58,7 @@ const zhCN: Locale = {
   advancedOptions: '高级选项',
   nChanged: '已更改 {{n}} 项',
   modelArchitecture: '模型架构',
+  modelVariant: '模型变体',
   refreshModels: '刷新模型文件夹',
   selectModel: '选择模型…',
   builtInNone: '内置／无',

@@ -57,6 +57,7 @@ const en = {
   advancedOptions: 'Advanced options',
   nChanged: '{{n}} changed',
   modelArchitecture: 'Model Architecture',
+  modelVariant: 'Variant',
   refreshModels: 'Refresh model folders',
   selectModel: 'Select a model…',
   builtInNone: 'Built-in / None',

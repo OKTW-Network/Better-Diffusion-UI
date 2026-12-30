@@ -13,16 +13,22 @@ import {
   type SystemSettings,
 } from '../api/client.ts'
 import {
+  activeVariantOf,
   availableSamplers,
   availableSchedules,
   clampDimension,
   cleanComponents,
+  effectiveCaches,
+  effectiveDefaults,
   isPrimaryModelSlot,
+  isValidVariantForArch,
   resolveAspectRatio,
+  resolvedVariantId,
   resolveEffectiveComponents,
   resolveSamplerForArch,
   resolveScheduleForArch,
   switchArchitecture,
+  switchVariant,
   type GenerationSettings,
 } from './generation.ts'
 import { stripSafetensorsExt } from './utils.ts'
@@ -104,7 +110,7 @@ export const PROFILE_GROUPS: readonly ProfileGroupSpec[] = [
     id: 'model',
     labelKey: 'model',
     fields: [
-      gen('base_model', 'model', 'profileFieldBaseModel', ['architecture', 'components']),
+      gen('base_model', 'model', 'profileFieldBaseModel', ['architecture', 'variant', 'components']),
       gen('clip_skip', 'model', 'clipSkip', ['clip_skip'], 'clip_skip'),
       gen('prediction', 'model', 'predictionType', ['prediction'], 'prediction'),
     ],
@@ -185,8 +191,11 @@ export const GROUP_SPEC_BY_ID = Object.fromEntries(
   PROFILE_GROUPS.map((g) => [g.id, g]),
 ) as Record<ProfileGroupId, ProfileGroupSpec>
 
-const archSupportsOption = (arch: ArchitectureInfo | undefined, opt: keyof SamplingOptions): boolean =>
-  arch?.defaults?.[opt] != null
+const archSupportsOption = (
+  arch: ArchitectureInfo | undefined,
+  opt: keyof SamplingOptions,
+  variantId?: string | null,
+): boolean => effectiveDefaults(arch, variantId)[opt] != null
 
 /** Deep equality of JSON values, ignoring key order. */
 export const sameValue = (a: unknown, b: unknown): boolean => hashKey([a]) === hashKey([b])
@@ -232,11 +241,12 @@ export function savedGroupsOf(profile: Pick<Profile, 'generation' | 'system'>): 
 export function availableFieldsForArch(
   arch: ArchitectureInfo | undefined,
   profile?: Pick<Profile, 'generation' | 'system'>,
+  variantId?: string | null,
 ): Set<ProfileFieldKey> {
   const saved = profile ? savedFieldsOf(profile) : null
   const out = new Set<ProfileFieldKey>()
   for (const field of ALL_PROFILE_FIELDS) {
-    if (!field.archOption || archSupportsOption(arch, field.archOption) || saved?.has(field.key)) {
+    if (!field.archOption || archSupportsOption(arch, field.archOption, variantId) || saved?.has(field.key)) {
       out.add(field.key)
     }
   }
@@ -280,16 +290,18 @@ function buildNormalizedGenRecord(
   components: Record<string, string>,
   filterByArch = true,
 ): Record<string, unknown> {
+  const defaults = effectiveDefaults(arch, genParams.variant)
   const sampler =
     !filterByArch && genParams.sampler !== undefined
       ? genParams.sampler
-      : resolveSamplerForArch(genParams.sampler, arch, genParams.prediction)
+      : resolveSamplerForArch(genParams.sampler, arch, genParams.prediction, genParams.variant)
   const scheduler =
     !filterByArch && genParams.scheduler !== undefined
       ? genParams.scheduler
       : resolveScheduleForArch(sampler, genParams.scheduler, arch, genParams.prediction)
   const record: Record<string, unknown> = {
     architecture: genParams.architecture,
+    variant: !filterByArch ? (genParams.variant ?? null) : resolvedVariantId(arch, genParams.variant),
     components,
     loras: (genParams.loras ?? []).map((l) => ({ file: l.file, weight: l.weight ?? 1 })),
     prompt,
@@ -308,9 +320,9 @@ function buildNormalizedGenRecord(
   }
   for (const k of SAMPLING_OPTION_KEYS) {
     if (filterByArch) {
-      record[k] = archSupportsOption(arch, k) ? (genParams[k] ?? arch?.defaults?.[k] ?? null) : null
+      record[k] = archSupportsOption(arch, k, genParams.variant) ? (genParams[k] ?? defaults[k] ?? null) : null
     } else {
-      record[k] = genParams[k] ?? (archSupportsOption(arch, k) ? arch?.defaults?.[k] : null) ?? null
+      record[k] = genParams[k] ?? (archSupportsOption(arch, k, genParams.variant) ? defaults[k] : null) ?? null
     }
   }
   return record
@@ -346,7 +358,7 @@ export function captureProfilePayload(
 
   for (const key of selected) {
     const spec = FIELD_SPEC_BY_KEY[key]
-    if (filterByArch && spec.archOption && !archSupportsOption(activeArch, spec.archOption)) continue
+    if (filterByArch && spec.archOption && !archSupportsOption(activeArch, spec.archOption, currentGen.variant)) continue
     const src = spec.section === 'generation' ? sourceGen : sourceSys
     const dst = spec.section === 'generation' ? generation : system
     const origBag = orig?.[spec.section] ?? null
@@ -354,7 +366,7 @@ export function captureProfilePayload(
     for (const k of spec.jsonKeys) {
       if (preserveOmitted && !Object.hasOwn(origBag, k) && !options?.editedKeys?.has(k)) continue
       const val = src[k]
-      if (spec.archOption && val == null) continue
+      if ((spec.archOption || k === 'variant') && val == null) continue
       dst[k] = val === undefined ? null : structuredClone(val)
     }
   }
@@ -377,9 +389,14 @@ export function mergeProfileDraft(
     const targetArch = catalog?.architectures.find((a) => a.id === profile.generation.architecture)
     const curArch = catalog?.architectures.find((a) => a.id === workspaceGen.architecture)
     if (targetArch && targetArch.id !== workspaceGen.architecture) {
-      base = switchArchitecture(workspaceGen, targetArch, curArch, undefined, {})
+      base = switchArchitecture(workspaceGen, targetArch, curArch, undefined, {}, profile.generation.variant)
     } else if (targetArch) {
-      base = { ...workspaceGen, components: {}, prediction: null }
+      const targetVariant = resolvedVariantId(targetArch, profile.generation.variant)
+      const curVariant = resolvedVariantId(targetArch, workspaceGen.variant)
+      base =
+        targetVariant !== curVariant
+          ? switchVariant(workspaceGen, targetArch, targetVariant, undefined, {})
+          : { ...workspaceGen, variant: targetVariant, components: {}, prediction: null }
     }
   }
   const nextGen: Record<string, unknown> = { ...base }
@@ -391,7 +408,7 @@ export function mergeProfileDraft(
   const arch = catalog?.architectures.find((a) => a.id === merged.architecture)
   const sampler =
     hasArch || !Object.hasOwn(profile.generation, 'sampler')
-      ? resolveSamplerForArch(merged.sampler, arch, merged.prediction)
+      ? resolveSamplerForArch(merged.sampler, arch, merged.prediction, merged.variant)
       : merged.sampler
   const scheduler =
     hasArch || !Object.hasOwn(profile.generation, 'scheduler')
@@ -417,14 +434,15 @@ interface GenerationWorkspaceState {
 
 /** The architecture a profile's model goes to, or undefined when its files fit no slot there. */
 function baseModelTarget(
-  { architecture, components }: ProfileGeneration,
+  { architecture, variant, components }: ProfileGeneration,
   currentArchitecture: string,
   catalog: ModelsCatalog | undefined,
 ): ArchitectureInfo | undefined {
   const arch = catalog?.architectures.find((a) => a.id === (architecture || currentArchitecture))
+  if (!arch || !isValidVariantForArch(arch, variant)) return undefined
   if (architecture) return arch
   const keys = Object.keys(cleanComponents(components ?? {}))
-  return keys.length === 0 || arch?.slots.some((s) => keys.includes(s.key)) ? arch : undefined
+  return keys.length === 0 || arch.slots.some((s) => keys.includes(s.key)) ? arch : undefined
 }
 
 export function applyProfileToGeneration(
@@ -443,28 +461,37 @@ export function applyProfileToGeneration(
   let nextShowNegative = current.showNegative
 
   // 1. Model & architecture switch
-  if (selected.has('base_model') && (g.architecture || g.components)) {
+  if (selected.has('base_model') && (g.architecture || g.variant || g.components)) {
     const targetArch = baseModelTarget(g, current.genParams.architecture, catalog)
     if (targetArch) {
       const nextComponents = g.components ? cleanComponents(g.components) : undefined
       if (targetArch.id !== current.genParams.architecture) {
-        next = switchArchitecture(next, targetArch, curArch, undefined, nextComponents ?? {})
-      } else if (nextComponents !== undefined) {
-        const curEff = resolveEffectiveComponents(current.genParams, catalog)
-        const nextEff = resolveEffectiveComponents(
-          { architecture: targetArch.id, components: nextComponents },
-          catalog,
-        )
-        const primaryChanged = targetArch.slots.some(
-          (s) =>
-            isPrimaryModelSlot(s.key) &&
-            (curEff[s.key]?.trim() || '') !== (nextEff[s.key]?.trim() || ''),
-        )
-        next = {
-          ...next,
-          architecture: targetArch.id,
-          components: nextComponents,
-          ...(primaryChanged ? { prediction: null } : {}),
+        next = switchArchitecture(next, targetArch, curArch, undefined, nextComponents ?? {}, g.variant)
+      } else {
+        const curVariant = resolvedVariantId(targetArch, current.genParams.variant)
+        const targetVariant =
+          g.architecture || g.variant !== undefined
+            ? resolvedVariantId(targetArch, g.variant)
+            : curVariant
+        if (targetVariant !== curVariant) {
+          next = switchVariant(next, targetArch, targetVariant, undefined, nextComponents)
+        } else if (nextComponents !== undefined) {
+          const curEff = resolveEffectiveComponents(current.genParams, catalog)
+          const nextEff = resolveEffectiveComponents(
+            { architecture: targetArch.id, variant: next.variant, components: nextComponents },
+            catalog,
+          )
+          const primaryChanged = targetArch.slots.some(
+            (s) =>
+              isPrimaryModelSlot(s.key) &&
+              (curEff[s.key]?.trim() || '') !== (nextEff[s.key]?.trim() || ''),
+          )
+          next = {
+            ...next,
+            architecture: targetArch.id,
+            components: nextComponents,
+            ...(primaryChanged ? { prediction: null } : {}),
+          }
         }
       }
     }
@@ -515,14 +542,17 @@ export function applyProfileToGeneration(
   }
   if (selected.has('cache') && Object.hasOwn(g, 'cache')) {
     // the defaults fill in parameters a hand-written profile leaves out
-    const defaults = finalArch?.caches?.find((c) => c.method === g.cache?.method)
+    const defaults = effectiveCaches(finalArch, next.variant).find((c) => c.method === g.cache?.method)
     next = { ...next, cache: defaults ? ({ ...defaults, ...g.cache } as CacheOptions) : null }
   }
 
   // 5. Architecture-conditional options (table-driven)
+  const finalDefaults = effectiveDefaults(finalArch, next.variant)
   const optionPatch: Record<string, unknown> = {}
   for (const spec of ALL_PROFILE_FIELDS) {
-    if (!spec.archOption || !selected.has(spec.key) || !archSupportsOption(finalArch, spec.archOption)) continue
+    if (!spec.archOption || !selected.has(spec.key) || !archSupportsOption(finalArch, spec.archOption, next.variant)) {
+      continue
+    }
     for (const k of spec.jsonKeys) {
       if (Object.hasOwn(g, k)) {
         optionPatch[k] = structuredClone((g as Record<string, unknown>)[k] ?? null)
@@ -531,9 +561,9 @@ export function applyProfileToGeneration(
   }
   if (Object.keys(optionPatch).length > 0) {
     next = { ...next, ...optionPatch }
-    if (archSupportsOption(finalArch, 'skip_layers')) {
-      const start = next.skip_layer_start ?? finalArch?.defaults?.skip_layer_start ?? 0
-      const stop = next.skip_layer_stop ?? finalArch?.defaults?.skip_layer_stop ?? 1
+    if (archSupportsOption(finalArch, 'skip_layers', next.variant)) {
+      const start = next.skip_layer_start ?? finalDefaults.skip_layer_start ?? 0
+      const stop = next.skip_layer_stop ?? finalDefaults.skip_layer_stop ?? 1
       if (start > stop) {
         if ('skip_layer_start' in optionPatch && !('skip_layer_stop' in optionPatch)) {
           next = { ...next, skip_layer_stop: start }
@@ -554,9 +584,9 @@ export function applyProfileToGeneration(
     next = { ...next, sampler: g.sampler ?? null, scheduler: null }
   }
   if (finalArch && next.sampler != null && supportedSamplers && !supportedSamplers.includes(next.sampler)) {
-    next = { ...next, sampler: resolveSamplerForArch(next.sampler, finalArch, next.prediction) }
+    next = { ...next, sampler: resolveSamplerForArch(next.sampler, finalArch, next.prediction, next.variant) }
   }
-  const effSampler = resolveSamplerForArch(next.sampler, finalArch, next.prediction)
+  const effSampler = resolveSamplerForArch(next.sampler, finalArch, next.prediction, next.variant)
   const supportedSchedules = finalArch ? availableSchedules(finalArch, effSampler, next.prediction) : null
   if (applyScheduler && samplerAccepted) {
     if (g.scheduler == null) {
@@ -594,13 +624,26 @@ export function libraryModelProfile(
   genParams: GenerationSettings,
   prompt: string,
   catalog: ModelsCatalog | undefined,
+  variantId?: string | null,
 ): Pick<Profile, 'name' | 'generation' | 'system'> {
   const curArch = catalog?.architectures.find((a) => a.id === genParams.architecture)
   const switching = arch.id !== genParams.architecture
-  const base = switching ? switchArchitecture(genParams, arch, curArch, catalog) : genParams
+  const requestedVariant = variantId ?? (switching ? undefined : genParams.variant)
+  const targetVariant = activeVariantOf(arch, requestedVariant)
+  const switchingVariant =
+    !switching && targetVariant !== undefined && targetVariant.id !== resolvedVariantId(arch, genParams.variant)
+  let base = genParams
+  if (switching) base = switchArchitecture(genParams, arch, curArch, catalog, undefined, targetVariant?.id)
+  else if (switchingVariant) base = switchVariant(genParams, arch, targetVariant.id, catalog)
   const generation: ProfileGeneration = {}
   if (arch.lora_folder === entry.folder) {
-    if (switching) Object.assign(generation, { architecture: arch.id, components: base.components })
+    if (switching) {
+      Object.assign(generation, {
+        architecture: arch.id,
+        ...(targetVariant ? { variant: targetVariant.id } : {}),
+        components: base.components,
+      })
+    }
     generation.loras = [
       ...(base.loras ?? []).filter((l) => l.file !== entry.name),
       { file: entry.name, weight: entry.meta.preferred_weight ?? 1 },
@@ -608,6 +651,7 @@ export function libraryModelProfile(
   } else {
     const slot = arch.slots.find((s) => s.folder === entry.folder)
     generation.architecture = arch.id
+    if (targetVariant) generation.variant = targetVariant.id
     generation.components = { ...base.components, ...(slot ? { [slot.key]: entry.name } : {}) }
     const defaultPrompt = (entry.meta.default_prompt || entry.meta.trigger_words?.join(', ') || '').trim()
     if (defaultPrompt && !prompt.trim()) generation.prompt = defaultPrompt
@@ -691,11 +735,13 @@ function unsupportedPartOf(
   applied: GenerationSettings,
 ): UnsupportedField | null {
   if (!arch) return null
-  if (spec.archOption) return archSupportsOption(arch, spec.archOption) ? null : spec.key
-  if (spec.key === 'cache') return cache && !arch.caches?.some((c) => c.method === cache.method) ? 'cache' : null
+  if (spec.archOption) return archSupportsOption(arch, spec.archOption, applied.variant) ? null : spec.key
+  if (spec.key === 'cache') {
+    return cache && !effectiveCaches(arch, applied.variant).some((c) => c.method === cache.method) ? 'cache' : null
+  }
   if (spec.key !== 'sampler') return null
   if (sampler != null && !availableSamplers(arch, applied.prediction).includes(sampler)) return 'sampler'
-  const activeSampler = resolveSamplerForArch(applied.sampler, arch, applied.prediction)
+  const activeSampler = resolveSamplerForArch(applied.sampler, arch, applied.prediction, applied.variant)
   if (scheduler != null && !availableSchedules(arch, activeSampler, applied.prediction).includes(scheduler)) {
     return 'scheduler'
   }

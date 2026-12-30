@@ -19,6 +19,8 @@ import {
   availableSchedules,
   clampSeed,
   countChangedOptions,
+  effectiveDefaultSampler,
+  effectiveDefaults,
   MAX_CFG,
   MAX_STEPS,
   SDE_SAMPLERS,
@@ -105,8 +107,9 @@ export function SamplingSection({
   const { t } = useTranslation()
   const id = useId()
   const profileMode = useProfileFieldMode()
-  const activeSampler = params.sampler ?? activeArch?.default_sampler ?? activeArch?.samplers?.[0]
-  const defaults: SamplingOptions = activeArch?.defaults ?? {}
+  const activeSampler =
+    params.sampler ?? effectiveDefaultSampler(activeArch, params.variant) ?? activeArch?.samplers?.[0]
+  const defaults: SamplingOptions = effectiveDefaults(activeArch, params.variant)
   const option = <K extends keyof SamplingOptions>(k: K) =>
     defaults[k] == null ? null : (params[k] ?? defaults[k])
 

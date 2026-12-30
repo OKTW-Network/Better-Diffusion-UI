@@ -13,9 +13,12 @@ import {
   scaleLockedDimensions,
   setModelComponent,
   sizePresetsForOrientation,
+  switchArchitecture,
+  switchVariant,
   type GenerationSettings,
 } from '../src/lib/generation.ts'
-import type { Job, ModelsCatalog } from '../src/api/client.ts'
+import type { ArchitectureInfo, Job, ModelsCatalog } from '../src/api/client.ts'
+import { loadSessionState } from '../src/lib/sessionState.ts'
 
 it('ignores the negative prompt only where the pipeline skips its CFG branch', () => {
   const skips = { negative_guides_below_one: false }
@@ -288,6 +291,280 @@ it('keeps an explicitly cleared required component empty while filling omitted o
   )
 })
 
+describe('variant default selection and switching', () => {
+  const zImage: ArchitectureInfo = {
+    id: 'z_image',
+    label: 'Z-Image',
+    folder: 'z_image',
+    lora_folder: 'z_image/lora',
+    default_steps: 28,
+    default_cfg: 5,
+    dimension_multiple: 16,
+    slots: [
+      {
+        key: 'diffusion_model',
+        label: 'Diffusion Model',
+        folder: 'z_image/transformer',
+        required: true,
+        default_files: ['z_image_bf16', 'z_image_turbo_fp32'],
+      },
+      {
+        key: 'text_encoder',
+        label: 'Text Encoder',
+        folder: 'z_image/text_encoder',
+        required: true,
+        default_files: ['qwen3_4b_bf16'],
+      },
+      {
+        key: 'vae',
+        label: 'VAE',
+        folder: 'z_image/vae',
+        required: true,
+        default_files: ['flux1_vae.safetensors'],
+      },
+    ],
+    samplers: ['Euler'],
+    default_sampler: 'Euler',
+    schedulers: { Euler: ['Simple'] },
+    defaults: { shift: 6 },
+    variants: [
+      {
+        id: 'base',
+        label: 'Base',
+        default_steps: 28,
+        default_cfg: 5,
+        default_sampler: 'Euler',
+        defaults: { shift: 6 },
+        caches: [],
+        default_files: { diffusion_model: ['z_image_bf16'] },
+      },
+      {
+        id: 'turbo',
+        label: 'Turbo',
+        default_steps: 8,
+        default_cfg: 1,
+        default_sampler: 'Euler',
+        defaults: { shift: 3 },
+        caches: [],
+        default_files: { diffusion_model: ['z_image_turbo_fp32'] },
+      },
+    ],
+    v_pred_unsupported_samplers: [],
+    v_pred_unsupported_schedules: [],
+    negative_guides_below_one: false,
+  }
+  const anima: ArchitectureInfo = {
+    ...zImage,
+    id: 'anima',
+    label: 'Anima',
+    folder: 'anima',
+    lora_folder: 'anima/lora',
+    samplers: ['ER SDE', 'Euler'],
+    default_sampler: 'ER SDE',
+    schedulers: { 'ER SDE': ['Simple'], Euler: ['Simple'] },
+    slots: [
+      {
+        key: 'diffusion_model',
+        label: 'Diffusion Model',
+        folder: 'anima/transformer',
+        required: true,
+        default_files: ['anima-aesthetic-v1.1.safetensors', 'anima-turbo-v1.2.safetensors'],
+      },
+    ],
+    variants: [
+      {
+        id: 'standard',
+        label: 'Standard',
+        default_steps: 30,
+        default_cfg: 4,
+        default_sampler: 'ER SDE',
+        defaults: { shift: 3 },
+        caches: [],
+        default_files: { diffusion_model: ['anima-aesthetic-v1.1.safetensors'] },
+      },
+      {
+        id: 'turbo',
+        label: 'Turbo',
+        default_steps: 8,
+        default_cfg: 1,
+        default_sampler: 'Euler',
+        defaults: { shift: 3 },
+        caches: [],
+        default_files: { diffusion_model: ['anima-turbo-v1.2.safetensors'] },
+      },
+    ],
+  }
+  const krea2: ArchitectureInfo = {
+    ...zImage,
+    id: 'krea2',
+    label: 'Krea 2',
+    folder: 'krea2',
+    lora_folder: 'krea2/lora',
+    defaults: {},
+    slots: [
+      {
+        key: 'diffusion_model',
+        label: 'Diffusion Model',
+        folder: 'krea2/transformer',
+        required: true,
+        default_files: [],
+      },
+      {
+        key: 'text_encoder',
+        label: 'Text Encoder',
+        folder: 'krea2/text_encoder',
+        required: true,
+        default_files: ['qwen3_vl_4b'],
+      },
+    ],
+    variants: [
+      { id: 'raw', label: 'Raw', default_steps: 28, default_cfg: 5.5, default_sampler: 'Euler', defaults: {}, caches: [], default_files: {} },
+      { id: 'turbo', label: 'Turbo', default_steps: 8, default_cfg: 1, default_sampler: 'Euler', defaults: {}, caches: [], default_files: {} },
+    ],
+  }
+  const sdxl: ArchitectureInfo = {
+    ...zImage,
+    id: 'sdxl',
+    label: 'SDXL',
+    folder: 'sdxl',
+    lora_folder: 'sdxl/lora',
+    variants: [],
+    slots: [
+      { key: 'checkpoint', label: 'Checkpoint', folder: 'sdxl/checkpoint', required: true, default_files: [] },
+      { key: 'vae', label: 'VAE', folder: 'sdxl/vae', required: false, default_files: ['sdxl_vae.safetensors'] },
+    ],
+  }
+  const sdxlSplit: ArchitectureInfo = {
+    ...sdxl,
+    id: 'sdxl_split',
+    label: 'SDXL (Split)',
+    slots: [
+      { key: 'diffusion_model', label: 'UNet', folder: 'sdxl/unet', required: true, default_files: [] },
+      { key: 'vae', label: 'VAE', folder: 'sdxl/vae', required: true, default_files: ['sdxl_vae.safetensors'] },
+    ],
+  }
+  const makeCatalog = (transformerFiles: string[]): ModelsCatalog => ({
+    models_dir: '/models',
+    architectures: [zImage, anima, krea2, sdxl, sdxlSplit],
+    files: {
+      'z_image/transformer': transformerFiles,
+      'z_image/text_encoder': ['qwen3_4b_bf16', 'qwen3_4b_q8.gguf'],
+      'z_image/vae': ['flux1_vae.safetensors', 'custom_vae.safetensors'],
+      'anima/transformer': ['anima-aesthetic-v1.1.safetensors', 'anima-turbo-v1.2.safetensors'],
+      'krea2/transformer': ['krea2-raw.safetensors'],
+      'sdxl/vae': ['sdxl_vae.safetensors'],
+    },
+  })
+
+  it('avoids picking another variant default from the shared primary-model folder', () => {
+    const onlyBase = makeCatalog(['z_image_bf16'])
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'base', components: {} }, onlyBase).diffusion_model,
+      'z_image_bf16',
+    )
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'turbo', components: {} }, onlyBase).diffusion_model,
+      'z_image_turbo_fp32',
+    )
+
+    const onlyTurbo = makeCatalog(['z_image_turbo_fp32'])
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'turbo', components: {} }, onlyTurbo).diffusion_model,
+      'z_image_turbo_fp32',
+    )
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'base', components: {} }, onlyTurbo).diffusion_model,
+      'z_image_bf16',
+    )
+
+    const both = makeCatalog(['z_image_bf16', 'z_image_turbo_fp32'])
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'base', components: {} }, both).diffusion_model,
+      'z_image_bf16',
+    )
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'turbo', components: {} }, both).diffusion_model,
+      'z_image_turbo_fp32',
+    )
+
+    const baseAndCustom = makeCatalog(['z_image_bf16', 'my_turbo_q8.gguf'])
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'base', components: {} }, baseAndCustom).diffusion_model,
+      'z_image_bf16',
+    )
+    assert.equal(
+      resolveEffectiveComponents({ architecture: 'z_image', variant: 'turbo', components: {} }, baseAndCustom).diffusion_model,
+      'my_turbo_q8.gguf',
+    )
+  })
+
+  it('switches variants while preserving shared TE/VAE/LoRAs and variant-specific primary behavior', () => {
+    const catalog = makeCatalog(['z_image_bf16', 'z_image_turbo_fp32'])
+    const base: GenerationSettings = {
+      architecture: 'z_image',
+      variant: 'base',
+      components: {
+        diffusion_model: 'z_image_bf16',
+        text_encoder: 'qwen3_4b_q8.gguf',
+        vae: 'custom_vae.safetensors',
+      },
+      loras: [{ file: 'style.safetensors', weight: 1 }],
+      width: 1024,
+      height: 1024,
+      steps: 28,
+      cfg: 5,
+      sampler: 'Euler',
+      scheduler: null,
+      seed: null,
+    }
+    const zTurbo = switchVariant(base, zImage, 'turbo', catalog)
+    assert.equal(zTurbo.variant, 'turbo')
+    assert.equal(zTurbo.steps, 8)
+    assert.equal(zTurbo.cfg, 1)
+    assert.deepEqual(zTurbo.components, {
+      diffusion_model: 'z_image_turbo_fp32',
+      text_encoder: 'qwen3_4b_q8.gguf',
+      vae: 'custom_vae.safetensors',
+    })
+    assert.deepEqual(zTurbo.loras, base.loras)
+
+    const animaBase: GenerationSettings = {
+      ...base,
+      architecture: 'anima',
+      variant: 'standard',
+      components: { diffusion_model: 'anima-aesthetic-v1.1.safetensors' },
+      sampler: 'ER SDE',
+    }
+    const animaTurbo = switchVariant(animaBase, anima, 'turbo', catalog)
+    assert.equal(animaTurbo.sampler, 'Euler')
+    assert.equal(animaTurbo.steps, 8)
+    assert.equal(animaTurbo.cfg, 1)
+    assert.equal(animaTurbo.components?.diffusion_model, 'anima-turbo-v1.2.safetensors')
+
+    // Krea 2 variants have no default_files, so switching preserves the selected transformer file
+    const kreaRaw: GenerationSettings = {
+      ...base,
+      architecture: 'krea2',
+      variant: 'raw',
+      components: { diffusion_model: 'krea2-raw.safetensors', text_encoder: 'qwen3_vl_4b' },
+    }
+    const kreaTurbo = switchVariant(kreaRaw, krea2, 'turbo', catalog)
+    assert.equal(kreaTurbo.variant, 'turbo')
+    assert.equal(kreaTurbo.steps, 8)
+    assert.equal(kreaTurbo.cfg, 1)
+    assert.equal(kreaTurbo.components?.diffusion_model, 'krea2-raw.safetensors')
+
+    const sdxlWithEmptyVae: GenerationSettings = {
+      ...base,
+      architecture: 'sdxl',
+      variant: null,
+      components: { checkpoint: 'base.safetensors', vae: '' },
+    }
+    const switchedSplit = switchArchitecture(sdxlWithEmptyVae, sdxlSplit, sdxl, catalog)
+    assert.equal(switchedSplit.components?.vae, 'sdxl_vae.safetensors')
+  })
+})
+
 describe('job status helpers', () => {
   const baseJob: Job = {
     id: 'j1',
@@ -324,4 +601,30 @@ describe('job status helpers', () => {
     assert.equal(formatStageDuration(3.24), '3.2s')
     assert.equal(formatStageDuration(65.9), '1m 05s')
   })
+})
+
+it('migrates legacy turbo architecture IDs and ignores prototype keys in sessionStorage', () => {
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  let stored = ''
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: () => stored,
+      setItem: (_k: string, v: string) => {
+        stored = v
+      },
+    },
+  })
+  try {
+    stored = JSON.stringify({ params: { architecture: 'krea2_turbo', components: {} } })
+    const krea = loadSessionState()
+    assert.equal(krea.params.architecture, 'krea2')
+    assert.equal(krea.params.variant, 'turbo')
+
+    stored = JSON.stringify({ params: { architecture: 'constructor', components: {} } })
+    assert.equal(loadSessionState().params.architecture, 'constructor')
+  } finally {
+    if (prevDescriptor) Object.defineProperty(globalThis, 'sessionStorage', prevDescriptor)
+    else Reflect.deleteProperty(globalThis, 'sessionStorage')
+  }
 })

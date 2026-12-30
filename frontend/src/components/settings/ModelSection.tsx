@@ -34,7 +34,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
-import { countChangedOptions, type GenerationSettings } from '@/lib/generation'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import {
+  activeVariantOf,
+  countChangedOptions,
+  effectiveDefaults,
+  type GenerationSettings,
+} from '@/lib/generation'
 import {
   cn,
   highlightClass,
@@ -166,6 +172,7 @@ interface ModelSectionProps {
   onRefreshModels?: () => void
   isRefreshingModels?: boolean
   onArchitectureChange: (arch: ArchitectureInfo) => void
+  onVariantChange: (variantId: string) => void
   onComponentChange: (slotKey: string, value: string) => void
   onChange: <K extends keyof GenerationSettings>(k: K, v: GenerationSettings[K]) => void
   highlightedField: HighlightTarget
@@ -178,6 +185,7 @@ export function ModelSection({
   onRefreshModels,
   isRefreshingModels = false,
   onArchitectureChange,
+  onVariantChange,
   onComponentChange,
   onChange,
   highlightedField,
@@ -185,7 +193,8 @@ export function ModelSection({
   const { t } = useTranslation()
   const id = useId()
   const profileMode = useProfileFieldMode()
-  const defaults: SamplingOptions = activeArch?.defaults ?? {}
+  const activeVariant = activeVariantOf(activeArch, params.variant)
+  const defaults: SamplingOptions = effectiveDefaults(activeArch, params.variant)
   const clipSkip = defaults.clip_skip == null ? null : (params.clip_skip ?? defaults.clip_skip)
   const prediction = defaults.prediction == null ? null : (params.prediction ?? defaults.prediction)
   const optionsHighlighted =
@@ -279,12 +288,51 @@ export function ModelSection({
             </Select>
           </div>
 
+          {activeArch?.variants && activeArch.variants.length > 0 && (
+            <div className="grid gap-1.5">
+              <Label className="text-xs text-muted-foreground">{t('modelVariant')}</Label>
+              <ToggleGroup
+                aria-label={t('modelVariant')}
+                variant="outline"
+                size="sm"
+                spacing={1.5}
+                value={activeVariant ? [activeVariant.id] : []}
+                onValueChange={(v) => {
+                  const next = v[0]
+                  if (next && next !== activeVariant?.id) onVariantChange(next)
+                }}
+                className="grid w-full auto-cols-fr grid-flow-col"
+              >
+                {activeArch.variants.map((variant) => (
+                  <ToggleGroupItem
+                    key={variant.id}
+                    value={variant.id}
+                    className="h-9 text-xs aria-pressed:border-primary/50 aria-pressed:bg-secondary aria-pressed:font-semibold desktop:h-7"
+                  >
+                    {variant.label}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+          )}
+
           {activeArch?.slots.map((slot) => {
             const folderFiles = catalog?.files[slot.folder] ?? []
-            const downloadable = (slot.default_files ?? []).filter((f) => !folderFiles.includes(f))
+            const allDefaults = slot.default_files ?? []
+            const preferred = activeVariant?.default_files?.[slot.key]
+            const variantDefaults = preferred?.length ? preferred : allDefaults
             const selected = params.components?.[slot.key] ?? ''
+            const downloadable = variantDefaults.filter((f) => !folderFiles.includes(f))
+            if (
+              selected &&
+              !folderFiles.includes(selected) &&
+              !downloadable.includes(selected) &&
+              allDefaults.includes(selected)
+            ) {
+              downloadable.push(selected)
+            }
             const isMissingCustom =
-              Boolean(selected) && !folderFiles.includes(selected) && !downloadable.includes(selected)
+              Boolean(selected) && !folderFiles.includes(selected) && !allDefaults.includes(selected)
             const labelOf = (v: string) => {
               if (v === '') return slot.required ? t('selectModel') : t('builtInNone')
               if (isMissingCustom && v === selected) return t('missing', { file: selected })

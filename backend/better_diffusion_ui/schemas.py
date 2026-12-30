@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, NamedTuple, Protocol
+from typing import Annotated, Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, FiniteFloat, NonNegativeInt, PlainSerializer, WithJsonSchema
 
@@ -77,9 +77,24 @@ class JobReporter(Protocol):
 
 
 BatchSeedMode = Literal["increment", "random"]
-ArchitectureId = Literal[
-    "sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "krea2_turbo", "z_image", "z_image_turbo"
-]
+ArchitectureId = Literal["sdxl", "sdxl_split", "anima", "anima_3_8b", "moss_image", "krea2", "z_image"]
+LEGACY_ARCHITECTURES: dict[str, tuple[ArchitectureId, str]] = {
+    "krea2_turbo": ("krea2", "turbo"),
+}
+
+
+def migrate_legacy_architecture(data: Any) -> Any:
+    """Map legacy split Turbo architecture IDs to (architecture, variant)."""
+    if (
+        isinstance(data, dict)
+        and isinstance(arch := data.get("architecture"), str)
+        and (mapped := LEGACY_ARCHITECTURES.get(arch))
+    ):
+        arch_id, variant_id = mapped
+        return {**data, "architecture": arch_id, "variant": data.get("variant") or variant_id}
+    return data
+
+
 CpuOffloadMode = Literal["off", "model", "streaming", "sequential"]
 Precision = Literal["auto", "bf16", "fp16", "fp32"]
 
@@ -269,6 +284,20 @@ class HealthInfo(DeviceInfo):
     version: str
 
 
+class ArchitectureVariant(BaseModel):
+    id: str
+    label: str
+    default_steps: int
+    default_cfg: float
+    default_sampler: str | None = None
+    defaults: SamplingOptions = Field(default_factory=SamplingOptions)
+    caches: list[CacheOptions] = Field(default_factory=list)
+    default_files: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Preferred default weight filenames per slot key for this variant",
+    )
+
+
 class ArchitectureInfo(BaseModel):
     id: ArchitectureId
     label: str
@@ -288,6 +317,9 @@ class ArchitectureInfo(BaseModel):
     )
     caches: list[CacheOptions] = Field(
         default_factory=list, description="Supported denoiser cache methods, each with this architecture's defaults"
+    )
+    variants: list[ArchitectureVariant] = Field(
+        default_factory=list, description="Optional model variants (e.g. Base vs Turbo); the first is the default"
     )
     v_pred_unsupported_samplers: list[str] = Field(default_factory=list)
     v_pred_unsupported_schedules: list[str] = Field(default_factory=list)

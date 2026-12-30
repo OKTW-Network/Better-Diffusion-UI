@@ -11,8 +11,17 @@ from typing import Any
 from pydantic import Field, model_validator
 
 from . import MODELS, lnk
-from .architectures import ARCHITECTURES, GGUF_FOLDERS, SLOT_FOLDERS, find_default_source
-from .schemas import ArchitectureId, BatchSeedMode, CacheOptions, LoraRef, ModelsCatalog, SamplingOptions, Seed
+from .architectures import ARCHITECTURES, GGUF_FOLDERS, SLOT_FOLDERS, find_default_source, resolve_variant
+from .schemas import (
+    ArchitectureId,
+    BatchSeedMode,
+    CacheOptions,
+    LoraRef,
+    ModelsCatalog,
+    SamplingOptions,
+    Seed,
+    migrate_legacy_architecture,
+)
 
 _SHARD_RE = re.compile(r"^(.+)-(\d{5})-of-(\d{5})\.safetensors$", re.IGNORECASE)
 
@@ -36,6 +45,7 @@ class GenerateParams(SamplingOptions):
     """Omitted sampler, schedule type and sampling options are filled with the architecture defaults."""
 
     architecture: ArchitectureId = "sdxl"
+    variant: str | None = Field(None, description="Architecture variant (e.g. turbo); omitted uses the default")
     components: dict[str, str] = Field(default_factory=dict)
     loras: list[LoraRef] = Field(default_factory=list)
     prompt: str = Field(min_length=1)
@@ -54,13 +64,28 @@ class GenerateParams(SamplingOptions):
         None, description="Denoiser cache; omitted parameters use the architecture's defaults, null turns it off"
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy(cls, data: Any) -> Any:
+        return migrate_legacy_architecture(data)
+
     @model_validator(mode="after")
     def _validate_model_selection(self):
         validate_common_generation_fields(self)
 
         arch = ARCHITECTURES[self.architecture]
+        active_variant = resolve_variant(arch, self.variant)
+        self.variant = active_variant.id if active_variant is not None else None
+        default_sampler = (
+            active_variant.default_sampler
+            if active_variant is not None and active_variant.default_sampler is not None
+            else arch.default_sampler
+        )
+        defaults = active_variant.defaults if active_variant is not None else arch.defaults
+        caches = active_variant.caches if active_variant is not None else arch.caches
+
         if arch.samplers:
-            self.sampler = self.sampler or arch.default_sampler
+            self.sampler = self.sampler or default_sampler
             if self.sampler not in arch.samplers:
                 raise ValueError(
                     f"{arch.label} does not support sampler '{self.sampler}'; choose one of: {', '.join(arch.samplers)}"
@@ -76,7 +101,7 @@ class GenerateParams(SamplingOptions):
         else:
             self.scheduler = None
 
-        for name, default in arch.defaults.model_dump().items():
+        for name, default in defaults.model_dump().items():
             if default is None:
                 setattr(self, name, None)
             elif getattr(self, name) is None:
@@ -93,7 +118,7 @@ class GenerateParams(SamplingOptions):
                     raise ValueError(f"{arch.label} skip layers must be 0-{arch.dit_layers - 1}, got {layer}")
 
         if self.cache is not None:
-            default = next((c for c in arch.caches if c.method == self.cache.method), None)
+            default = next((c for c in caches if c.method == self.cache.method), None)
             if default is None:
                 raise ValueError(f"{arch.label} does not support the {self.cache.method} cache")
             self.cache = default.model_copy(update=self.cache.model_dump(exclude_unset=True))

@@ -378,3 +378,51 @@ def test_patch_replaces_a_stale_invalid_skip_layer_range(env):
     assert res.status_code == 200
     assert res.json()["generation"] == {"skip_layer_start": 0.5}
     assert client.get("/api/profiles").json() == [res.json()]
+
+
+def test_legacy_turbo_architecture_migrates_cleanly(env, caplog):
+    tmp_path, client = env
+    (tmp_path / "legacy.json").write_text(
+        json.dumps({"generation": {"architecture": "krea2_turbo", "steps": 8, "cfg": 1.0}}),
+        encoding="utf-8",
+    )
+    listed = client.get("/api/profiles").json()
+    assert listed == [
+        {
+            "id": "legacy",
+            "name": "legacy",
+            "notes": "",
+            "generation": {"architecture": "krea2", "variant": "turbo", "steps": 8, "cfg": 1.0},
+            "system": {},
+        }
+    ]
+    assert "Ignoring invalid" not in caplog.text
+
+    # Non-string architecture drops only architecture, keeping other valid fields
+    (tmp_path / "bad_arch.json").write_text(
+        json.dumps({"generation": {"architecture": [], "steps": 20}}),
+        encoding="utf-8",
+    )
+    bad = next(p for p in client.get("/api/profiles").json() if p["id"] == "bad_arch")
+    assert bad["generation"] == {"steps": 20}
+
+    # Invalid variant alongside legacy architecture drops the bad variant and still migrates to turbo
+    (tmp_path / "bad_var.json").write_text(
+        json.dumps({"generation": {"architecture": "krea2_turbo", "variant": 123}}),
+        encoding="utf-8",
+    )
+    bad_var = next(p for p in client.get("/api/profiles").json() if p["id"] == "bad_var")
+    assert bad_var["generation"] == {"architecture": "krea2", "variant": "turbo"}
+
+    # PATCH variant: null on a legacy profile persists across subsequent GET
+    res = client.patch("/api/profiles/legacy", json={"generation": {"variant": None}})
+    assert res.status_code == 200
+    assert res.json()["generation"] == {"architecture": "krea2", "variant": None, "steps": 8, "cfg": 1.0}
+    reloaded = next(p for p in client.get("/api/profiles").json() if p["id"] == "legacy")
+    assert reloaded["generation"] == res.json()["generation"]
+
+    # PATCH architecture to a variantless architecture clears stale variant in response and on disk
+    res = client.patch("/api/profiles/bad_var", json={"generation": {"architecture": "sdxl"}})
+    assert res.status_code == 200
+    assert res.json()["generation"] == {"architecture": "sdxl"}
+    assert json.loads((tmp_path / "bad_var.json").read_text(encoding="utf-8"))["generation"] == {"architecture": "sdxl"}

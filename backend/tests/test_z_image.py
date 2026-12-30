@@ -179,14 +179,22 @@ def _runner():
     return z_image.ZImageRunner(pipe, "cpu"), encoded
 
 
-@pytest.mark.parametrize(("arch", "cfg"), [("z_image", 5.0), ("z_image_turbo", 1.0)])
-def test_runner_maps_sampling_options_and_reuses_prompts(arch, cfg) -> None:
+@pytest.mark.parametrize(("variant", "cfg"), [("base", 5.0), ("turbo", 1.0)])
+def test_runner_maps_sampling_options_and_reuses_prompts(variant, cfg) -> None:
     runner, encoded = _runner()
     branches: list[int] = []
     forward = runner.pipe.transformer.forward
     runner.pipe.transformer.forward = lambda x, *a, **kw: branches.append(len(x)) or forward(x, *a, **kw)
     params = engine.GenerateParams(
-        architecture=arch, prompt="cat", negative_prompt="blurry", width=512, height=256, steps=3, cfg=cfg, seed=1
+        architecture="z_image",
+        variant=variant,
+        prompt="cat",
+        negative_prompt="blurry",
+        width=512,
+        height=256,
+        steps=3,
+        cfg=cfg,
+        seed=1,
     )
     noop = {"on_step": lambda _: None, "cancelled": lambda: False}
     previews: list[torch.Tensor] = []
