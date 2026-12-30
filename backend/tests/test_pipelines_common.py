@@ -246,18 +246,18 @@ def test_load_progress_spans_every_file_and_clears_after_the_reads(tmp_path, mon
         lambda phase, /, **args: events.append((phase, args)),
         events.append,
         cancelled=lambda: False,
-        labels={paths[0]: "UNet", paths[1]: "VAE"},
+        components={paths[0]: "unet", paths[1]: "vae"},
         name="SDXL",
     ):
         load_weights(paths[0])
-        report_phase("converting_weights", name="UNet")
+        report_phase("converting_weights", component="unet")
         load_weights(paths[1])
         report_phase("moving_to_gpu")
 
     assert [e if isinstance(e, tuple) or e is None else round(e, 1) for e in events] == [
-        *(("loading_model", {"name": "UNet"}), 0.2, 0.5),
-        ("converting_weights", {"name": "UNet"}),
-        *(("loading_model", {"name": "VAE"}), 0.7, 1.0),
+        *(("loading_model", {"name": "SDXL", "component": "unet"}), 0.2, 0.5),
+        ("converting_weights", {"component": "unet"}),
+        *(("loading_model", {"name": "SDXL", "component": "vae"}), 0.7, 1.0),
         *(None, ("moving_to_gpu", {}), None),
     ]
 

@@ -573,7 +573,7 @@ def test_sharded_default_weight_downloads_lists_and_loads_shards(model_root, mon
         *[("OpenMOSS-Team/MOSS-Image-SFT", f"transformer/{name}") for name in sorted(set(weight_map.values()))],
     ]
     phase, args = statuses[-1]
-    assert (phase, args["name"]) == ("downloading", "Diffusion Model")
+    assert (phase, args["component"]) == ("downloading", "dit")
     assert (args["done"], args["total"]) == (total_size, total_size)
     assert sorted(p.name for p in shard_folder.iterdir()) == sorted(set(weight_map.values()))
     assert models.catalog().files["moss_image/transformer"] == [sft]

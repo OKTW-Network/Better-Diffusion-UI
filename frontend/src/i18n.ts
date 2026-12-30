@@ -89,26 +89,37 @@ export function stageLabel(stage: Job['stage'] | undefined): string {
   return stage ? i18n.t(STAGE_KEYS[stage]) : i18n.t('starting')
 }
 
+const COMPONENT_LABELS: Record<string, string> = {
+  checkpoint: 'Checkpoint',
+  unet: 'UNet',
+  dit: 'DiT',
+  te: 'TE',
+  te1: 'TE1',
+  te2: 'TE2',
+  vae: 'VAE',
+}
+
+const component = (a: PhaseArgs) =>
+  (typeof a.component === 'string' && COMPONENT_LABELS[a.component]) || i18n.t('model')
+
 const PHASES: Record<Phase, (a: PhaseArgs, progress: Job['progress']) => [string, string | null]> = {
   downloading: (a) => {
     let detail: string | null = null
     if (typeof a.done === 'number') {
       detail = formatBytes(a.done)
-      if (Number(a.total) > 0) detail += ` / ${formatBytes(Number(a.total))}`
+      if (Number(a.total) > 0) detail += `/${formatBytes(Number(a.total))}`
     }
-    const text =
-      Number(a.count) > 1
-        ? i18n.t('statusDownloadingCount', { name: a.name, index: a.index, count: a.count })
-        : i18n.t('statusDownloading', { name: a.name })
+    const name = component(a)
+    const text = Number(a.count) > 1 ? `${a.index}/${a.count} ${name}` : name
     return [text, detail]
   },
-  downloading_tokenizer: (a) => [i18n.t('statusDownloadingTokenizer', { name: a.name }), null],
+  downloading_tokenizer: () => [i18n.t('statusDownloadingTokenizer'), null],
   loading_model: (a, progress) => [
-    i18n.t('statusLoading', { name: a.name }),
+    i18n.t('statusLoading', { name: component(a) }),
     progress == null ? null : `${Math.round(progress * 100)}%`,
   ],
   converting_weights: (a, progress) => [
-    i18n.t('statusConverting', { name: a.name }),
+    i18n.t('statusConverting', { name: component(a) }),
     progress == null ? null : `${Math.round(progress * 100)}%`,
   ],
   moving_to_gpu: () => [i18n.t('statusMovingToGpu'), null],

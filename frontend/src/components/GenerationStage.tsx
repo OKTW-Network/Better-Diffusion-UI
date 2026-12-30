@@ -269,14 +269,17 @@ export function GenerationStage({
 
   let info: { label: string; width: number; height: number; seed?: string | null } | null = null
   const batchProgress = promptBarProps.statusView?.batchProgress ?? null
-  const activeBatchLabel =
-    busy && batchProgress
-      ? `${generatingLabel} · ${t('batchRound', batchProgress)}`
-      : generatingLabel
+  let activeBatchLabel = generatingLabel
+  if (busy && batchProgress) {
+    activeBatchLabel =
+      job?.stage === 'generating'
+        ? `${generatingLabel} ${batchProgress.current}/${batchProgress.total}`
+        : `${generatingLabel} · ${t('batchRound', batchProgress)}`
+  }
   if (isBatchGrid && gridDims) {
     let label = t('generatedCount', { count: batchImages.length })
     if (busy) {
-      label = batchProgress ? activeBatchLabel : `${generatingLabel} · ×${gridBatchSize}`
+      label = batchProgress ? activeBatchLabel : `${generatingLabel} ×${gridBatchSize}`
     }
     info = { label, width: gridDims.width, height: gridDims.height }
   } else if (generating) {
@@ -323,7 +326,7 @@ export function GenerationStage({
 
           {info && (
             <div className="@container min-w-0 flex-1">
-              <div className="pointer-events-auto flex w-fit max-w-full items-center gap-2 overflow-hidden rounded-full border border-border/80 bg-background/85 px-3 py-1 text-xs shadow-sm backdrop-blur-md dark:bg-card/85">
+              <div className="pointer-events-auto flex w-fit max-w-full items-center gap-2 overflow-hidden rounded-full border border-border/80 bg-background/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur-md sm:px-3 dark:bg-card/85">
                 <span className="truncate font-medium @min-[14rem]:shrink-0">{info.label}</span>
                 <span className="hidden shrink-0 text-muted-foreground tabular-nums whitespace-nowrap @sm:inline">
                   {info.width} × {info.height}

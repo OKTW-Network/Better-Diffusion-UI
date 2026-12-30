@@ -92,6 +92,8 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
     if (view.stage === 'queued') {
       summaryText = view.stageLabel
       summaryDetail = view.text
+    } else if (view.stage === 'downloading') {
+      summaryText = view.text ? `${view.stageLabel} ${view.text}` : view.stageLabel
     } else {
       summaryText = view.text ?? view.stageLabel
     }
@@ -114,7 +116,9 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
       <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] leading-tight font-semibold text-primary">
         {summaryBadge}
       </span>
-      {summaryText && <span className="min-w-12 shrink-[99] truncate">{summaryText}</span>}
+      {summaryText && (
+        <span className={summaryDetail ? 'shrink-0' : 'min-w-0 truncate'}>{summaryText}</span>
+      )}
       {summaryDetail && (
         <span className="min-w-0 truncate text-muted-foreground">{summaryDetail}</span>
       )}
@@ -197,12 +201,12 @@ function JobStatusCard({ view }: { view: JobStatusView }) {
           onClick={() => setExpanded((e) => !e)}
           aria-expanded={isExpanded}
           title={tooltip}
-          className="flex items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset sm:gap-2 sm:px-3"
         >
           {summaryContent}
         </button>
       ) : (
-        <div title={tooltip} className="flex items-center gap-2 px-3 py-1.5">
+        <div title={tooltip} className="flex items-center gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-3">
           {summaryContent}
         </div>
       )}

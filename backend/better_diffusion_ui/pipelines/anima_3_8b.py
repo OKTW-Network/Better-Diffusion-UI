@@ -399,6 +399,7 @@ def load(spec: loading.LoadSpec) -> Anima38BRunner:
         lambda _: sds.pop(),
         spec.dtype,
         "Anima 3.8B Transformer",
+        component="dit",
     )
     denoiser_cache = cache.DenoiserCache(transformer, anima.CACHE_SEAM, "anima_3_8b")
     text_encoder_2 = loading.instantiate_and_load(
@@ -406,6 +407,7 @@ def load(spec: loading.LoadSpec) -> Anima38BRunner:
         adapt_qwen35_state_dict(loading.load_weights(spec.paths["text_encoder_2"])),
         spec.dtype,
         "Anima 3.8B Qwen3.5 Text Encoder",
+        component="te2",
     )
     pipe, hooks = anima.build_pipe(
         spec, module_paths, transformer, PromptSlot(transformer), {"text_encoder_2": text_encoder_2}

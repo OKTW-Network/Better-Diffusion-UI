@@ -172,6 +172,7 @@ def _load_vae(path: Path, vae_dtype: torch.dtype) -> AutoencoderKLFlux2:
         lambda m: adapt_flux2_vae_state_dict(sd, m.config),
         vae_dtype,  # upstream uses fp32, doubling decode VRAM; bf16 decodes fine
         "MOSS-Image FLUX.2 VAE",
+        component="vae",
     )
 
 
@@ -182,6 +183,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
         adapt_transformer_state_dict(loading.load_weights(spec.paths["diffusion_model"])),
         spec.dtype,
         "MOSS-Image Transformer",
+        component="dit",
     )
     denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "moss_image")
 
@@ -193,6 +195,7 @@ def load(spec: loading.LoadSpec) -> MOSSImageRunner:
         ),
         spec.dtype,
         "MOSS-Image Text Encoder",
+        component="te",
     )
 
     vae = _load_vae(spec.paths["vae"], spec.vae_dtype)

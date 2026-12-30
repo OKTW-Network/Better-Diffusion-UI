@@ -410,12 +410,14 @@ def load(spec: loading.LoadSpec) -> AnimaRunner:
         lambda _: sds.pop(0),
         spec.dtype,
         "Anima Transformer",
+        component="dit",
     )
     text_conditioner = loading.instantiate_and_load(
         AnimaTextConditioner,
         lambda _: sds.pop(),
         spec.dtype,
         "Anima Text Conditioner",
+        component="te",
     )
     denoiser_cache = cache.DenoiserCache(transformer, CACHE_SEAM, "anima")
     pipe, hooks = build_pipe(spec, module_paths, transformer, text_conditioner)
@@ -438,6 +440,7 @@ def build_pipe(
         adapt_qwen3_state_dict(loading.load_weights(spec.paths["text_encoder"])),
         spec.dtype,
         "Anima Qwen3 Text Encoder",
+        component="te1" if extra and "text_encoder_2" in extra else "te",
     )
 
     vae = loading.load_qwen_image_vae(spec.paths["vae"], spec.vae_dtype, "Anima VAE")

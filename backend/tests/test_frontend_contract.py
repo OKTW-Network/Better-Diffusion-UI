@@ -12,7 +12,7 @@ import torch
 from better_diffusion_ui import architectures, events
 from better_diffusion_ui.models import GenerateParams
 from better_diffusion_ui.pipelines import schedulers, sdxl
-from better_diffusion_ui.schemas import CacheOptions
+from better_diffusion_ui.schemas import CacheOptions, ComponentCode
 from better_diffusion_ui.settings import SystemSettings
 
 SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
@@ -112,3 +112,14 @@ def test_profile_fields_cover_all_settings():
     assert keys == expected, (
         f"PROFILE_GROUPS mismatch: missing={sorted(expected - keys)}, extra={sorted(keys - expected)}"
     )
+
+
+def test_component_codes_match_frontend():
+    source = (SRC / "i18n.ts").read_text(encoding="utf-8")
+    block = re.search(r"const COMPONENT_LABELS[^=]*= \{(.*?)\}", source, re.DOTALL).group(1)
+    frontend = set(re.findall(r"^\s*([a-z0-9_]+):", block, re.MULTILINE))
+    backend = set(get_args(ComponentCode))
+    assert frontend == backend
+    for arch_id, arch in architectures.ARCHITECTURES.items():
+        for slot in arch.slots:
+            assert architectures.slot_component(arch_id, slot.key) in backend

@@ -127,6 +127,7 @@ def _load_clip_l(raw_sd: dict[str, torch.Tensor], cfg: CLIPTextConfig, dtype: to
         lambda model: _adapt_clip_l_state_dict(raw_sd, set(model.state_dict().keys())),
         dtype,
         "SDXL CLIP-L",
+        component="te1",
     )
 
 
@@ -172,6 +173,7 @@ def _load_clip_g(
         lambda model: _adapt_clip_g_state_dict(raw_sd, model),
         dtype,
         "SDXL CLIP-G",
+        component="te2",
     )
 
 
@@ -186,7 +188,9 @@ def _load_unet(raw_sd: dict[str, torch.Tensor], dtype: torch.dtype) -> UNet2DCon
             }
         return convert_ldm_unet_checkpoint(sd, model.config)
 
-    return loading.instantiate_and_load(lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet")
+    return loading.instantiate_and_load(
+        lambda: UNet2DConditionModel(**_UNET_CONFIG), adapt, dtype, "SDXL UNet", component="unet"
+    )
 
 
 _TokenChunk = tuple[list[int], list[float]]

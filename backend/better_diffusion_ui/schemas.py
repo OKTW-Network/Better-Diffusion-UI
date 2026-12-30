@@ -20,6 +20,7 @@ Seed = Annotated[
 Stage = Literal["queued", "downloading", "loading", "encoding", "generating", "finishing"]
 STAGE_ORDER: tuple[Stage, ...] = ("queued", "downloading", "loading", "encoding", "generating", "finishing")
 Activity = Literal["compiling", "tuning"]
+ComponentCode = Literal["checkpoint", "unet", "dit", "te", "te1", "te2", "vae"]
 TimingKey = Literal["compile", "tunable_op", "offload"]
 
 

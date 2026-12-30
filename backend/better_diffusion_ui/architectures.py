@@ -7,6 +7,7 @@ from .schemas import (
     ArchitectureInfo,
     ArchitectureVariant,
     CacheOptions,
+    ComponentCode,
     ComponentSlot,
     DeepCacheCache,
     DefaultWeightSource,
@@ -676,6 +677,22 @@ GGUF_FOLDERS = {
     for slot in arch.slots
     if slot.key.startswith(("diffusion_model", "text_encoder"))
 } - {"sdxl/text_encoder", "sdxl/text_encoder_2"}
+
+
+def slot_component(arch_id: ArchitectureId, slot_key: str) -> ComponentCode:
+    """Compact component code for job status reporting."""
+    if slot_key == "checkpoint":
+        return "checkpoint"
+    if slot_key == "vae":
+        return "vae"
+    if slot_key == "diffusion_model":
+        return "unet" if arch_id == "sdxl_split" else "dit"
+    if slot_key == "text_encoder_2":
+        return "te2"
+    if slot_key == "text_encoder":
+        has_second = any(s.key == "text_encoder_2" for s in ARCHITECTURES[arch_id].slots)
+        return "te1" if has_second else "te"
+    raise KeyError(f"Unknown slot key: {slot_key}")
 
 
 def resolve_variant(arch: ArchitectureInfo, variant: str | None) -> ArchitectureVariant | None:

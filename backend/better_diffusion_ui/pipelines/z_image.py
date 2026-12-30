@@ -208,6 +208,7 @@ def load(spec: loading.LoadSpec) -> ZImageRunner:
         lambda _: adapt_transformer_state_dict(loading.load_weights(spec.paths["diffusion_model"])),
         spec.dtype,
         "Z-Image Transformer",
+        component="dit",
     )
     denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "z_image")
 
@@ -218,6 +219,7 @@ def load(spec: loading.LoadSpec) -> ZImageRunner:
         ),
         spec.dtype,
         "Z-Image Qwen3 Text Encoder",
+        component="te",
     )
 
     pipe = ZImagePipeline(

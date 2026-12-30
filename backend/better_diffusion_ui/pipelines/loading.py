@@ -71,7 +71,7 @@ class _LoadReport:
         on_progress: Callable[[float | None], None] | None,
         args: dict[str, str | int],
         cancelled: Callable[[], bool],
-        labels: dict[Path, str] | None = None,
+        components: dict[Path, str] | None = None,
         unhashed: dict[Path, Path] | None = None,
         on_hash: OnHash | None = None,
     ) -> None:
@@ -79,7 +79,7 @@ class _LoadReport:
         self.on_progress = on_progress or (lambda _: None)
         self.args = args
         self.cancelled = cancelled
-        self.labels = dict(labels) if labels else {}
+        self.components = dict(components) if components else {}
         self.unhashed = unhashed or {}
         self.on_hash = on_hash or (lambda *_: None)
         self.hasher: _FileHash | None = None
@@ -106,7 +106,7 @@ def report_load(
     on_status: schemas.OnStatus,
     on_progress: Callable[[float | None], None] | None,
     cancelled: Callable[[], bool],
-    labels: dict[Path, str] | None = None,
+    components: dict[Path, str] | None = None,
     unhashed: dict[Path, Path] | None = None,
     on_hash: OnHash | None = None,
     **args: str | int,
@@ -115,7 +115,7 @@ def report_load(
 
     `unhashed` maps each weight file to hash while it loads to the model `on_hash` gets with the result.
     """
-    report = _LoadReport(paths, on_status, on_progress, args, cancelled, labels, unhashed, on_hash)
+    report = _LoadReport(paths, on_status, on_progress, args, cancelled, components, unhashed, on_hash)
     token = _load_report.set(report)
     try:
         yield
@@ -314,8 +314,8 @@ def load_weights(path: Path) -> dict[str, Any]:
     check_cancelled()
     if report:
         args = report.args
-        if (label := report.labels.get(path)) is not None:
-            args = {**args, "name": label}
+        if (component := report.components.get(path)) is not None:
+            args = {**args, "component": component}
         report.on_status("loading_model", **args)
     with hashing(path, progress=True):
         return _load_gguf(path) if path.suffix.lower() == ".gguf" else _load_safetensors(path)
@@ -416,6 +416,7 @@ def load_autoencoder_kl(
         lambda m: raw_sd if is_diffusers else convert_ldm_vae_checkpoint(raw_sd, m.config),
         dtype,
         label,
+        component="vae",
     )
 
 
@@ -445,7 +446,9 @@ def load_qwen_image_vae(path: Path, dtype: torch.dtype, label: str) -> Autoencod
     """Load a Qwen-Image VAE; RGBA variants (4 image channels) decode into RGBA images."""
     sd = adapt_qwen_image_vae_state_dict(load_weights(path))
     channels = vae_image_channels(sd)["out_channels"]
-    return instantiate_and_load(lambda: AutoencoderKLQwenImage(input_channels=channels), sd, dtype, label)
+    return instantiate_and_load(
+        lambda: AutoencoderKLQwenImage(input_channels=channels), sd, dtype, label, component="vae"
+    )
 
 
 def load_qwen_tokenizer(path: Path) -> Qwen2Tokenizer:
@@ -458,6 +461,8 @@ def instantiate_and_load(
     state_dict: dict[str, torch.Tensor] | Callable[[Any], dict[str, torch.Tensor]],
     dtype: torch.dtype,
     label: str,
+    *,
+    component: schemas.ComponentCode | None = None,
 ) -> Any:
     """Instantiate a model on the meta device, load/verify its weights, and cast to dtype."""
     check_cancelled()
@@ -498,6 +503,6 @@ def instantiate_and_load(
         if tensor.is_floating_point() and tensor.dtype != target:
             if not converting:
                 converting = True
-                report_phase("converting_weights", name=label)
+                report_phase("converting_weights", **({"component": component} if component else {}))
             tensor.data = tensor.data.to(target)
     return model

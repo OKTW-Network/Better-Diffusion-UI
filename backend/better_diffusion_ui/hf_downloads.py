@@ -264,10 +264,11 @@ def ensure_components(
     try:
         for idx, slot in enumerate(missing_slots, start=1):
             filename = models.validate_component_relpath(components[slot.key])
+            component = architectures.slot_component(architecture, slot.key)
             count_args = {"index": idx, "count": total_missing} if total_missing > 1 else {}
             last_report = 0.0
             if on_status:
-                on_status("downloading", name=slot.label, **count_args)
+                on_status("downloading", component=component, **count_args)
             if on_progress:
                 on_progress(0.0)
 
@@ -275,7 +276,7 @@ def ensure_components(
                 done: int,
                 total: int,
                 *,
-                _label: str = slot.label,
+                _component: schemas.ComponentCode = component,
                 _count_args: dict[str, int] = count_args,
             ) -> None:
                 nonlocal last_report
@@ -289,7 +290,7 @@ def ensure_components(
                     if on_progress:
                         on_progress(min(1.0, max(0.0, done / total)) if total > 0 else None)
                     if on_status:
-                        on_status("downloading", name=_label, done=done, total=total, **_count_args)
+                        on_status("downloading", component=_component, done=done, total=total, **_count_args)
 
             download_default_weight(architecture, slot.key, filename=filename, on_progress=report, cancelled=cancelled)
     finally:

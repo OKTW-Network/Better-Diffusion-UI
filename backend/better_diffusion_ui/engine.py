@@ -260,13 +260,17 @@ def _load(p: GenerateParams, r: schemas.JobReporter, s: settings.SystemSettings)
         raise InterruptedError("cancelled")
 
     compile_mode = "quant_matmul" if quant_matmul else "compile" if compile_ else "off"
-    slot_labels = {paths[slot.key]: slot.label for slot in arch.slots if slot.key in paths}
+    slot_components = {
+        paths[slot.key]: architectures.slot_component(p.architecture, slot.key)
+        for slot in arch.slots
+        if slot.key in paths
+    }
     with pipelines.loading.report_load(
         paths.values(),
         r.status,
         r.progress,
         cancelled=r.cancelled,
-        labels=slot_labels,
+        components=slot_components,
         unhashed=library.unhashed(p),
         on_hash=r.model_hash,
         name=arch.label,

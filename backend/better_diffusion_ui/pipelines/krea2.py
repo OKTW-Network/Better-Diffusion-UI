@@ -264,7 +264,11 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
     sds = [loading.load_weights(spec.paths["diffusion_model"])]  # popped, so instantiate_and_load can free the tensors
     module_paths = [loading.strip_any_prefix(k, _CHECKPOINT_PREFIXES).removesuffix(".weight") for k in sds[0]]
     transformer = loading.instantiate_and_load(
-        Krea2Transformer2DModel, lambda _: adapt_transformer_state_dict(sds.pop()), spec.dtype, "Krea 2 Transformer"
+        Krea2Transformer2DModel,
+        lambda _: adapt_transformer_state_dict(sds.pop()),
+        spec.dtype,
+        "Krea 2 Transformer",
+        component="dit",
     )
     denoiser_cache = cache.DenoiserCache(transformer, _SEAM, "krea2")
 
@@ -276,6 +280,7 @@ def load(spec: loading.LoadSpec) -> Krea2Runner:
         ),
         spec.dtype,
         "Krea 2 Qwen3-VL Text Encoder",
+        component="te",
     )
 
     vae = loading.load_qwen_image_vae(spec.paths["vae"], spec.vae_dtype, "Krea 2 VAE")

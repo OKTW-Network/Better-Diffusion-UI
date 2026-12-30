@@ -151,7 +151,7 @@ export function useGenerationJob({
         }
         const act = activityCompact(j)
         if (act) parts.push(act)
-        return { ...base, text: `${j.step} / ${total}`, detail: parts.length > 0 ? parts.join(' · ') : null }
+        return { ...base, text: `${j.step}/${total}`, detail: parts.length > 0 ? parts.join(' · ') : null }
       }
       const primary = activityText(j) ?? phaseText(j)
       return { ...base, text: primary ? primary[0] : t('statusPreparing'), detail: primary ? primary[1] : null }
