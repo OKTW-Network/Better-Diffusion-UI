@@ -1,0 +1,253 @@
+---
+import { ArrowRight, Download } from 'lucide-react';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import DownloadTabs from '../components/DownloadTabs';
+import ThemeScreenshot from '../components/ThemeScreenshot.astro';
+import { SITE_STRINGS, localeHref, type Locale } from '../lib/i18n';
+import { LATEST_RELEASE_TAG, LATEST_RELEASE_URL, REPO_URL } from '../lib/siteData';
+import workspaceLight from '../assets/screenshots/home-workspace-light.png';
+import workspaceDark from '../assets/screenshots/home-workspace-dark.png';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const zh = locale === 'zh-tw';
+const strings = SITE_STRINGS[locale];
+
+const highlights = zh
+  ? [
+      { n: '01', title: '免安裝獨立環境', body: '首次啟動自動在單一資料夾內透過 uv 建立 Python 與對應顯示卡的 PyTorch，不影響系統環境。' },
+      { n: '02', title: '三大 GPU 廠商支援', body: '跨 Windows、Linux、WSL2 自動偵測 NVIDIA、AMD、Intel 顯示卡；支援 ARM64（NVIDIA）。' },
+      { n: '03', title: '多架構與 Civitai', body: '內建 SDXL、Anima / 3.8B、MOSS-Image、Krea 2、Z-Image，搭配模型管理與 Civitai 一鍵下載。' },
+      { n: '04', title: '低顯存 Offload', body: '4 段 CPU Offload（含 256 MiB pinned 串流預取）與即時 VRAM/RAM 預估，小顯卡也能跑大模型。' },
+      { n: '05', title: '8 種快取與量化加速', body: '支援 SeaCache、SpecKCast、TeaCache 校準，以及 torch.compile、FP8/INT8 與 GGUF 權重。' },
+      { n: '06', title: '桌面與手機都順手', body: '區網手機掃描 QR Code 即可操作與預覽；PNG 內嵌完整參數，歷史紀錄一鍵還原。' },
+    ]
+  : [
+      { n: '01', title: 'Self-contained & portable', body: 'First launch sets up Python and vendor-matched PyTorch inside one folder via bundled uv—no system clutter.' },
+      { n: '02', title: 'NVIDIA, AMD & Intel', body: 'Auto-detects hardware across Windows, Linux, WSL2, and Linux ARM64 (NVIDIA only).' },
+      { n: '03', title: '6 architectures & Civitai', body: 'Supports SDXL, Anima / 3.8B, MOSS-Image, Krea 2, and Z-Image with a built-in Models manager and Civitai search.' },
+      { n: '04', title: 'Memory-friendly Offload', body: 'Four CPU offload modes (including 256 MiB pinned streaming prefetch) plus live sidebar VRAM/RAM estimates.' },
+      { n: '05', title: '8 cache methods & quants', body: 'SeaCache, SpecKCast, calibrated TeaCache, torch.compile, FP8/INT8 fused kernels, and GGUF weights.' },
+      { n: '06', title: 'Desktop & mobile ready', body: 'Scan a QR code to control and preview from a phone on your LAN. PNGs embed full params for one-click restore.' },
+    ];
+
+const gpuRows = zh
+  ? [
+      { vendor: 'NVIDIA', hw: 'GTX 16 / RTX 20 以上（算力 ≥ 7.5）', req: '驅動 ≥ 580（建議 595+）· torch 2.15.0+cu132', note: 'GTX 16 / RTX 20 位於 Triton 3.3+ 官方支援範圍外，compile 可能失敗。' },
+      { vendor: 'AMD', hw: 'RX 7000 / 9000、RDNA 3 / 3.5 APU', req: 'torch 2.15.0+rocm10.2.0', note: 'Windows 建議安裝 VS Build Tools（C++ 桌面開發），WSL2 透過 clinfo.exe 偵測。' },
+      { vendor: 'Intel', hw: 'Arc A / B 獨顯、Core Ultra 內顯', req: 'torch 2.14.1+xpu（釘選版本）', note: '避免 2.15.0+xpu 在 Arc Alchemist 觸發裝置遺失錯誤；WSL2 需手動執行 ./setup.sh --gpu intel。' },
+    ]
+  : [
+      { vendor: 'NVIDIA', hw: 'GTX 16 / RTX 20 series and newer (CC ≥ 7.5)', req: 'Driver ≥ 580 (595+ rec.) · torch 2.15.0+cu132', note: 'GTX 16 / RTX 20 sit outside official Triton 3.3+ support; torch.compile may fail.' },
+      { vendor: 'AMD', hw: 'RX 7000 / 9000 & RDNA 3 / 3.5 APUs', req: 'torch 2.15.0+rocm10.2.0', note: 'VS Build Tools (C++) recommended on Windows; WSL2 detects arch via clinfo.exe.' },
+      { vendor: 'Intel', hw: 'Arc A / B discrete & Core Ultra integrated', req: 'torch 2.14.1+xpu (pinned)', note: 'Pinned to avoid 2.15.0+xpu device-lost crash on Arc Alchemist; WSL2 needs ./setup.sh --gpu intel.' },
+    ];
+---
+
+<BaseLayout
+  locale={locale}
+  title={zh ? 'Better Diffusion UI — 在本機執行 AI 圖片生成模型' : 'Better Diffusion UI — Local AI Image Generation'}
+  description={
+    zh
+      ? '免安裝可攜式 AI 圖片生成網頁介面，跨 NVIDIA / AMD / Intel GPU，支援 SDXL、Anima、MOSS-Image、Krea 2 與 Z-Image。'
+      : 'Portable web UI for running diffusion models locally on NVIDIA, AMD, and Intel GPUs, desktop or mobile.'
+  }
+  fullTitle
+>
+  <!-- Exhibition Hero (tuned for sparse imagery: 1 strong real UI screenshot + typography + whitespace) -->
+  <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-14 sm:pt-20 pb-12">
+    <div class="max-w-[52rem]">
+      <h1 class="text-[clamp(2.5rem,6vw,4.7rem)] font-semibold tracking-[-0.04em] leading-[1.02] text-[var(--ink)]">
+        {zh ? (
+          <>
+            在本機生成圖片，<br />
+            桌面與手機都順手。
+          </>
+        ) : (
+          <>
+            Run diffusion locally.<br />
+            Own every step.
+          </>
+        )}
+      </h1>
+      <p class="mt-6 max-w-[45rem] text-[1.12rem] sm:text-[1.24rem] leading-[1.6] text-[var(--ink-muted)]">
+        {zh
+          ? '免除繁瑣 Python 環境設定。解壓即啟動，自動偵測 NVIDIA / AMD / Intel 顯示卡，內建多段 CPU Offload、8 種快取加速與 6 大現代架構支援。'
+          : 'A self-contained portable web UI for local image generation. Auto-detects NVIDIA, AMD, and Intel GPUs with streaming offload, 8 cache methods, and 6 model architectures.'}
+      </p>
+
+      <div class="mt-9 flex flex-wrap items-center gap-4">
+        <a
+          href="#download"
+          class="inline-flex items-center gap-2 rounded-sm bg-[var(--ink)] px-5 py-3 text-sm font-medium text-[var(--bg)] hover:opacity-90 transition-opacity"
+        >
+          <Download className="size-4" />
+          <span>{zh ? `下載 ${LATEST_RELEASE_TAG}` : `Download ${LATEST_RELEASE_TAG}`}</span>
+        </a>
+        <a
+          href={localeHref(locale, 'guide')}
+          class="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink)] underline decoration-[var(--accent)] decoration-1.5 underline-offset-4 hover:text-[var(--accent)] transition-colors"
+        >
+          <span>{zh ? '閱讀使用指南' : 'Read the usage guide'}</span>
+          <ArrowRight className="size-4" />
+        </a>
+        <a
+          href={LATEST_RELEASE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-mono text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] transition-colors"
+        >
+          {LATEST_RELEASE_TAG} · Apache-2.0
+        </a>
+      </div>
+    </div>
+
+    <!-- Single focal UI screenshot automatically matching light / dark mode -->
+    <div class="mt-14 sm:mt-16">
+      <ThemeScreenshot
+        light={workspaceLight}
+        dark={workspaceDark}
+        alt={zh ? 'Better Diffusion UI 主工作區介面截圖' : 'Better Diffusion UI workspace screenshot'}
+        caption={
+          zh
+            ? `Better Diffusion UI ${LATEST_RELEASE_TAG} 實機介面（隨系統或右上角切換淺色／深色模式自動對應截圖，點擊可放大檢視）`
+            : `Better Diffusion UI ${LATEST_RELEASE_TAG} interface — switches automatically with light/dark theme. Click to enlarge.`
+        }
+        priority
+      />
+    </div>
+  </section>
+
+  <!-- Primary focus: Download & Install -->
+  <section id="download" class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-16 border-t border-[var(--rule)] scroll-mt-20">
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+      <div>
+        <p class="font-mono text-xs uppercase tracking-[0.12em] text-[var(--accent)] mb-2">
+          {zh ? '快速開始' : 'Getting started'}
+        </p>
+        <h2 class="text-[clamp(1.75rem,3vw,2.5rem)] font-semibold tracking-[-0.03em] leading-[1.1] text-[var(--ink)]">
+          {zh ? '下載與安裝' : 'Download & Install'}
+        </h2>
+      </div>
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-sm text-[var(--ink-muted)] hover:text-[var(--ink)] underline decoration-[var(--rule-strong)] underline-offset-4"
+      >
+        {zh ? '查看 GitHub 原始碼' : 'View source on GitHub'}
+      </a>
+    </div>
+
+    <DownloadTabs client:visible locale={locale} />
+
+    <!-- GPU compatibility summary -->
+    <div class="mt-14 pt-10 border-t border-[var(--rule)]">
+      <h3 class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)] mb-5">
+        {zh ? '硬體與驅動需求' : 'Supported GPUs & drivers'}
+      </h3>
+      <div class="overflow-x-auto border-t border-b border-[var(--rule-strong)]">
+        <table class="w-full min-w-[600px] border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-[var(--rule)] text-left font-mono text-[0.7rem] uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              <th class="py-3 pr-5">{zh ? '廠商' : 'Vendor'}</th>
+              <th class="py-3 pr-5">{zh ? '支援型號' : 'Hardware'}</th>
+              <th class="py-3 pr-5">{zh ? '驅動 / PyTorch' : 'Driver / PyTorch'}</th>
+              <th class="py-3">{zh ? '備註' : 'Notes'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {gpuRows.map((g) => (
+              <tr class="border-b border-[var(--rule)] last:border-0 align-top">
+                <td class="py-3.5 pr-5 font-semibold text-[var(--ink)] whitespace-nowrap">{g.vendor}</td>
+                <td class="py-3.5 pr-5 text-[var(--ink-secondary)]">{g.hw}</td>
+                <td class="py-3.5 pr-5 font-mono text-xs text-[var(--ink)] whitespace-nowrap">{g.req}</td>
+                <td class="py-3.5 text-xs leading-relaxed text-[var(--ink-muted)]">{g.note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Concise features & highlights (hairline typographic columns, no icon-stuffed bento boxes) -->
+  <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-16 border-t border-[var(--rule)]">
+    <h2 class="text-[clamp(1.6rem,2.8vw,2.2rem)] font-semibold tracking-[-0.03em] text-[var(--ink)] mb-10">
+      {zh ? '特色重點' : 'Highlights'}
+    </h2>
+    <div class="grid gap-x-10 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+      {highlights.map((item) => (
+        <div class="border-t border-[var(--rule-strong)] pt-4">
+          <span class="font-mono text-xs text-[var(--ink-muted)] tabular-nums">{item.n}</span>
+          <h3 class="mt-2 text-lg font-semibold tracking-[-0.02em] text-[var(--ink)]">
+            {item.title}
+          </h3>
+          <p class="mt-2 text-sm leading-relaxed text-[var(--ink-secondary)]">
+            {item.body}
+          </p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- Directory index to deep-dive pages -->
+  <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-8 border-t border-[var(--rule)]">
+    <div class="grid gap-12 lg:grid-cols-2">
+      <div>
+        <p class="font-mono text-xs uppercase tracking-[0.12em] text-[var(--ink-muted)] mb-4">
+          {strings.nav.features}
+        </p>
+        <ul class="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+          {strings.featuresMenu.map((item) => (
+            <li>
+              <a
+                href={localeHref(locale, item.href)}
+                class="group flex items-center justify-between gap-4 py-4 hover:bg-[var(--bg-elevated)] transition-colors px-1 -mx-1"
+              >
+                <div>
+                  <div class="text-base font-medium text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+                    {item.label}
+                  </div>
+                  {item.hint && (
+                    <div class="mt-0.5 text-xs text-[var(--ink-muted)]">{item.hint}</div>
+                  )}
+                </div>
+                <ArrowRight className="size-4 shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1 group-hover:text-[var(--accent)]" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div>
+        <p class="font-mono text-xs uppercase tracking-[0.12em] text-[var(--ink-muted)] mb-4">
+          {strings.nav.models}
+        </p>
+        <ul class="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+          {strings.modelsMenu.map((item) => (
+            <li>
+              <a
+                href={localeHref(locale, item.href)}
+                class="group flex items-center justify-between gap-4 py-4 hover:bg-[var(--bg-elevated)] transition-colors px-1 -mx-1"
+              >
+                <div>
+                  <div class="text-base font-medium text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+                    {item.label}
+                  </div>
+                  {item.hint && (
+                    <div class="mt-0.5 text-xs text-[var(--ink-muted)]">{item.hint}</div>
+                  )}
+                </div>
+                <ArrowRight className="size-4 shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1 group-hover:text-[var(--accent)]" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

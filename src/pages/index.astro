@@ -1,0 +1,39 @@
+---
+import { BASE_URL } from '../lib/i18n';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Better Diffusion UI</title>
+    <meta name="description" content="Local AI image generation UI for Windows, Linux, and mobile." />
+    <link rel="icon" type="image/svg+xml" href={`${BASE_URL}favicon.svg`} />
+    <noscript>
+      <meta http-equiv="refresh" content={`0; url=${BASE_URL}en/`} />
+    </noscript>
+    <script is:inline define:vars={{ base: BASE_URL }}>
+      (() => {
+        try {
+          const langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+          const isZh = langs.some((l) => String(l).toLowerCase().startsWith('zh'));
+          const target = `${base}${isZh ? 'zh-tw' : 'en'}/`;
+          window.location.replace(target);
+        } catch {
+          window.location.replace(`${base}en/`);
+        }
+      })();
+    </script>
+  </head>
+  <body style="margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;background:#121211;color:#f3f2ee;">
+    <main style="text-align:center;padding:2rem;">
+      <p style="font-size:1.1rem;font-weight:600;letter-spacing:-0.02em;margin:0 0 1rem;">Better Diffusion UI</p>
+      <p style="font-size:0.9rem;color:#9c9a93;margin:0 0 1.25rem;">Redirecting to your language…</p>
+      <div style="display:flex;gap:1rem;justify-content:center;font-size:0.9rem;">
+        <a href={`${BASE_URL}en/`} style="color:#f3f2ee;text-decoration:underline;text-decoration-color:#e59a28;text-underline-offset:4px;">English</a>
+        <a href={`${BASE_URL}zh-tw/`} style="color:#f3f2ee;text-decoration:underline;text-decoration-color:#e59a28;text-underline-offset:4px;">繁體中文</a>
+      </div>
+    </main>
+  </body>
+</html>

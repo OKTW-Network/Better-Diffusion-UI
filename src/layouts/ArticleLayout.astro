@@ -1,0 +1,142 @@
+---
+import type { MarkdownHeading } from 'astro';
+import { ArrowLeft, ArrowRight, ChevronDown } from 'lucide-react';
+import BaseLayout from './BaseLayout.astro';
+import { SITE_STRINGS, type Locale } from '../lib/i18n';
+
+interface SpecItem {
+  label: string;
+  value: string;
+}
+
+interface LinkTarget {
+  label: string;
+  fullHref: string;
+}
+
+interface Props {
+  locale: Locale;
+  title: string;
+  description: string;
+  kicker?: string;
+  summary?: string;
+  specs?: SpecItem[];
+  headings?: MarkdownHeading[];
+  prev?: LinkTarget | null;
+  next?: LinkTarget | null;
+}
+
+const { locale, title, description, kicker, summary, specs, headings = [], prev, next } = Astro.props;
+const strings = SITE_STRINGS[locale];
+const tocItems = headings.filter((h) => h.depth === 2);
+---
+
+<BaseLayout locale={locale} title={title} description={description}>
+  <article class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-12 sm:pt-16 pb-8">
+    <!-- Exhibition-style editorial header (no docs wiki sidebar) -->
+    <header class="max-w-[54rem]">
+      {kicker && (
+        <p class="font-mono text-xs uppercase tracking-[0.12em] text-[var(--accent)] mb-4">
+          {kicker}
+        </p>
+      )}
+      <h1 class="text-[clamp(2.1rem,4.6vw,3.6rem)] font-semibold tracking-[-0.035em] leading-[1.06] text-[var(--ink)]">
+        {title}
+      </h1>
+      <p class="mt-5 text-[1.12rem] sm:text-[1.2rem] leading-[1.6] text-[var(--ink-muted)] max-w-[46rem]">
+        {summary ?? description}
+      </p>
+    </header>
+
+    <!-- Horizontal hairline quick specs band -->
+    {specs && specs.length > 0 && (
+      <dl class="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-5 border-y border-[var(--rule)] py-5">
+        {specs.map((item) => (
+          <div>
+            <dt class="font-mono text-[0.7rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+              {item.label}
+            </dt>
+            <dd class="mt-1 text-sm font-medium text-[var(--ink)] tabular-nums">
+              {item.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    )}
+
+    {(!specs || specs.length === 0) && (
+      <div class="mt-10 border-t border-[var(--rule)]" />
+    )}
+
+    <!-- Compact collapsible On-This-Page index (keeps editorial reading flow uncluttered) -->
+    {tocItems.length > 1 && (
+      <details class="mt-7 border-b border-[var(--rule)] pb-5 max-w-[52rem] mx-auto group">
+        <summary class="flex cursor-pointer items-center justify-between gap-2 text-xs font-mono uppercase tracking-[0.09em] text-[var(--ink-muted)] hover:text-[var(--ink)]">
+          <span>{strings.article.onThisPage} ({tocItems.length})</span>
+          <ChevronDown className="size-3.5 transition-transform duration-150 group-open:rotate-180" />
+        </summary>
+        <ol class="mt-4 grid sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
+          {tocItems.map((h, i) => (
+            <li>
+              <a
+                href={`#${h.slug}`}
+                class="flex items-baseline gap-2.5 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors"
+              >
+                <span class="font-mono text-xs text-[var(--ink-muted)] tabular-nums">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <span>{h.text}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </details>
+    )}
+
+    <!-- Reading column with controlled wide breakouts -->
+    <div class="mx-auto mt-12 max-w-[52rem] article-prose">
+      <slot />
+    </div>
+
+    <!-- Bottom editorial pagination -->
+    {(prev || next) && (
+      <nav
+        aria-label="Article navigation"
+        class="mx-auto mt-20 max-w-[52rem] grid sm:grid-cols-2 gap-6 border-t border-[var(--rule)] pt-8"
+      >
+        <div>
+          {prev && (
+            <a
+              href={prev.fullHref}
+              class="group inline-flex flex-col gap-1 text-left"
+            >
+              <span class="inline-flex items-center gap-1.5 font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                <ArrowLeft className="size-3.5 transition-transform group-hover:-translate-x-0.5" />
+                {strings.article.previous}
+              </span>
+              <span class="text-base font-medium text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+                {prev.label}
+              </span>
+            </a>
+          )}
+        </div>
+        <div class="sm:text-right">
+          {next && (
+            <a
+              href={next.fullHref}
+              class="group inline-flex flex-col sm:items-end gap-1"
+            >
+              <span class="inline-flex items-center gap-1.5 font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                {strings.article.next}
+                <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+              </span>
+              <span class="text-base font-medium text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+                {next.label}
+              </span>
+            </a>
+          )}
+        </div>
+      </nav>
+    )}
+  </article>
+</BaseLayout>

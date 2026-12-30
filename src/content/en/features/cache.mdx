@@ -1,0 +1,106 @@
+---
+title: Cache & Calibration
+description: Deep dive into all 8 step-skipping cache methods in Better Diffusion UI (SeaCache, EasyCache, SpecKCast, TeaCache, Spectrum, HiCache, TaylorSeer, DeepCache) plus per-model calibration.
+kicker: Features · 03
+summary: Speed up denoising by reusing or forecasting smooth intermediate features across adjacent steps—with an interactive timeline simulator and calibration guide.
+order: 3
+specs:
+  - label: Methods
+    value: 8 (7 universal + DeepCache)
+  - label: Default
+    value: SeaCache
+  - label: Calibratable
+    value: TeaCache / SpecKCast
+  - label: Calibration run
+    value: 6 images (steps ≥ 8)
+---
+
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+import CacheArchDiagram from '../../../components/diagrams/CacheArchDiagram.astro';
+import CacheSimulator from '../../../components/interactive/CacheSimulator';
+import cacheLight from '../../../assets/screenshots/cache-section-light.png';
+import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
+
+## Two caching architectures
+
+During mid-trajectory denoising steps, transformer features often evolve smoothly enough to skip full computation. Better Diffusion UI implements two distinct mechanisms:
+
+<CacheArchDiagram locale="en" />
+
+Every method shares two guardrails:
+- **`warmup`** (default `6`; `3` on Turbo variants; `10` on MOSS-Image and Z-Image Base): Leading steps that always execute in full to lock in composition.
+- **`tail`** (default `1`): Final steps that always execute in full to restore crisp high-frequency detail.
+
+## Interactive step-skipping simulator
+
+Pick a method and model preset to inspect how `Warmup`, full recomputes, skipped steps, and `Tail` are scheduled, then press **Play**:
+
+<CacheSimulator client:visible locale="en" />
+
+<SampleSlot
+  id="cache-comparison"
+  caption="Suggested render: same seed comparing Cache Off, SeaCache default, and SpecKCast speed/quality."
+  meta="SDXL / Anima · 1024×1024 · ODE sampler"
+  prompt="architectural sunlit concrete gallery hall, sharp geometry"
+  aspect="16/9"
+/>
+
+## All 8 cache methods compared
+
+| Method | Mode | Gate | Basis | Kept state | Key params (default / range) |
+| --- | --- | --- | --- | --- | --- |
+| **SeaCache** (default) | Feature | Adaptive | arXiv 2602.18993; Wiener-filtered 2D DCT-II latent L1 change (`1/f^beta`) | `order + 1` | `threshold` (0–2), `beta` (2, 0–4), `order` (0, 0–1) |
+| **EasyCache** | Feature | Adaptive | H-EmbodVis/EasyCache; accumulated `scale × mean(\|Δx\|)` from last 2 full runs | `1` | `threshold` (0–1) |
+| **SpecKCast** | **Output** | Adaptive | arXiv 2610.26837; **zero denoiser calls** on skips using 7-band DCT Kalman forecast | Kalman state | `threshold` (0–2), `max_skip` (10, 1–20), `tau` (0.1), `temperature` (2), `risk_decay` (0.6) |
+| **TeaCache** | Feature | Adaptive | arXiv 2411.19108; calibrated degree-4 polynomial of timestep-embedding delta | `1` | `threshold` (0–2) |
+| **Spectrum** | Feature | Growing | hanjq17/Spectrum; interval grows from `window` by `flex`, blending ridge spectral & Taylor | `degree + 4` | `window` (2), `flex` (0.75), `degree` (4), `ridge` (0.1), `blend` (0.5) |
+| **HiCache** | Feature | Fixed | arXiv 2508.16984; Hermite polynomial expansion over cached residuals | `order + 1` | `interval` (3, 2–10), `order` (2, 1–3), `sigma` (0.5) |
+| **TaylorSeer** | Feature | Fixed | arXiv 2503.06923; finite-difference Taylor extrapolation | `order + 1` | `interval` (3, 2–10), `order` (1, 1–3) |
+| **DeepCache** | Feature | Fixed | horseee/DeepCache; **SDXL / Split only**, shallow UNet branch reuse | `1` (2 if `branch=2`) | `interval` (3, 2–10), `branch` (0, 0–2) |
+
+<Callout type="note" title="Why SeaCache is the default">
+  Because SeaCache monitors frequency-weighted changes directly in the latents rather than checkpoint-specific timestep polynomials, it holds a steady cadence across community finetunes and merges.
+</Callout>
+
+## Per-architecture & variant defaults
+
+Unspecified parameters use the schema defaults listed above (`tail = 1`).
+
+| Architecture / Variant | `warmup` | `seacache` | `easycache` | `speckcast` | `teacache` | Extra |
+| --- | --- | --- | --- | --- | --- | --- |
+| SDXL / SDXL (Split) | `6` | `0.12` | `0.12` | `0.15` | `0.10` | `DeepCache` |
+| Anima (Standard) | `6` | `0.20` | `0.08` | `0.12` | `0.10` | — |
+| Anima (Turbo) | `3` | `0.30` | `0.15` | `0.50` | `0.10` | — |
+| Anima 3.8B | `6` | `0.30` | `0.30` | `0.60` | `0.40` | — |
+| MOSS-Image | `10` | `0.12` | `0.12` | `0.12` | `0.15` | — |
+| Krea 2 (Raw) | `6` | `0.20` | `0.12` | `0.15` | `0.15` | — |
+| Krea 2 (Turbo) | `3` | `0.30` | `0.12` | `0.50` | `0.15` | — |
+| Z-Image (Base) | `10` | `0.20` | `0.25` | `0.15` | `0.15` | — |
+| Z-Image (Turbo) | `3` | `0.30` | `0.30` | `0.50` | `0.35` | — |
+
+## Calibrating TeaCache & SpecKCast
+
+Built-in calibrations ship for every base architecture (including SDXL v-prediction). For finetunes that behave noticeably differently, run a one-time calibration:
+
+1. Turn on **Cache** and select **TeaCache** or **SpecKCast**.
+2. Set **Steps ≥ 8** (`MIN_CALIBRATION_STEPS = 8`) and ensure the resolution is large enough to populate all 7 DCT bands.
+3. Expand **Calibration** and click **Calibrate**.
+4. Better Diffusion UI generates **6 test images** with `Euler` (temporarily ignoring LoRAs, negative prompt, and cache), fitting TeaCache's degree-4 polynomial and SpecKCast's 7-band power/drift parameters.
+5. Coefficients are saved in the model's `<stem>.bdui.json` sidecar under `calibration`. Click **Use built-in** anytime to reset.
+
+## Practical notes & warnings
+
+<ThemeScreenshot
+  light={cacheLight}
+  dark={cacheDark}
+  alt="Amber warning when Cache is enabled with an SDE sampler"
+  caption="Enabling Cache alongside stochastic SDE samplers like Euler a triggers an inline recommendation to switch to an ODE sampler."
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
+
+- **SDE warning**: Random noise injected on every step weakens prediction accuracy. Pair caching with `Euler`, `DPM++ 2M`, or `RES Multistep` for reliable results.
+- **`SpecKCast` target switching**: Automatically forecasts clean `x₀` when using `v_prediction` or stochastic samplers.
+- **Compiler reset**: Changing `DeepCache`'s `branch` or toggling between `SpecKCast` and a feature cache calls `torch.compiler.reset()`, so the next compiled run may re-warm briefly.
+- **Pre-decode cleanup**: Cached feature tensors are freed before VAE decoding to minimize peak decode VRAM.

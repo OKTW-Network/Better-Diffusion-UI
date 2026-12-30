@@ -1,0 +1,103 @@
+---
+title: Offload 原理及設定
+description: 深入解析 Better Diffusion UI 的 4 種 CPU Offload 模式、256 MiB Pinned 串流預取機制、VRAM 預估器與跨 GPU 廠商調校細節。
+kicker: Features · 01
+summary: 為什麼 8 GB 顯卡也能執行 30 GB 等級的現代擴散模型？了解 Off、Model、Streaming 與 Sequential 四種卸載策略的原理與取捨。
+order: 1
+specs:
+  - label: 預設模式
+    value: Model CPU Offload
+  - label: 串流區塊對齊
+    value: 256 MiB pinned chunks
+  - label: 預取上限
+    value: 2–3 blocks in VRAM
+  - label: 設定位置
+    value: System → Memory
+---
+
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
+import Callout from '../../../components/Callout.astro';
+import OffloadFlowDiagram from '../../../components/diagrams/OffloadFlowDiagram.astro';
+import OffloadExplorer from '../../../components/interactive/OffloadExplorer';
+import systemLight from '../../../assets/screenshots/system-offload-light.png';
+import systemDark from '../../../assets/screenshots/system-offload-dark.png';
+
+## 為什麼需要 CPU Offload
+
+生成一張圖片的完整流程並不是把所有權重同時運算：它會依序經過 **Text Encoder（文字編碼）→ Diffusion Model / DiT（多步去噪）→ VAE（影像解碼）**。除了模型權重本身，VRAM 還必須容納：
+
+- **啟用值（Activations）**：隨解析度與 Batch Size 成長，若啟用 SLG 第 3 分支也會增加峰值。
+- **解量化暫存空間**：未啟用 `quant_matmul` 的量化模型與 GGUF 權重，在前向傳遞時會暫時還原權重矩陣。
+- **Cache 歷史特徵**：Feature Cache 會額外保留 `1` 到 `order + 1` 份特徵張量直到進入 VAE 解碼前才釋放。
+
+透過將「目前沒有在運算」的模組或區塊暫時移回系統 RAM，就能大幅壓低 VRAM 需求。
+
+<OffloadFlowDiagram locale="zh-tw" />
+
+## 互動式 VRAM / RAM 預算對比
+
+切換不同模式並選擇你顯示卡的 VRAM 容量，即時查看各架構在 `1024×1024` 單張生成下的建議範圍：
+
+<OffloadExplorer client:visible locale="zh-tw" />
+
+## 四種模式運作原理
+
+### 1. Off（完全使用 GPU）
+
+透過 `pipe.to(device)` 將整個 pipeline 常駐在 VRAM，**完全沒有搬運開銷**。
+
+- 若顯存充裕，這一定是最快的模式。
+- 這是 SDXL **唯一**會啟用 cross-attention K/V 預先計算的模式（因文字條件在整輪去噪中固定不變）。
+- 若有啟用 `Fuse LoRA`，LoRA 會直接融合進已移到 GPU 的密集權重中。
+
+### 2. Model CPU Offload（預設）
+
+同時只保留「目前正在執行階段」的單一主要模組在 GPU（例如 Text Encoder → Transformer → VAE）。
+
+Better Diffusion UI 內建 `_KeepWeightsOffload` 機制，修正了 `accelerate` 預設行為：**卸載時會直接還原原本的 CPU 張量參考，而不是把 GPU 上的權重又重新複製一份回 RAM**。唯一的例外是 diffusers 在 GPU 上就地升階為 fp32 的 SDXL fp16 VAE，此時會跳過還原以免資料類型錯位。
+
+### 3. Streaming CPU Offload
+
+專為「VRAM 不足以塞進整顆 DiT／UNet」的中低顯存顯示卡設計。運作機制有三個關鍵最佳化：
+
+1. **打包固定記憶體（`pin_packed()`）**：PyTorch 原本對每個張量單獨申請 pinned RAM 時，會向上捨入到 2 的次方（例如 6.5 GB 的 SDXL 會膨脹成 8.6 GB）。因此程式將參數與緩衝區打包進 **256 MiB 對齊** 的共享 pinned 緩衝區。
+2. **雙流非同步預取**：在獨立的 copy stream 提前將第 `i + 1` 個區塊搬進 GPU，同時計算 stream 仍在運算第 `i` 個區塊。結束後記錄釋放事件並限制等待上限，使 VRAM 內同時最多只有 **2–3 個區塊**（依複製與計算速度自動變化）。
+3. **細粒度非串流模組**：其餘模組改用 group offloading（一般為 `leaf_level`；若 `text_encoder*` 具備 `.layers` 列表則改用 `block_level`，確保像 Qwen3.5 線性注意力直接讀取 `conv1d.weight` 時不會出錯）。
+
+### 4. Sequential CPU Offload
+
+與 Streaming 同樣會逐塊／逐層搬運，但 **不會鎖定 pinned RAM**，也改用單一 compute stream 同步執行並在每塊卸載後呼叫 `synchronize`。
+
+- **優點**：VRAM 峰值最低，且不會把整個模型鎖死在實體記憶體中（適合系統 RAM 偏緊的大模型）。
+- **缺點**：無法重疊資料搬運與計算，生成速度明顯最慢。
+
+## 介面設定與即時預估
+
+在右側 **系統（System）→ 記憶體（Memory）** 即可切換 **CPU Offload** 與 **VAE Tiling**。切換後，頂部的 **VRAM** 狀態條會立即重新向後端查詢 `/api/vram-estimate`，顯示編碼、去噪、解碼三階段的預估峰值與 Offload 佔用的系統 RAM。
+
+<ThemeScreenshot
+  light={systemLight}
+  dark={systemDark}
+  alt="右側系統設定中的 CPU Offload 與 VRAM 條"
+  caption="在「系統 → 記憶體」切換四種 CPU Offload 模式與 VAE Tiling 大小（256–2048 px，預設 512 px）。"
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
+
+<Callout type="tip" title="怎麼選最適合的模式？">
+  <ul>
+    <li><strong>先試 Model（預設）</strong>：對多數 12–16 GB 顯示卡跑 SDXL、Anima 與量化版大模型最穩也最快。</li>
+    <li><strong>頂端 VRAM 條顯示接近爆顯存</strong>：改用 <code>Streaming</code>，通常比 <code>Sequential</code> 快很多且依然只需 4–8 GB VRAM。</li>
+    <li><strong>VRAM 充足（24 GB+ 跑 SDXL / Anima）</strong>：切到 <code>Off</code> 消除每次切換元件的延遲。</li>
+    <li><strong>系統 RAM 也被吃滿或卡頓</strong>：改用 <code>Sequential</code> 解除 pinned 鎖定，或改用量化權重。</li>
+  </ul>
+</Callout>
+
+## 與 torch.compile 及各平台互動細節
+
+- **Per-block 編譯**：在開啟 Offload 時，程式只會對每個被串流的區塊 `block.forward` 呼叫 `torch.compile`，讓卸載 hook 留在編譯圖之外避免重複重新編譯；`torch._dynamo.config.recompile_limit` 也會自動拉高到至少 `64`（單是 SDXL 的 resnet 就會產生 14 個圖）。
+- **Z-Image 特例**：即使 `cpu_offload="off"`，Z-Image 仍會逐 block 編譯（因為其外層 forward 會隨提示詞長度分岐）。
+- **Windows / AMD / Intel 穩定性處理**：
+  - Windows HIP 預設停用舊資源快取並將硬體佇列拉到 8（`GPU_MAX_HW_QUEUES=8`），避免 offload 搬運流被運算流卡住。
+  - Windows ROCm 的 `Sequential` 會在卸載後執行完整裝置同步，防止非同步拷貝覆寫仍在執行中的核函數。
+  - Intel Arc A 系列硬體無 fp64，相關 RoPE 與時間步正弦表會自動改在 CPU 計算；WSL2 Intel 會自動解除 1 GiB 單次配置上限（`NEO_OverrideMaxMemAllocSizeMb=4095`），以容納 MOSS-Image 的文字嵌入層。
+  - 每次生成結束後（即使中途取消），`reset_streamed_blocks()` 都會將暫留在 GPU 的串流區塊安全退回 CPU 並釋放記憶體。

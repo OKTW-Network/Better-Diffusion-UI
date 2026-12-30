@@ -1,0 +1,345 @@
+---
+import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
+import {
+  SITE_STRINGS,
+  isActivePath,
+  isUnderSection,
+  localeHref,
+  switchLocaleHref,
+  type Locale,
+} from '../lib/i18n';
+import { REPO_URL } from '../lib/siteData';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const strings = SITE_STRINGS[locale];
+const pathname = Astro.url.pathname;
+
+const homeHref = localeHref(locale);
+const guideHref = localeHref(locale, 'guide');
+const otherHref = switchLocaleHref(pathname, strings.otherLocale);
+
+const homeActive = isActivePath(pathname, homeHref);
+const guideActive = isUnderSection(pathname, locale, 'guide');
+const featuresActive = isUnderSection(pathname, locale, 'features');
+const modelsActive = isUnderSection(pathname, locale, 'models');
+---
+
+<header
+  class="sticky top-0 z-40 w-full border-b border-[var(--rule)] bg-[var(--header-bg)] backdrop-blur-md"
+>
+  <div class="mx-auto flex h-15 max-w-[82rem] items-center justify-between gap-4 px-5 sm:px-8">
+    <!-- Brand -->
+    <a
+      href={homeHref}
+      class="flex items-center gap-2.5 text-[var(--ink)] hover:opacity-80 transition-opacity shrink-0"
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 18 18"
+        fill="none"
+        aria-hidden="true"
+        class="shrink-0"
+      >
+        <rect x="1" y="1" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.5" />
+        <rect x="4.5" y="4.5" width="9" height="9" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1" />
+        <circle cx="12.5" cy="5.5" r="1.5" fill="var(--accent)" />
+      </svg>
+      <span class="text-[0.95rem] font-semibold tracking-[-0.025em] whitespace-nowrap">
+        Better Diffusion UI
+      </span>
+    </a>
+
+    <!-- Desktop 4-category navigation -->
+    <nav aria-label="Primary" class="hidden md:flex items-center gap-1 lg:gap-2">
+      <a
+        href={homeHref}
+        class:list={[
+          'px-3 py-1.5 text-sm transition-colors rounded-sm whitespace-nowrap',
+          homeActive
+            ? 'text-[var(--ink)] font-medium'
+            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]',
+        ]}
+      >
+        {strings.nav.home}
+      </a>
+      <a
+        href={guideHref}
+        class:list={[
+          'px-3 py-1.5 text-sm transition-colors rounded-sm whitespace-nowrap',
+          guideActive
+            ? 'text-[var(--ink)] font-medium'
+            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]',
+        ]}
+      >
+        {strings.nav.guide}
+      </a>
+
+      <!-- Features dropdown -->
+      <div class="relative" data-nav-dropdown>
+        <button
+          type="button"
+          aria-expanded="false"
+          aria-haspopup="menu"
+          class:list={[
+            'flex cursor-pointer items-center gap-1 px-3 py-1.5 text-sm transition-colors rounded-sm whitespace-nowrap',
+            featuresActive
+              ? 'text-[var(--ink)] font-medium'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]',
+          ]}
+        >
+          <span>{strings.nav.features}</span>
+          <ChevronDown className="size-3.5 opacity-70 transition-transform duration-150" />
+        </button>
+        <div
+          role="menu"
+          hidden
+          class="absolute left-0 top-full mt-2 w-80 rounded border border-[var(--rule)] bg-[var(--surface)] p-1.5"
+          style="box-shadow: var(--shadow-popover);"
+        >
+          {strings.featuresMenu.map((item) => {
+            const href = localeHref(locale, item.href);
+            const active = isActivePath(pathname, href);
+            return (
+              <a
+                role="menuitem"
+                href={href}
+                class:list={[
+                  'block rounded-sm px-3 py-2.5 transition-colors',
+                  active
+                    ? 'bg-[var(--accent-soft)] text-[var(--ink)]'
+                    : 'text-[var(--ink)] hover:bg-[var(--surface-subtle)]',
+                ]}
+              >
+                <div class="flex items-center justify-between gap-2 text-sm font-medium">
+                  <span>{item.label}</span>
+                  {active && <span class="size-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />}
+                </div>
+                {item.hint && (
+                  <p class="mt-0.5 text-xs leading-snug text-[var(--ink-muted)]">{item.hint}</p>
+                )}
+              </a>
+            );
+          })}
+        </div>
+      </div>
+
+      <!-- Models dropdown -->
+      <div class="relative" data-nav-dropdown>
+        <button
+          type="button"
+          aria-expanded="false"
+          aria-haspopup="menu"
+          class:list={[
+            'flex cursor-pointer items-center gap-1 px-3 py-1.5 text-sm transition-colors rounded-sm whitespace-nowrap',
+            modelsActive
+              ? 'text-[var(--ink)] font-medium'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]',
+          ]}
+        >
+          <span>{strings.nav.models}</span>
+          <ChevronDown className="size-3.5 opacity-70 transition-transform duration-150" />
+        </button>
+        <div
+          role="menu"
+          hidden
+          class="absolute left-0 top-full mt-2 w-80 rounded border border-[var(--rule)] bg-[var(--surface)] p-1.5"
+          style="box-shadow: var(--shadow-popover);"
+        >
+          {strings.modelsMenu.map((item) => {
+            const href = localeHref(locale, item.href);
+            const active = isActivePath(pathname, href);
+            return (
+              <a
+                role="menuitem"
+                href={href}
+                class:list={[
+                  'block rounded-sm px-3 py-2.5 transition-colors',
+                  active
+                    ? 'bg-[var(--accent-soft)] text-[var(--ink)]'
+                    : 'text-[var(--ink)] hover:bg-[var(--surface-subtle)]',
+                ]}
+              >
+                <div class="flex items-center justify-between gap-2 text-sm font-medium">
+                  <span>{item.label}</span>
+                  {active && <span class="size-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />}
+                </div>
+                {item.hint && (
+                  <p class="mt-0.5 text-xs leading-snug text-[var(--ink-muted)]">{item.hint}</p>
+                )}
+              </a>
+            );
+          })}
+        </div>
+      </div>
+    </nav>
+
+    <!-- Right utility controls -->
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <a
+        href={otherHref}
+        title={strings.nav.switchLanguage}
+        class="px-2 py-1 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink)] border border-[var(--rule)] rounded-sm transition-colors whitespace-nowrap"
+      >
+        <span class="text-[var(--ink)] font-semibold">{strings.localeLabel}</span>
+        <span class="mx-1 opacity-40">/</span>
+        <span>{strings.otherLocaleLabel}</span>
+      </a>
+
+      <button
+        type="button"
+        id="bdui-theme-toggle"
+        aria-label={strings.nav.themeToggle}
+        title={strings.nav.themeToggle}
+        class="flex size-8 cursor-pointer items-center justify-center rounded-sm text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors"
+      >
+        <Sun className="size-4 hidden dark:block" />
+        <Moon className="size-4 block dark:hidden" />
+      </button>
+
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={strings.nav.github}
+        title={strings.nav.github}
+        class="hidden sm:flex size-8 items-center justify-center rounded-sm text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors"
+      >
+        <svg viewBox="0 0 24 24" class="size-4 fill-current" aria-hidden="true">
+          <path d="M12 1.75A10.25 10.25 0 0 0 8.76 21.7c.51.1.7-.22.7-.49v-1.74c-2.85.62-3.45-1.37-3.45-1.37-.47-1.18-1.14-1.5-1.14-1.5-.93-.64.07-.62.07-.62 1.03.07 1.57 1.06 1.57 1.06.91 1.57 2.4 1.12 2.99.85.09-.66.36-1.12.65-1.37-2.28-.26-4.67-1.14-4.67-5.06 0-1.12.4-2.03 1.05-2.75-.1-.26-.46-1.3.1-2.71 0 0 .86-.28 2.82 1.05a9.77 9.77 0 0 1 5.14 0c1.96-1.33 2.82-1.05 2.82-1.05.56 1.41.2 2.45.1 2.71.66.72 1.05 1.63 1.05 2.75 0 3.93-2.4 4.8-4.68 5.05.37.32.7.94.7 1.9v2.82c0 .27.19.59.7.49A10.25 10.25 0 0 0 12 1.75Z" />
+        </svg>
+      </a>
+
+      <button
+        type="button"
+        id="bdui-mobile-toggle"
+        aria-expanded="false"
+        aria-controls="bdui-mobile-menu"
+        aria-label={strings.nav.menuOpen}
+        class="flex md:hidden size-8 cursor-pointer items-center justify-center rounded-sm text-[var(--ink)] hover:bg-[var(--surface-subtle)] transition-colors"
+      >
+        <Menu className="size-4.5" data-icon-open />
+        <X className="size-4.5 hidden" data-icon-close />
+      </button>
+    </div>
+  </div>
+
+  <!-- Mobile drawer -->
+  <nav
+    id="bdui-mobile-menu"
+    aria-label="Mobile"
+    hidden
+    class="md:hidden border-t border-[var(--rule)] bg-[var(--bg-elevated)] px-5 py-5 max-h-[82dvh] overflow-y-auto"
+  >
+    <div class="flex flex-col gap-5 text-sm">
+      <div class="flex flex-col gap-2 border-b border-[var(--rule)] pb-4">
+        <a href={homeHref} class="py-1 font-medium text-[var(--ink)]">{strings.nav.home}</a>
+        <a href={guideHref} class="py-1 font-medium text-[var(--ink)]">{strings.nav.guide}</a>
+      </div>
+
+      <div class="flex flex-col gap-1.5 border-b border-[var(--rule)] pb-4">
+        <p class="text-[0.72rem] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+          {strings.nav.features}
+        </p>
+        {strings.featuresMenu.map((item) => (
+          <a href={localeHref(locale, item.href)} class="py-1 text-[var(--ink)] hover:text-[var(--accent)]">
+            {item.label}
+          </a>
+        ))}
+      </div>
+
+      <div class="flex flex-col gap-1.5 border-b border-[var(--rule)] pb-4">
+        <p class="text-[0.72rem] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+          {strings.nav.models}
+        </p>
+        {strings.modelsMenu.map((item) => (
+          <a href={localeHref(locale, item.href)} class="py-1 text-[var(--ink)] hover:text-[var(--accent)]">
+            {item.label}
+          </a>
+        ))}
+      </div>
+
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+      >
+        <svg viewBox="0 0 24 24" class="size-4 fill-current" aria-hidden="true">
+          <path d="M12 1.75A10.25 10.25 0 0 0 8.76 21.7c.51.1.7-.22.7-.49v-1.74c-2.85.62-3.45-1.37-3.45-1.37-.47-1.18-1.14-1.5-1.14-1.5-.93-.64.07-.62.07-.62 1.03.07 1.57 1.06 1.57 1.06.91 1.57 2.4 1.12 2.99.85.09-.66.36-1.12.65-1.37-2.28-.26-4.67-1.14-4.67-5.06 0-1.12.4-2.03 1.05-2.75-.1-.26-.46-1.3.1-2.71 0 0 .86-.28 2.82 1.05a9.77 9.77 0 0 1 5.14 0c1.96-1.33 2.82-1.05 2.82-1.05.56 1.41.2 2.45.1 2.71.66.72 1.05 1.63 1.05 2.75 0 3.93-2.4 4.8-4.68 5.05.37.32.7.94.7 1.9v2.82c0 .27.19.59.7.49A10.25 10.25 0 0 0 12 1.75Z" />
+        </svg>
+        <span>GitHub</span>
+      </a>
+    </div>
+  </nav>
+</header>
+
+<script>
+  // Theme toggle
+  const themeBtn = document.getElementById('bdui-theme-toggle');
+  themeBtn?.addEventListener('click', () => {
+    const isDark = !document.documentElement.classList.contains('dark');
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem('bdui-site-theme', isDark ? 'dark' : 'light');
+    } catch {
+      /* ignore storage errors */
+    }
+  });
+
+  // Desktop dropdowns
+  const dropdowns = Array.from(document.querySelectorAll('[data-nav-dropdown]'));
+  function closeAll(except?: Element) {
+    for (const dd of dropdowns) {
+      if (dd === except) continue;
+      const btn = dd.querySelector('button');
+      const menu = dd.querySelector('[role="menu"]') as HTMLElement | null;
+      const icon = dd.querySelector('svg');
+      btn?.setAttribute('aria-expanded', 'false');
+      if (menu) menu.hidden = true;
+      icon?.classList.remove('rotate-180');
+    }
+  }
+
+  for (const dd of dropdowns) {
+    const btn = dd.querySelector('button');
+    const menu = dd.querySelector('[role="menu"]') as HTMLElement | null;
+    const icon = dd.querySelector('svg');
+    btn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = Boolean(menu?.hidden);
+      closeAll(dd);
+      if (menu) menu.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+      icon?.classList.toggle('rotate-180', willOpen);
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement | null)?.closest('[data-nav-dropdown]')) {
+      closeAll();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAll();
+  });
+
+  // Mobile menu
+  const mobileBtn = document.getElementById('bdui-mobile-toggle');
+  const mobileMenu = document.getElementById('bdui-mobile-menu') as HTMLElement | null;
+  const openIcon = mobileBtn?.querySelector('[data-icon-open]');
+  const closeIcon = mobileBtn?.querySelector('[data-icon-close]');
+  mobileBtn?.addEventListener('click', () => {
+    if (!mobileMenu) return;
+    const willOpen = Boolean(mobileMenu.hidden);
+    mobileMenu.hidden = !willOpen;
+    mobileBtn.setAttribute('aria-expanded', String(willOpen));
+    openIcon?.classList.toggle('hidden', willOpen);
+    closeIcon?.classList.toggle('hidden', !willOpen);
+  });
+</script>

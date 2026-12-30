@@ -1,0 +1,33 @@
+---
+interface Props {
+  type?: 'note' | 'tip' | 'warning';
+  title?: string;
+}
+
+const { type = 'note', title } = Astro.props;
+
+const palette = {
+  note: { border: 'var(--rule-strong)', bg: 'var(--bg-elevated)', labelColor: 'var(--ink-muted)' },
+  tip: { border: 'var(--ok)', bg: 'var(--ok-soft)', labelColor: 'var(--ok)' },
+  warning: { border: 'var(--warn)', bg: 'var(--warn-soft)', labelColor: 'var(--warn)' },
+}[type];
+
+const defaultTitle = {
+  note: 'NOTE',
+  tip: 'TIP',
+  warning: 'IMPORTANT',
+}[type];
+---
+
+<aside
+  class="my-6 border-l-2 px-5 py-4 rounded-r-sm text-[0.94rem] leading-relaxed text-[var(--ink-secondary)] [&>p]:m-0 [&>p+p]:mt-2.5 [&>ul]:mt-2 [&>ul]:mb-0"
+  style={`border-color: ${palette.border}; background: ${palette.bg};`}
+>
+  <p
+    class="font-mono text-[0.72rem] font-semibold uppercase tracking-[0.1em] mb-1.5"
+    style={`color: ${palette.labelColor};`}
+  >
+    {title ?? defaultTitle}
+  </p>
+  <slot />
+</aside>

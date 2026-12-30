@@ -1,0 +1,21 @@
+---
+import { getCollection, render } from 'astro:content';
+import ArticleLayout from '../../../layouts/ArticleLayout.astro';
+import { localeHref } from '../../../lib/i18n';
+
+const [entry] = await getCollection('guide', ({ id }) => id.startsWith('en/'));
+if (!entry) throw new Error('Missing en guide content');
+const { Content, headings } = await render(entry);
+---
+<ArticleLayout
+  locale="en"
+  title={entry.data.title}
+  description={entry.data.description}
+  kicker={entry.data.kicker}
+  summary={entry.data.summary}
+  specs={entry.data.specs}
+  headings={headings}
+  next={{ label: 'Offload & Memory', fullHref: localeHref('en', 'features/offload') }}
+>
+  <Content />
+</ArticleLayout>

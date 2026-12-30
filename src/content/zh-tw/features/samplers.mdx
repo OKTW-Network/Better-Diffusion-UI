@@ -1,0 +1,85 @@
+---
+title: 採樣器、排程與設定
+description: 完整整理 SDXL 26 種與 Flow-Matching 18 種採樣器、ODE 與 SDE 差異、6 種排程曲線、v-prediction 相容規則以及自訂求解器特性。
+kicker: Features · 02
+summary: 了解 ODE 與 SDE 的本質差異、互動篩選全部 44 個架構採樣器組合，並掌握 shift、CFG Rescale 與排程選擇的關鍵原則。
+order: 2
+specs:
+  - label: SDXL 採樣器
+    value: 26 種
+  - label: Flow 採樣器
+    value: 18 種
+  - label: 步數範圍
+    value: 1–150 steps
+  - label: CFG 範圍
+    value: 0–30
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+import ScheduleCurveDiagram from '../../../components/diagrams/ScheduleCurveDiagram.astro';
+import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
+
+## ODE 與 SDE：最先要分的兩大類
+
+介面中的採樣器下拉選單會清楚分為兩個群組：
+
+- **ODE（確定性）**：例如 `Euler`、`DPM++ 2M`、`RES Multistep`、`UniPC`、`DDIM`。同一組種子與提示詞在步數足夠時會穩定收斂到同一個解，畫面通常較乾淨銳利，也**最適合搭配 Cache 加速**。
+- **SDE（加入隨機雜訊）**：例如 `Euler a`、`ER SDE`、`DPM++ 2M SDE`、`RES Multistep SDE`、`SA-Solver`。每一步都會注入新雜訊，細節與紋理往往更有生命力，但改變步數時構圖可能會偏移，且會降低 Cache 預測的準確度。
+
+<Callout type="warning" title="固定種子跨顯示卡重現性">
+  系統設定預設開啟 <strong>CPU Random</strong>（<code>cpu_rng</code>），會先在 CPU 產生初始隨機雜訊再非同步複製到 GPU，大幅提高不同廠牌或型號 GPU 之間同種子的畫面一致性。另外，目前介面不開放手動調整 <code>eta</code> 或 <code>s_churn</code>，各採樣器使用專案調校好的固定預設。
+</Callout>
+
+## 互動式採樣器篩選表
+
+可在下方切換 **SDXL（26 種）** 與 **Flow-Matching（18 種：Anima、Anima 3.8B、MOSS-Image、Krea 2、Z-Image）**，即時篩選 `ODE / SDE`、`v-prediction` 相容性以及 MOSS-Image 的 `Automatic` 排程支援狀況：
+
+<SamplerExplorer client:visible locale="zh-tw" />
+
+<SampleSlot
+  id="sampler-ode-vs-sde"
+  caption="建議補上：相同 prompt 與 seed 下，Euler（ODE）、ER SDE（SDE）與 RES Multistep（ODE）對比圖。"
+  meta="Anima Standard · 1024×1024 · 30 steps · CFG 4.0"
+  prompt="a studio portrait beside sunlit concrete stairs, crisp natural shadows"
+  aspect="16/9"
+/>
+
+## 排程類型（Schedule Type）與 σ 曲線
+
+採樣器決定「每一步怎麼走」，**排程類型**則決定「把有限的步數分配在哪些雜訊強度（σ）區間」。
+
+<ScheduleCurveDiagram locale="zh-tw" />
+
+- **`Simple`**：Flow 模型最常用的均勻分布並套用 `shift` 偏移（Anima、Krea 2、Z-Image 預設）。MOSS-Image 的 `Simple` 採用 `LinspaceFlowGrid` 避免 diffusers 對 `sigma_min` 重複套用 shift。
+- **`Automatic`**：SDXL 使用模型內建線性縮放排程；MOSS-Image 則對齊其訓練用的 snapped grid（但因末步跨度過大，已對 9 個 multistep 採樣器停用）。
+- **`Karras`**：標準低雜訊區加密曲線，對多數寫實與細節修飾表現均衡。
+- **`Exponential`**：在對數 σ 空間均勻切分步數。
+- **`Beta`**：依據論文 arXiv 2407.12173 使用 `α=0.6, β=0.6` 對完整訓練範圍重新分配，對頭尾兩端都給較細的步長（**Anima 3.8B 預設**）。本專案的 Flow `Beta` 實作會只偏移一次並去除最末端的 `1/T`，避免多步求解器在最後一步過衝。
+- **`SGM Uniform`**：SDXL 專屬，採用 `trailing` 時間步對齊，並修正了 diffusers 在 `N = 61, 103, 121, 122` 時的 off-by-one 索引錯誤。
+
+## 本專案內建的重點求解器與修正
+
+- **`ER SDE`**：移植自 ER-SDE-Solver-3（arXiv 2309.06169，MIT），使用 `customized_func`（`func_type=7`）與 200 點數值積分，成為 **Anima (Standard) 的預設採樣器**。
+- **`RES` 系列**（Refined Exponential Solver，arXiv 2308.02157）：共用同一套 VE 座標實作，Flow 模型會透過 `s / (1 - s)` 轉換。
+  - `RES Multistep`（`history=2, η=0`）：**Anima 3.8B 預設**，建議搭配 `Beta`。
+  - `RES Multistep SDE`（`η=1.0`）：加入隨機漂移的版本。
+  - `RES 3M`（`history=3`）：參考更長歷史軌跡。
+  - `RES 2S` / `RES 3S`：單步多階 Runge-Kutta 變體，每步分別需要 **2 次 / 3 次** 模型呼叫，耗時相對較高但單步精準度高。
+- **`DPM++ 3M SDE` 精度修正**：修正了 diffusers 原本 3 階 SDE 的 `D2` 權重誤差（`alpha_t * (phi - 0.5)`），避免誤差隨步數累積。
+- **`AsyncUniPC`**：在 GPU 快取 sigma 並使用 `torch.linalg.solve_ex`，降低每步 host-device 同步等待。
+- **`SA-Solver` 排除 `Beta`（SDXL）**：實測在低步數（例如 4 步）時 `Beta` 排程的過衝幅度遠大於 `Karras`，因此介面直接排除此組合。
+
+## 相關設定參數
+
+### Shift（Flow 模型）
+控制高雜訊與低雜訊區間的步數重心。值越大，越多步數分配在構圖與大結構（高 σ 端），值越小則多留給細節紋理。
+- Anima / Anima 3.8B 預設 `3.0`；MOSS-Image 預設 `5.0`；Z-Image Base 預設 `6.0`、Turbo 預設 `3.0`。
+- **Krea 2 不開放手動 `shift`**，會依解析度自動計算（Turbo 固定約 `3.158`）。
+
+### SDXL 專屬：v-prediction 與 CFG Rescale
+- **Prediction Type**：預設 `auto` 會自動掃描權重是否含 `v_pred` 標記（例如 NoobAI-XL V-Pred / Illustrious）。啟用 v-prediction 時會同時套用 zero terminal SNR 與 `trailing` 時間步，因此 **不支援 9 個無 zero-SNR 實作的採樣器**（`LMS`, `Heun`, `DPM2`, `DPM2 a`, `DPM++ 2S`, `DPM++ SDE`, `DEIS`, `SA-Solver`, `PLMS`）以及 **`Karras` / `Exponential`** 排程（避免 `sigma_max` 逼近 4096 造成前半段空轉）。
+- **CFG Rescale**（`0–1`）：在高 CFG 下抑制過飽和與高對比過曝。
+
+### 為什麼 `turbo` 模型都用 `Euler` + `CFG 1`？
+蒸餾變體（Anima Turbo、Krea 2 Turbo、Z-Image Turbo）已經將引導方向與多步去噪路徑壓縮到 8 步以內。此時關閉 CFG（`CFG = 1.0`）不需執行負面分支，速度直接加倍，而簡單的 `Euler` 搭配 `Simple` 排程最能貼合蒸餾訓練時的軌跡。

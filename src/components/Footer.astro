@@ -1,0 +1,102 @@
+---
+import { SITE_STRINGS, localeHref, switchLocaleHref, type Locale } from '../lib/i18n';
+import { LATEST_RELEASE_TAG, RELEASES_URL, REPO_URL } from '../lib/siteData';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const strings = SITE_STRINGS[locale];
+const otherHref = switchLocaleHref(Astro.url.pathname, strings.otherLocale);
+---
+
+<footer class="mt-24 border-t border-[var(--rule)] bg-[var(--bg-elevated)]">
+  <div class="mx-auto max-w-[82rem] px-5 sm:px-8 py-14">
+    <div class="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr] lg:grid-cols-[1.6fr_1fr_1fr_0.9fr]">
+      <div class="space-y-3 max-w-sm">
+        <div class="flex items-center gap-2 text-sm font-semibold tracking-[-0.02em] text-[var(--ink)]">
+          <span>Better Diffusion UI</span>
+          <span class="font-mono text-xs font-normal text-[var(--ink-muted)]">{LATEST_RELEASE_TAG}</span>
+        </div>
+        <p class="text-sm leading-relaxed text-[var(--ink-muted)]">
+          {strings.footer.tagline}
+        </p>
+      </div>
+
+      <div class="space-y-2.5 text-sm">
+        <p class="font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+          {strings.nav.features}
+        </p>
+        <ul class="space-y-2">
+          {strings.featuresMenu.map((item) => (
+            <li>
+              <a
+                href={localeHref(locale, item.href)}
+                class="text-[var(--ink-secondary)] hover:text-[var(--ink)] transition-colors"
+              >
+                {item.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="space-y-2.5 text-sm">
+        <p class="font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+          {strings.nav.models}
+        </p>
+        <ul class="space-y-2">
+          {strings.modelsMenu.map((item) => (
+            <li>
+              <a
+                href={localeHref(locale, item.href)}
+                class="text-[var(--ink-secondary)] hover:text-[var(--ink)] transition-colors"
+              >
+                {item.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="space-y-2.5 text-sm">
+        <p class="font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+          Links
+        </p>
+        <ul class="space-y-2">
+          <li>
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" class="text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+              GitHub
+            </a>
+          </li>
+          <li>
+            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" class="text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+              {strings.footer.releases}
+            </a>
+          </li>
+          <li>
+            <a href={`${REPO_URL}/issues`} target="_blank" rel="noopener noreferrer" class="text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+              {strings.footer.issues}
+            </a>
+          </li>
+          <li>
+            <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" class="text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+              {strings.footer.license}
+            </a>
+          </li>
+          <li>
+            <a href={otherHref} class="text-[var(--ink-secondary)] hover:text-[var(--accent)]">
+              {strings.nav.switchLanguage}
+            </a>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="mt-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-[var(--rule)] pt-6 text-xs text-[var(--ink-muted)]">
+      <span>{strings.footer.copyright}</span>
+      <span>{strings.footer.deployNote}</span>
+    </div>
+  </div>
+</footer>

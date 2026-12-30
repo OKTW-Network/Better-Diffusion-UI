@@ -1,0 +1,56 @@
+---
+import { Image } from 'astro:assets';
+import { getSampleImage } from '../data/samples';
+
+interface Props {
+  id: string;
+  caption: string;
+  meta: string;
+  prompt?: string;
+  aspect?: '16/9' | '4/3' | '1/1';
+}
+
+const { id, caption, meta, prompt, aspect = '16/9' } = Astro.props;
+const image = getSampleImage(id);
+const aspectClass =
+  aspect === '1/1' ? 'aspect-square max-w-md' : aspect === '4/3' ? 'aspect-[4/3]' : 'aspect-video';
+---
+
+<figure class="not-prose my-8">
+  {image ? (
+    <button
+      type="button"
+      data-lightbox-trigger
+      data-lightbox-light={image.src}
+      data-lightbox-dark={image.src}
+      data-lightbox-alt={caption}
+      class="group block w-full cursor-zoom-in overflow-hidden rounded border border-[var(--rule)] bg-[var(--surface)]"
+    >
+      <Image
+        src={image}
+        alt={caption}
+        class={`w-full object-cover ${aspectClass} transition-transform duration-300 group-hover:scale-[1.01]`}
+        format="webp"
+        quality={86}
+      />
+    </button>
+  ) : (
+    <div class="border-y border-[var(--rule)] bg-[var(--bg-elevated)] px-5 py-5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+          Sample recipe · <code class="normal-case tracking-normal text-[var(--ink)]">{id}.webp</code>
+        </span>
+        <span class="font-mono text-xs text-[var(--ink-muted)] tabular-nums">{meta}</span>
+      </div>
+      {prompt && (
+        <p class="mt-2.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
+          “{prompt}”
+        </p>
+      )}
+    </div>
+  )}
+  <figcaption class="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--ink-muted)]">
+    <span>{caption}</span>
+    {image && <span class="font-mono tabular-nums">{meta}</span>}
+  </figcaption>
+</figure>

@@ -1,0 +1,63 @@
+---
+title: Krea 2（Raw / Turbo）
+description: 說明 Krea 2 的手動下載來源（官方 repo 為 gated 授權）、自動下載的 Qwen3-VL-4B 與 Qwen-Image VAE、自動解析度 shift 與 cfg - 1 換算。
+kicker: Models · 04
+summary: 寫實與質感極強的新一代架構。由於官方主權重採 gated 授權，需要自行手動取得並放入資料夾。
+order: 4
+archId: krea2
+folder: data/models/krea2/
+licenseNote: Krea 2 主權重為 gated 授權，本程式不自動下載。
+specs:
+  - label: Raw / Turbo 預設
+    value: 28步 CFG 5.5 / 8步 CFG 1
+  - label: 預設採樣器
+    value: Euler / Simple
+  - label: 手動 Shift
+    value: 無（依解析度自動計算）
+  - label: A1111 語法
+    value: 不支援
+  - label: 預覽解碼器
+    value: taew2_1
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+
+<Callout type="warning" title="主權重不會自動下載（Gated 授權）">
+  Krea 2 的官方擴散模型倉庫設有授權同意門檻，Better Diffusion UI 遵循規範<strong>不自動下載</strong> <code>krea2/transformer/</code> 主權重。
+  你可以到下列手動來源取得權重（或在軟體內透過 <strong>Models → Civitai</strong> 下載）：
+  <ul>
+    <li><a href="https://huggingface.co/krea/Krea-2-Raw" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Raw</a></li>
+    <li><a href="https://huggingface.co/krea/Krea-2-Turbo" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Turbo</a></li>
+    <li><a href="https://huggingface.co/Comfy-Org/Krea-2" target="_blank" rel="noopener noreferrer">huggingface.co/Comfy-Org/Krea-2</a></li>
+  </ul>
+</Callout>
+
+<SampleSlot
+  id="model-krea2"
+  caption="建議補上：Krea 2 Raw（28 steps）與 Turbo（8 steps）同提示詞範例。"
+  meta="Krea 2 · 1024×1024 · Euler · Simple"
+  prompt="overcast coastal highway photography, natural grain, moody basalt cliffs"
+  aspect="16/9"
+/>
+
+## 資料夾與元件
+
+| 槽位 | 子資料夾 | GGUF | 取得方式 |
+| --- | --- | --- | --- |
+| Diffusion Model | `data/models/krea2/transformer/` | 支援 | **手動放入**（Raw / Turbo / 量化 / GGUF） |
+| Text Encoder | `data/models/krea2/text_encoder/` | 支援 | 自動下載 `qwen3_vl_4b_instruct_bf16`（`Qwen/Qwen3-VL-4B-Instruct`） |
+| VAE | `data/models/krea2/vae/` | 不支援 | 自動下載 `qwen_image_vae.safetensors`（`Qwen/Qwen-Image`） |
+| LoRA | `data/models/krea2/lora/` | 不支援 | — |
+
+記憶體需求對照（`1024×1024`）：量化版 `Model` Offload 約 `16–20 GB` VRAM、`Streaming` `6–8 GB`（建議 `32 GB+` RAM）；完整版 `Off` 約 `40–48 GB`、`Model` 約 `32 GB`、`Streaming` `6–8 GB`（建議 `64 GB+` RAM）。
+
+## 變體與專屬參數細節
+
+- **Raw 變體**：預設 `28` steps、`CFG 5.5`、`Euler` / `Simple`、`Cache warmup = 6`。
+- **Turbo 變體**：預設 `8` steps、`CFG 1.0`（關閉負面提示詞）、`Euler` / `Simple`、`Cache warmup = 3`。
+- **無手動 `shift` 滑桿**：Krea 2 執行器會依解析度序列長度自動計算 `shift = exp(μ)`（Raw 在 `base_seq=256 → 0.5`、`max_seq=6400 → 1.15` 之間線性內插；Turbo 固定 `exp(1.15) ≈ 3.158`）。
+- **`CFG - 1` 換算**：底層 `Krea2Pipeline` 使用 `cond + g * (cond - uncond)` 的公式，因此程式會自動將你輸入的 `CFG` 換算為 `max(cfg - 1.0, 0.0)`。例如在介面填入 `CFG 5.5`，等價於底層 `guidance_scale = 4.5`；填入 `1.0` 則完全跳過負面分支。
+- **Text Encoder 與 LoRA**：不建置 `Qwen3-VL-4B` 的視覺塔；正負提示詞會 padding 至同一長度（上限 512）以共用 `position_ids`。LoRA 支援 kohya、AI-Toolkit 與 dotted-key 格式（包含 `.diff_b` bias 增量）。
+- **舊版 ID 自動遷移**：若你有舊的生成圖中繼資料標記為 `krea2_turbo`，還原參數時會自動轉換為 `architecture = "krea2"`、`variant = "turbo"`。
+- **不支援 A1111 語法**。

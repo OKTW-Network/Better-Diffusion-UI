@@ -1,0 +1,68 @@
+---
+title: Anima & Anima 3.8B
+description: Guide to Anima (Standard / Turbo, 2B / 2.9B) and Anima 3.8B (52-block DiT + Qwen3.5-4B Semantic Connector v2), shared folders, defaults, and LoRA limits.
+kicker: Models · 02
+summary: Lightweight anime and illustration family spanning 8-step Turbo variants up to the 52-block 3.8B expansion powered by Qwen3.5-4B.
+order: 2
+archId: anima
+folder: data/models/anima/ & anima_3_8b/
+specs:
+  - label: Anima (Std / Turbo)
+    value: ER SDE 30 / Euler 8
+  - label: Anima 3.8B
+    value: RES Multistep + Beta
+  - label: Dimension step
+    value: 16 px
+  - label: A1111 syntax
+    value: Supported (T5 weights)
+  - label: Live preview
+    value: taew2_1
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+
+<SampleSlot
+  id="model-anima"
+  caption="Suggested render: same prompt comparing Anima Standard, Turbo, and Anima 3.8B."
+  meta="Anima 1024×1024 · shift 3.0 · A1111 prompt syntax"
+  prompt="editorial anime ink portrait, dramatic morning light through cedar trees"
+  aspect="16/9"
+/>
+
+## Variant comparison & defaults
+
+| Architecture / Variant | DiT size | Default sampler / schedule | Steps / CFG | Shift | Auto-download weights |
+| --- | --- | --- | --- | --- | --- |
+| **Anima (`standard`)** | 2B (28 blk) or 2.9B (40 blk) | `ER SDE` / `Simple` | `30` / `4.0` | `3.0` | `anima-aesthetic-v1.1`, `anima-base-v1.0` |
+| **Anima (`turbo`)** | Same (distilled) | `Euler` / `Simple` | `8` / `1.0` | `3.0` | `anima-turbo-v1.2`, `anima-turbo-v1.2b` |
+| **Anima 3.8B** | 3.8B (52 blk) | `RES Multistep` / `Beta` | `30` / `5.0` | `3.0` | `Anima-3.8B-v1.1` (`lylogummy/Anima-3.8B`) |
+
+## Folders & shared components
+
+Anima 3.8B **reuses** Qwen3-0.6B and Qwen-Image VAE straight from `data/models/anima/`:
+
+| Slot | Folder | GGUF | Auto-download source |
+| --- | --- | --- | --- |
+| Anima DiT | `data/models/anima/transformer/` | Yes | `circlestone-labs/Anima` |
+| Anima 3.8B DiT | `data/models/anima_3_8b/transformer/` | Yes | `Anima-3.8B-v1.1.safetensors` (`lylogummy/Anima-3.8B`) |
+| **Shared** Text Encoder 1 | `data/models/anima/text_encoder/` | Yes | `qwen_3_06b_base.safetensors` |
+| Anima 3.8B Text Encoder 2 | `data/models/anima_3_8b/text_encoder_2/` | Yes | `qwen35_4b.safetensors` (prequantized Qwen3.5-4B) |
+| **Shared** VAE | `data/models/anima/vae/` | No | `qwen_image_vae.safetensors` (`Qwen/Qwen-Image`) |
+| LoRAs | `anima/lora/` & `anima_3_8b/lora/` | No | — |
+
+## Key quirks & tips
+
+### A1111 prompt weighting targets T5 only
+When **A1111 prompt syntax** is turned on:
+- **Qwen3-0.6B** receives plain text with weighting syntax stripped.
+- **T5 token embeddings** (capped at 512 tokens) receive the parsed weight multipliers.
+
+### Negative guidance below CFG 1
+Both Anima and Anima 3.8B set `negative_guides_below_one = True`, so values like `CFG 0.5` still run the negative branch and steer toward the negative prompt. `CFG 1.0` (used by Turbo) skips the negative branch.
+
+### Anima 3.8B specifics & limitations
+- **Semantic Connector v2 (positive prompt only)**: The 52-block DiT combines raw hidden states from **Qwen3.5-4B** layers `(7, 15, 23, 31)` (up to 1024 tokens, no chat template; layer 31 MLP and `lm_head` dropped). **Only the positive prompt** passes through Semantic Connector v2; the negative prompt keeps standard Anima conditioning.
+- **fp32 timestep precision**: `timestep` stays in fp32 so bf16 rounding isn't amplified by the ×1000 sinusoid.
+- **LoRA limit**: LoRAs targeting `llm_adapter` are rejected on Anima 3.8B.
+- **Memory**: Anima 2B/2.9B fits in `6–8 GB` VRAM under Model Offload; Anima 3.8B needs `~12 GB` under Model Offload or `6–8 GB` under Streaming (32 GB+ RAM recommended; Qwen3.5-4B uses `block_level` offload).

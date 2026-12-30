@@ -1,0 +1,60 @@
+---
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  alt: string;
+  caption?: string;
+  maxWidthClass?: string;
+  wide?: boolean;
+  priority?: boolean;
+}
+
+const {
+  light,
+  dark,
+  alt,
+  caption,
+  maxWidthClass = 'w-full',
+  wide = false,
+  priority = false,
+} = Astro.props;
+---
+
+<figure class:list={['not-prose my-8', wide && 'article-breakout-wide']}>
+  <button
+    type="button"
+    data-lightbox-trigger
+    data-lightbox-light={light.src}
+    data-lightbox-dark={dark.src}
+    data-lightbox-alt={alt}
+    class:list={[
+      'group block cursor-zoom-in overflow-hidden rounded border border-[var(--rule)] bg-[var(--surface)] transition-colors hover:border-[var(--rule-strong)]',
+      maxWidthClass,
+    ]}
+  >
+    <Image
+      src={light}
+      alt={alt}
+      format="webp"
+      quality={88}
+      loading={priority ? 'eager' : 'lazy'}
+      class="theme-shot-light block w-full h-auto"
+    />
+    <Image
+      src={dark}
+      alt={alt}
+      format="webp"
+      quality={88}
+      loading={priority ? 'eager' : 'lazy'}
+      class="theme-shot-dark block w-full h-auto"
+    />
+  </button>
+  {caption && (
+    <figcaption class="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+      {caption}
+    </figcaption>
+  )}
+</figure>

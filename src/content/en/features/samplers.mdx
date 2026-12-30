@@ -1,0 +1,85 @@
+---
+title: Samplers & Schedules
+description: Reference for all 26 SDXL samplers and 18 Flow-Matching samplers, ODE vs SDE behavior, sigma schedules, v-prediction rules, and custom solvers.
+kicker: Features · 02
+summary: Understand deterministic ODE vs stochastic SDE solvers, filter all 44 sampler entries interactively, and tune shift, schedule type, and CFG rescale.
+order: 2
+specs:
+  - label: SDXL samplers
+    value: "26"
+  - label: Flow samplers
+    value: "18"
+  - label: Steps range
+    value: 1–150 steps
+  - label: CFG range
+    value: 0–30
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+import ScheduleCurveDiagram from '../../../components/diagrams/ScheduleCurveDiagram.astro';
+import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
+
+## ODE vs SDE: the first split
+
+The UI groups every sampler dropdown into two families:
+
+- **ODE (deterministic)**: Solvers such as `Euler`, `DPM++ 2M`, `RES Multistep`, `UniPC`, and `DDIM`. Given a fixed seed and enough steps, they converge toward a single clean image—and they pair **best with Cache acceleration**.
+- **SDE (adds random noise)**: Solvers such as `Euler a`, `ER SDE`, `DPM++ 2M SDE`, `RES Multistep SDE`, and `SA-Solver`. Injecting noise each step yields lively texture and variation, though changing step counts shifts composition and reduces cache accuracy.
+
+<Callout type="warning" title="Seed parity & hidden parameters">
+  <strong>CPU Random</strong> (<code>cpu_rng</code>) is enabled by default so seeded initial noise is drawn on CPU for cross-GPU parity. Knobs like <code>eta</code> and <code>s_churn</code> are intentionally not exposed; each solver uses fixed tuned defaults.
+</Callout>
+
+## Interactive sampler explorer
+
+Toggle between **SDXL (26)** and **Flow-Matching (18: Anima, Anima 3.8B, MOSS-Image, Krea 2, Z-Image)**, then filter by ODE/SDE, `v-prediction` compatibility, or MOSS-Image's `Automatic` grid support:
+
+<SamplerExplorer client:visible locale="en" />
+
+<SampleSlot
+  id="sampler-ode-vs-sde"
+  caption="Suggested render: same prompt & seed comparing Euler (ODE), ER SDE (SDE), and RES Multistep (ODE)."
+  meta="Anima Standard · 1024×1024 · 30 steps · CFG 4.0"
+  prompt="a studio portrait beside sunlit concrete stairs, crisp natural shadows"
+  aspect="16/9"
+/>
+
+## Schedule types & σ curves
+
+The **sampler** defines how each step moves; the **schedule type** defines where your finite steps sit along the noise curve (σ).
+
+<ScheduleCurveDiagram locale="en" />
+
+- **`Simple`**: Shifted uniform grid used as the default for Anima, Krea 2, and Z-Image. MOSS-Image's `Simple` uses `LinspaceFlowGrid` to avoid double-shifting `sigma_min`.
+- **`Automatic`**: SDXL's native scaled-linear spacing, or MOSS-Image's snapped training grid (disabled on 9 multistep samplers to avoid final-step overshoot).
+- **`Karras`**: Classic density ramp toward low noise for crisp fine detail.
+- **`Exponential`**: Log-linear spacing across σ.
+- **`Beta`**: Symmetric `α=0.6, β=0.6` redistribution (arXiv 2407.12173) giving finer steps at both ends (**Anima 3.8B default**). Flow `Beta` shifts once and drops the trailing `1/T` step so multistep solvers don't overshoot.
+- **`SGM Uniform`**: SDXL-only trailing alignment, including a fix for diffusers' off-by-one bug at `N = 61, 103, 121, 122`.
+
+## Custom solvers & notable fixes
+
+- **`ER SDE`**: Ported from ER-SDE-Solver-3 (arXiv 2309.06169, MIT) with `func_type=7` and 200 integration points. Default for **Anima (Standard)**.
+- **`RES` family** (Refined Exponential Solver, arXiv 2308.02157): Shared VE-coordinate implementation across SDXL and flow models (via `s / (1 - s)`).
+  - `RES Multistep` (`history=2, η=0`): Default for **Anima 3.8B** (paired with `Beta`).
+  - `RES Multistep SDE` (`η=1.0`): Stochastic variant.
+  - `RES 3M` (`history=3`): Longer multistep history.
+  - `RES 2S` / `RES 3S`: Multi-stage single-step Runge-Kutta variants making **2 / 3 model calls per step**.
+- **`DPM++ 3M SDE` fix**: Fixes diffusers' 3rd-order `D2` coefficient (`alpha_t * (phi - 0.5)`) to prevent O(1) error growth with steps.
+- **`AsyncUniPC`**: Keeps sigmas cached on GPU and runs `torch.linalg.solve_ex` to avoid per-step host syncs.
+- **SDXL `SA-Solver`**: Excludes `Beta` because Beta overshoots far more than `Karras` at low step counts (~14× vs ~3.7× target std at 4 steps).
+
+## Related parameters
+
+### Shift (Flow models)
+Biases step density toward high noise (structure) at higher values, or low noise (fine texture) at lower values.
+- Defaults: Anima / 3.8B `3.0`, MOSS-Image `5.0`, Z-Image Base `6.0`, Z-Image Turbo `3.0`.
+- **Krea 2** hides `shift` and calculates it automatically from resolution (`exp(1.15) ≈ 3.158` on Turbo).
+
+### SDXL-only: v-prediction & CFG Rescale
+- **Prediction Type**: `auto` detects `"v_pred"` keys in the checkpoint (e.g. NoobAI-XL V-Pred / Illustrious) and enforces zero-terminal-SNR + `trailing` spacing. That disables 9 samplers lacking zero-SNR support (`LMS`, `Heun`, `DPM2`, `DPM2 a`, `DPM++ 2S`, `DPM++ SDE`, `DEIS`, `SA-Solver`, `PLMS`) and `Karras`/`Exponential` schedules (whose `sigma_max ~ 4096` wastes early steps).
+- **CFG Rescale** (`0–1`): Tames oversaturation and contrast clipping at high CFG.
+
+### Why distilled Turbo models default to `Euler` + `CFG 1`
+Turbo variants (Anima Turbo, Krea 2 Turbo, Z-Image Turbo) distill guidance into ~8 steps. Setting `CFG = 1.0` skips the negative branch (cutting compute in half), and `Euler` + `Simple` matches their distilled trajectory closely.

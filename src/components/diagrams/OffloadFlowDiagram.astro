@@ -1,0 +1,118 @@
+---
+import type { Locale } from '../../lib/i18n';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const zh = locale === 'zh-tw';
+---
+
+<figure class="not-prose my-8 rounded border border-[var(--rule)] bg-[var(--surface)] p-5 sm:p-6 overflow-x-auto">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[var(--rule)]">
+    <span class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+      {zh ? '四種 CPU Offload 記憶體駐留對比' : 'Resident weights across 4 CPU offload modes'}
+    </span>
+    <span class="font-mono text-xs text-[var(--ink-muted)]">VRAM ↔ RAM</span>
+  </div>
+
+  <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 min-w-[260px]">
+    {[
+      {
+        title: 'Off',
+        sub: zh ? '全部駐留 GPU' : 'Full GPU',
+        ram: zh ? '無卸載（0x 搬運）' : 'No offload',
+        vramRows: ['Text Enc', 'DiT / UNet', 'VAE'],
+        ramRows: [],
+        note: zh ? '速度最快；SDXL 啟用 K/V 預計算' : 'Fastest; enables SDXL K/V cache',
+      },
+      {
+        title: 'Model',
+        sub: zh ? '預設：整個元件' : 'Default: whole module',
+        ram: zh ? '保留原始 CPU 張量' : 'Keeps original CPU tensors',
+        vramRows: ['Active module'],
+        ramRows: ['Idle modules'],
+        note: zh ? '平衡速度與顯存；免重複複製回 RAM' : 'Balanced; avoids copy-back to RAM',
+      },
+      {
+        title: 'Streaming',
+        sub: zh ? '256 MiB Pinned 預取' : '256 MiB pinned prefetch',
+        ram: zh ? 'Pinned RAM（非同步）' : 'Pinned RAM (async)',
+        vramRows: ['Blk i', 'Blk i+1'],
+        ramRows: ['All blocks (pinned)'],
+        accent: true,
+        note: zh ? '側流預取下一塊，同時僅駐留 2–3 塊' : 'Side stream prefetches next 2–3 blocks',
+      },
+      {
+        title: 'Sequential',
+        sub: zh ? '逐塊同步搬運' : 'Unpinned sync stream',
+        ram: zh ? '一般 RAM（不鎖定）' : 'Unpinned RAM',
+        vramRows: ['1 block / leaf'],
+        ramRows: ['Rest of model'],
+        note: zh ? '最低 VRAM 與最低鎖定 RAM，速度最慢' : 'Lowest VRAM & no pin lock; slowest',
+      },
+    ].map((mode) => (
+      <div
+        class:list={[
+          'flex flex-col justify-between gap-3 border-t-2 pt-3',
+          mode.accent ? 'border-[var(--accent)]' : 'border-[var(--rule-strong)]',
+        ]}
+      >
+        <div>
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="font-mono text-sm font-semibold text-[var(--ink)]">{mode.title}</span>
+            <span class="text-[0.72rem] text-[var(--ink-muted)]">{mode.sub}</span>
+          </div>
+
+          <div class="mt-3 space-y-2">
+            <div class="rounded-sm border border-[var(--rule-strong)] bg-[var(--bg-elevated)] p-2">
+              <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+                GPU VRAM
+              </div>
+              <div class="flex flex-wrap gap-1">
+                {mode.vramRows.map((label) => (
+                  <span
+                    class:list={[
+                      'rounded-sm px-1.5 py-0.5 font-mono text-[0.7rem]',
+                      mode.accent
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink)] border border-[var(--rule)]',
+                    ]}
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-center font-mono text-[0.7rem] text-[var(--ink-muted)]">
+              {mode.ramRows.length > 0 ? (mode.accent ? '⇅ copy stream' : '↕ sync copy') : '—'}
+            </div>
+
+            <div class="rounded-sm border border-dashed border-[var(--rule-strong)] p-2 min-h-[52px]">
+              <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+                System RAM
+              </div>
+              {mode.ramRows.length > 0 ? (
+                <div class="flex flex-wrap gap-1">
+                  {mode.ramRows.map((label) => (
+                    <span class="rounded-sm bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[0.7rem] text-[var(--ink-secondary)]">
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span class="font-mono text-[0.7rem] text-[var(--ink-muted)]">—</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <p class="text-[0.78rem] leading-snug text-[var(--ink-muted)]">
+          {mode.note}
+        </p>
+      </div>
+    ))}
+  </div>
+</figure>

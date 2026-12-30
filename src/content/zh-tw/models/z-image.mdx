@@ -1,0 +1,61 @@
+---
+title: Z-Image（Base / Turbo）
+description: 說明 Z-Image Base 與 Turbo 的自動下載檔案提醒（官方 Turbo 為 fp32 約 24.6 GB）、Qwen3-4B 與 FLUX.1 VAE 配置、cfg - 1 換算以及 RoPE 編譯最佳化。
+kicker: Models · 05
+summary: 兼具 Base 完整度與 8 步 Turbo 速度的現代 Flow 模型，請特別留意官方 Turbo 權重為 fp32（約 24.6 GB）。
+order: 5
+archId: z_image
+folder: data/models/z_image/
+specs:
+  - label: Base / Turbo 預設
+    value: 28步 CFG 5.0 / 8步 CFG 1
+  - label: Shift（Base / Turbo）
+    value: 6.0 / 3.0
+  - label: 預設採樣器
+    value: Euler / Simple
+  - label: A1111 語法
+    value: 不支援
+  - label: 預覽解碼器
+    value: taef1
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+
+<Callout type="warning" title="官方 Turbo 權重為 fp32（約 24.6 GB）">
+  自動下載來源中，<code>z_image_bf16.safetensors</code>（Base）約 <strong>12.3 GB</strong>，但官方釋出的 <code>z_image_turbo_fp32.safetensors</code>（Turbo）為 fp32 格式，檔案高達 <strong>~24.6 GB</strong>（載入時約需 25 GB 系統 RAM）。若磁碟或 RAM 偏緊，可自行放入社群轉出的 bf16、量化 <code>.safetensors</code> 或 <code>.gguf</code> 版本到 <code>data/models/z_image/transformer/</code>。
+</Callout>
+
+<SampleSlot
+  id="model-z-image"
+  caption="建議補上：Z-Image Base（28 steps）與 Turbo（8 steps）同提示詞對比。"
+  meta="Z-Image · 1024×1024 · Euler · Simple"
+  prompt="warm sunlit reading room with timber bookshelves and linen curtain"
+  aspect="16/9"
+/>
+
+## 資料夾與自動下載來源
+
+| 槽位 | 子資料夾 | GGUF | 自動下載來源 |
+| --- | --- | --- | --- |
+| Diffusion Model | `data/models/z_image/transformer/` | 支援 | `z_image_bf16`（`Tongyi-MAI/Z-Image`）、`z_image_turbo_fp32`（`Tongyi-MAI/Z-Image-Turbo`） |
+| Text Encoder | `data/models/z_image/text_encoder/` | 支援 | `qwen3_4b_bf16`（`Tongyi-MAI/Z-Image-Turbo`） |
+| VAE | `data/models/z_image/vae/` | 不支援 | `flux1_vae.safetensors`（FLUX.1 VAE） |
+| LoRA | `data/models/z_image/lora/` | 不支援 | — |
+
+Tokenizers（含 chat template）會自動下載到 `data/models/z_image/text_encoder/`。
+
+## 變體預設與記憶體
+
+- **Base 變體**：`28` steps、`CFG 5.0`、`shift = 6.0`、`Euler` / `Simple`、`Cache warmup = 10`。
+- **Turbo 變體**：`8` steps、`CFG 1.0`（關閉負面提示詞）、`shift = 3.0`、`Euler` / `Simple`、`Cache warmup = 3`。
+- **記憶體建議（`1024×1024`）**：`Off` 約 `24 GB` VRAM、`Model` 約 `16 GB` VRAM、`Streaming` 約 `4–6 GB` VRAM，系統 RAM 建議 `32 GB+`。
+
+## 專屬實作細節
+
+- **`CFG - 1` 換算**：與 Krea 2 相同，底層使用 `cond + g * (cond - uncond)`，介面輸入的 `CFG` 會自動減 `1.0`（不低於 `0`）。
+- **`torch.compile` 優化**：
+  - 程式將原本使用複數運算的 `RopeEmbedder` 改寫為實數 `[L, D/2, 2]` cos/sin 表（避免 `torch.compile` 無法針對複數生成程式碼）。
+  - 即使設定 `cpu_offload = "off"`，Z-Image 仍會強制以 **per-block** 模式編譯 `ZImageTransformerBlock`（因外層 forward 會隨提示詞長度分岐）。
+- **GGUF 與 LoRA 相容**：自動將部分 GGUF 中的 1D `*_pad_token` 張量 reshape 為 `(1, -1)`；LoRA 同時支援 kohya、dotted-key 與 diffusers（原始鍵名或 diffusers 鍵名皆可，會自動拆分融合的 `qkv`）。
+- **不支援 A1111 語法**。

@@ -1,0 +1,106 @@
+---
+title: Cache 加速、原理與校準
+description: 詳解 Better Diffusion UI 內建的 8 種步數跳躍快取方法（SeaCache、EasyCache、SpecKCast、TeaCache、Spectrum、HiCache、TaylorSeer、DeepCache）與單模型校準教學。
+kicker: Features · 03
+summary: 透過重用或預測去噪過程中相鄰步驟的特徵變化，在不更換權重的前提下跳過重複運算。包含互動跳步模擬器與校準步驟。
+order: 3
+specs:
+  - label: 支援方法
+    value: 8 種（7 通用 + DeepCache）
+  - label: 預設方法
+    value: SeaCache
+  - label: 可校準方法
+    value: TeaCache / SpecKCast
+  - label: 校準測試圖
+    value: 6 張（steps ≥ 8）
+---
+
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+import CacheArchDiagram from '../../../components/diagrams/CacheArchDiagram.astro';
+import CacheSimulator from '../../../components/interactive/CacheSimulator';
+import cacheLight from '../../../assets/screenshots/cache-section-light.png';
+import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
+
+## 兩種快取跳步架構
+
+擴散模型在去噪的中段步驟，潛空間與主體區塊的特徵變化往往非常平滑。Better Diffusion UI 實作了兩種截然不同的跳步機制：
+
+<CacheArchDiagram locale="zh-tw" />
+
+所有方法都共用兩個邊界參數：
+- **`warmup`**（預設 `6`，Turbo 變體為 `3`，MOSS-Image 與 Z-Image Base 為 `10`）：開頭固定完整執行的步數，確保整體構圖與大結構穩定。
+- **`tail`**（預設 `1`）：結尾固定完整執行的步數，修補跳步累積的高頻細節誤差。
+
+## 互動式跳步時間軸模擬
+
+選擇不同方法與模型預設，觀察 `Warmup`、完整重算、`Skip` 與 `Tail` 的分配比例，點擊 **播放模擬** 可動態檢視執行順序：
+
+<CacheSimulator client:visible locale="zh-tw" />
+
+<SampleSlot
+  id="cache-comparison"
+  caption="建議補上：相同種子下，關閉 Cache、SeaCache 預設與 SpecKCast 的品質與秒數對比。"
+  meta="SDXL / Anima · 1024×1024 · ODE sampler"
+  prompt="architectural sunlit concrete gallery hall, sharp geometry"
+  aspect="16/9"
+/>
+
+## 全部 8 種 Cache 方法對照
+
+| 方法 | 模式 | 跳步判定 | 原理與出處 | 保留狀態數 | 可調參數（預設 / 範圍） |
+| --- | --- | --- | --- | --- | --- |
+| **SeaCache**（預設） | Feature | 自適應 | arXiv 2602.18993；對 latent 做 2D DCT-II＋Wiener 濾波（`1/f^beta`）量測累積 L1 變化 | `order + 1` | `threshold`（0–2）、`beta`（2, 0–4）、`order`（0, 0–1） |
+| **EasyCache** | Feature | 自適應 | H-EmbodVis/EasyCache；依前兩次完整運算估計的 `scale × mean(\|Δx\|)` 判定，重用上次殘差 | `1` | `threshold`（0–1） |
+| **SpecKCast** | **Output** | 自適應 | arXiv 2610.26837；跳步**完全不呼叫 denoiser**，於 7 個 DCT 頻帶以 Kalman 濾波預測輸出 | Kalman 狀態 | `threshold`（0–2）、`max_skip`（10, 1–20）、`tau`（0.1）、`temperature`（2）、`risk_decay`（0.6） |
+| **TeaCache** | Feature | 自適應 | arXiv 2411.19108；以校準後的 4 次多項式對應 timestep embedding 變化累積量 | `1` | `threshold`（0–2） |
+| **Spectrum** | Feature | 成長間隔 | hanjq17/Spectrum；間隔由 `window` 起每次加 `flex`，混合頻譜脊迴歸與線性 Taylor | `degree + 4` | `window`（2）、`flex`（0.75）、`degree`（4）、`ridge`（0.1）、`blend`（0.5） |
+| **HiCache** | Feature | 固定間隔 | arXiv 2508.16984；固定 `interval`，使用 Hermite 多項式展開殘差 | `order + 1` | `interval`（3, 2–10）、`order`（2, 1–3）、`sigma`（0.5） |
+| **TaylorSeer** | Feature | 固定間隔 | arXiv 2503.06923；固定 `interval`，以有限差分 Taylor 外推特徵 | `order + 1` | `interval`（3, 2–10）、`order`（1, 1–3） |
+| **DeepCache** | Feature | 固定間隔 | horseee/DeepCache；**SDXL / SDXL (Split) 限定**，於 UNet 淺層分支掛鉤重用深層特徵 | `1`（`branch=2` 時為 2） | `interval`（3, 2–10）、`branch`（0, 0–2） |
+
+<Callout type="note" title="為什麼介面預設選 SeaCache？">
+  SeaCache 直接觀察 latent 本身的頻域變化，不依賴特定微調模型的時間嵌入係數，因此在社群微調與合併模型間能保持最穩定的跳步節奏。
+</Callout>
+
+## 各架構與變體預設值
+
+未列出的參數均採用上表的全域預設值（`tail = 1`）。
+
+| 架構 / 變體 | `warmup` | `seacache` | `easycache` | `speckcast` | `teacache` | 額外方法 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SDXL / SDXL (Split) | `6` | `0.12` | `0.12` | `0.15` | `0.10` | `DeepCache` |
+| Anima (Standard) | `6` | `0.20` | `0.08` | `0.12` | `0.10` | — |
+| Anima (Turbo) | `3` | `0.30` | `0.15` | `0.50` | `0.10` | — |
+| Anima 3.8B | `6` | `0.30` | `0.30` | `0.60` | `0.40` | — |
+| MOSS-Image | `10` | `0.12` | `0.12` | `0.12` | `0.15` | — |
+| Krea 2 (Raw) | `6` | `0.20` | `0.12` | `0.15` | `0.15` | — |
+| Krea 2 (Turbo) | `3` | `0.30` | `0.12` | `0.50` | `0.15` | — |
+| Z-Image (Base) | `10` | `0.20` | `0.25` | `0.15` | `0.15` | — |
+| Z-Image (Turbo) | `3` | `0.30` | `0.30` | `0.50` | `0.35` | — |
+
+## 校準流程（TeaCache 與 SpecKCast）
+
+`TeaCache` 與 `SpecKCast` 內建了針對官方基礎模型的校準係數（包含 SDXL v-prediction 專用曲線），但如果你常使用差異較大的微調模型，建議執行一次單模型校準：
+
+1. 開啟右側 **Cache** 並切換到 **TeaCache** 或 **SpecKCast**。
+2. 確認目前的 **步數 ≥ 8**（`MIN_CALIBRATION_STEPS = 8`）且尺寸不要太小（需能填滿 7 個 DCT 頻帶）。
+3. 展開 **Calibration** 區塊點擊 **Calibrate**。
+4. 系統會暫時停用 LoRA、負面提示詞與快取，使用 `Euler` 與固定 6 組測試提示詞生成 **6 張圖**，擬合 TeaCache 4 次多項式以及 SpecKCast 的頻帶能量與漂移係數。
+5. 結果會儲存在該模型旁的 `<檔名>.bdui.json`（`calibration` 欄位），日後隨時可點擊 **Use built-in** 還原。
+
+## 實務注意事項與警告
+
+<ThemeScreenshot
+  light={cacheLight}
+  dark={cacheDark}
+  alt="開啟 Cache 時若使用 SDE 採樣器會顯示黃色警告"
+  caption="當選擇 Euler a、ER SDE 等會注入隨機雜訊的 SDE 採樣器並啟用 Cache 時，介面會跳出提示建議改用 ODE 採樣器。"
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
+
+- **SDE 採樣器警告**：SDE 每一步新增的隨機雜訊無法被快取完整預測，建議搭配 `Euler`、`DPM++ 2M`、`RES Multistep` 等 ODE 採樣器獲得最佳畫質與加速比。
+- **`SpecKCast` 自動切換目標**：遇到 `v_prediction` 或隨機採樣器時，會自動改預測乾淨的 `x₀` 避免雜訊污染 Kalman 狀態。
+- **編譯快取重置**：切換 `DeepCache` 的 `branch` 或在 `SpecKCast` 與其他 Feature Cache 之間切換時，會觸發 `torch.compiler.reset()`，下一輪重新生成可能會短暫重新編譯。
+- **記憶體釋放**：快取保留的歷史特徵張量會在進入 VAE 解碼前自動釋放，降低高解析度解碼時爆顯存的機率。

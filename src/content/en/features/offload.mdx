@@ -1,0 +1,103 @@
+---
+title: Offload & Memory Management
+description: How Better Diffusion UI’s 4 CPU offload modes work—including 256 MiB pinned streaming prefetch, live VRAM estimation, and GPU vendor tuning.
+kicker: Features · 01
+summary: Run 30 GB-class diffusion models on 8 GB GPUs. Understand the mechanics and tradeoffs of Off, Model, Streaming, and Sequential offload.
+order: 1
+specs:
+  - label: Default mode
+    value: Model CPU Offload
+  - label: Pin packing
+    value: 256 MiB aligned chunks
+  - label: Stream window
+    value: 2–3 blocks in VRAM
+  - label: Location
+    value: System → Memory
+---
+
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
+import Callout from '../../../components/Callout.astro';
+import OffloadFlowDiagram from '../../../components/diagrams/OffloadFlowDiagram.astro';
+import OffloadExplorer from '../../../components/interactive/OffloadExplorer';
+import systemLight from '../../../assets/screenshots/system-offload-light.png';
+import systemDark from '../../../assets/screenshots/system-offload-dark.png';
+
+## Why CPU offload matters
+
+Image generation runs sequentially through **Text Encoder → Diffusion Model / DiT → VAE**. Beyond raw weight size, peak VRAM also has to hold:
+
+- **Activations**, which grow with resolution, batch size, and extra guidance branches (such as MOSS-Image SLG).
+- **Dequantization workspace** for GGUF or non-fused quantized layers during each forward pass.
+- **Cached feature copies**, retained until right before VAE decoding when a cache method is enabled.
+
+Moving inactive modules or transformer blocks back to system RAM cuts peak VRAM dramatically while keeping full model precision intact.
+
+<OffloadFlowDiagram locale="en" />
+
+## Interactive VRAM & RAM estimator
+
+Switch offload modes and pick your GPU capacity to inspect 1024×1024 single-image estimates across every architecture:
+
+<OffloadExplorer client:visible locale="en" />
+
+## How the 4 modes work
+
+### 1. Off (Full GPU)
+
+Moves the entire pipeline onto the GPU (`pipe.to(device)`) with zero transfer overhead.
+
+- Fastest option whenever VRAM has comfortable headroom.
+- Only mode where SDXL precomputes and caches cross-attention K/V projections.
+- Fuses LoRAs in place on GPU when `Fuse LoRA` is enabled.
+
+### 2. Model CPU Offload (default)
+
+Keeps only the currently active major component (Text Encoder, Transformer, or VAE) on the GPU.
+
+Better Diffusion UI patches `accelerate` via `_KeepWeightsOffload`: when offloading a module, it restores the **original CPU weight tensors** instead of copying GPU tensors back into fresh system RAM. The one safeguard skips restoration whenever `p.dtype != cpu.dtype` (for example, an fp16 SDXL VAE that diffusers upcasts in place to fp32 on GPU).
+
+### 3. Streaming CPU Offload
+
+Built for mid- and low-VRAM GPUs where the entire DiT or UNet cannot fit at once:
+
+1. **Packed pinned RAM (`pin_packed()`)**: Torch's pinned allocator normally rounds each tensor up to a power of two (turning a 6.5 GB SDXL checkpoint into 8.6 GB of pinned RAM). Packing weights into shared **256 MiB aligned** buffers removes that bloat.
+2. **Async side-stream prefetch**: A dedicated copy stream fetches block `i + 1` while the compute stream runs block `i`, waiting on a completion event so only **2–3 blocks** sit in VRAM simultaneously.
+3. **Granular non-streamed offload**: Other components use diffusers group offloading (`leaf_level` normally, or `block_level` on `text_encoder*` modules with `.layers` so Qwen3.5 linear attention safely reads `conv1d.weight`).
+
+### 4. Sequential CPU Offload
+
+Streams one block or leaf at a time on the compute stream **without pinning system RAM**, synchronizing after each block before loading the next.
+
+- **Pros**: Lowest VRAM footprint and avoids locking an entire model inside physical RAM.
+- **Cons**: Cannot overlap transfers with compute, so generation is noticeably slower.
+
+## Settings & live VRAM bar
+
+Change **CPU Offload** and **VAE Tiling** under **System → Memory**. Every change immediately refreshes the header **VRAM** bar via `/api/vram-estimate`, breaking down encoding, generating, finishing, and offloaded RAM.
+
+<ThemeScreenshot
+  light={systemLight}
+  dark={systemDark}
+  alt="System tab CPU Offload selector and VRAM bar"
+  caption="Switch offload modes and VAE Tiling size (256–2048 px, default 512 px) under System → Memory."
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
+
+<Callout type="tip" title="Practical rule of thumb">
+  <ul>
+    <li><strong>Start with Model (default)</strong>: best balance on 12–16 GB GPUs for SDXL, Anima, and quantized large models.</li>
+    <li><strong>Header bar nearing VRAM limit</strong>: switch to <code>Streaming</code>—far faster than <code>Sequential</code> while keeping VRAM at 4–8 GB.</li>
+    <li><strong>Plenty of VRAM (24 GB+ on SDXL / Anima)</strong>: use <code>Off</code> to eliminate module-swap overhead.</li>
+    <li><strong>System RAM feeling tight</strong>: use <code>Sequential</code> to avoid pinned RAM locks, or grab a quantized build.</li>
+  </ul>
+</Callout>
+
+## Interaction with torch.compile & GPU vendors
+
+- **Per-block compilation**: Under offload, only each streamed `block.forward` is compiled so offload hooks remain outside the graph; `torch._dynamo.config.recompile_limit` is raised to at least `64` (SDXL resnets alone need 14 graphs).
+- **Z-Image exception**: Always compiled per block even with `offload="off"` because its outer forward branches on prompt length.
+- **Vendor safeguards**:
+  - Windows HIP sets `GPU_MAX_RESOURCE_CACHE_SIZE=0` and `GPU_MAX_HW_QUEUES=8` so copy streams do not stall behind compute/preview streams.
+  - Windows ROCm `Sequential` issues a full device synchronize after each block offload to avoid racing queued copies.
+  - Intel Arc A-Series lacks fp64, so RoPE and timestep tables compute on CPU; WSL2 Intel sets `NEO_OverrideMaxMemAllocSizeMb=4095` to lift the 1 GiB single-allocation driver cap for MOSS-Image.
+  - Interrupted runs always call `reset_streamed_blocks()` in a `finally` block so weights safely return to CPU.

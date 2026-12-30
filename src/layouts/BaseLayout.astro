@@ -1,0 +1,124 @@
+---
+import '../styles/global.css';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+import { SITE_STRINGS, switchLocaleHref, type Locale } from '../lib/i18n';
+
+interface Props {
+  locale: Locale;
+  title: string;
+  description: string;
+  fullTitle?: boolean;
+}
+
+const { locale, title, description, fullTitle = false } = Astro.props;
+const strings = SITE_STRINGS[locale];
+const pageTitle = fullTitle ? title : `${title} — Better Diffusion UI`;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const enUrl = new URL(switchLocaleHref(Astro.url.pathname, 'en'), Astro.site);
+const zhUrl = new URL(switchLocaleHref(Astro.url.pathname, 'zh-tw'), Astro.site);
+const faviconUrl = `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/favicon.svg`;
+---
+
+<!doctype html>
+<html lang={strings.htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={faviconUrl} />
+    <link rel="canonical" href={canonical.href} />
+    <link rel="alternate" hreflang="en" href={enUrl.href} />
+    <link rel="alternate" hreflang="zh-Hant-TW" href={zhUrl.href} />
+    <link rel="alternate" hreflang="x-default" href={enUrl.href} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical.href} />
+    <meta property="og:locale" content={locale === 'zh-tw' ? 'zh_TW' : 'en_US'} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('bdui-site-theme');
+          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const isDark = saved ? saved === 'dark' : prefersDark;
+          document.documentElement.classList.toggle('dark', isDark);
+        } catch {
+          if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            document.documentElement.classList.add('dark');
+          }
+        }
+      })();
+    </script>
+  </head>
+  <body class="flex flex-col min-h-dvh bg-[var(--bg)] text-[var(--ink)]">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded focus:bg-[var(--ink)] focus:px-3 focus:py-2 focus:text-sm focus:text-[var(--bg)]"
+    >
+      {strings.skipToContent}
+    </a>
+    <Header locale={locale} />
+    <main id="main-content" class="flex-1 w-full">
+      <slot />
+    </main>
+    <Footer locale={locale} />
+
+    <dialog id="bdui-lightbox" class="lightbox" aria-label={strings.article.closeLightbox}>
+      <div class="relative flex flex-col items-center gap-3 p-2">
+        <img id="bdui-lightbox-img" src="" alt="" class="max-h-[84vh] max-w-[92vw] rounded border border-[var(--rule-strong)] bg-[var(--surface)] shadow-2xl object-contain" />
+        <div class="flex items-center gap-4 text-xs text-[#f3f2ee]/90">
+          <span id="bdui-lightbox-caption" class="max-w-[70vw] text-center"></span>
+          <button
+            type="button"
+            id="bdui-lightbox-close"
+            class="cursor-pointer rounded border border-white/25 px-2.5 py-1 text-xs text-white hover:bg-white/10"
+          >
+            {strings.article.closeLightbox}
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <script>
+      const dialog = document.getElementById('bdui-lightbox') as HTMLDialogElement | null;
+      const imgEl = document.getElementById('bdui-lightbox-img') as HTMLImageElement | null;
+      const capEl = document.getElementById('bdui-lightbox-caption');
+      const closeBtn = document.getElementById('bdui-lightbox-close');
+
+      document.addEventListener('click', (e) => {
+        const trigger = (e.target as HTMLElement | null)?.closest('[data-lightbox-trigger]') as HTMLElement | null;
+        if (!trigger || !dialog || !imgEl) return;
+        const isDark = document.documentElement.classList.contains('dark');
+        const src = isDark
+          ? trigger.dataset.lightboxDark || trigger.dataset.lightboxLight || ''
+          : trigger.dataset.lightboxLight || trigger.dataset.lightboxDark || '';
+        if (!src) return;
+        imgEl.src = src;
+        imgEl.alt = trigger.dataset.lightboxAlt || '';
+        if (capEl) capEl.textContent = trigger.dataset.lightboxAlt || '';
+        dialog.showModal();
+      });
+
+      closeBtn?.addEventListener('click', () => dialog?.close());
+      dialog?.addEventListener('click', (e) => {
+        if (e.target === dialog) dialog.close();
+      });
+
+      // Keep theme synced with OS changes unless the user chose explicitly
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', (ev) => {
+        try {
+          if (!localStorage.getItem('bdui-site-theme')) {
+            document.documentElement.classList.toggle('dark', ev.matches);
+          }
+        } catch {
+          document.documentElement.classList.toggle('dark', ev.matches);
+        }
+      });
+    </script>
+  </body>
+</html>

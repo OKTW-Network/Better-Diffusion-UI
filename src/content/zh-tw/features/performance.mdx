@@ -1,0 +1,71 @@
+---
+title: 效能與量化加速
+description: 說明 torch.compile、Triton、Faster Quantized Models（quant_matmul）、量化 safetensors、GGUF 支援範圍、INT8 Attention、Fuse LoRA、TunableOp、快速載入與 VAE Tiling。
+kicker: Features · 04
+summary: 除了 Offload 與 Cache，了解如何依據顯示卡世代與模型格式，正確搭配編譯、低精度核函數、GGUF 與精度設定榨出最高速度。
+order: 4
+specs:
+  - label: 量化格式
+    value: FP8 / INT8 / W3–W6A8 / W4A4 / GGUF
+  - label: 快速載入
+    value: 16 執行緒 · 32 MiB 切片
+  - label: VAE Tiling
+    value: 預設 512 px（25% 重疊）
+  - label: 設定位置
+    value: System → Performance
+---
+
+import Callout from '../../../components/Callout.astro';
+import QuantFlowDiagram from '../../../components/diagrams/QuantFlowDiagram.astro';
+
+## 量化權重加速路徑
+
+並非所有「變小的檔案」都能自動變快：有些格式能直接呼叫低精度 fused GEMM 核函數，有些則只是節省顯存／磁碟，每一步仍需先解量化回 bf16/fp16 再計算。
+
+<QuantFlowDiagram locale="zh-tw" />
+
+## torch.compile 與 Triton
+
+在啟動時，Better Diffusion UI 會實際編譯一個測試核函數（`_triton_available()`），而不是盲信 PyTorch 的 `has_triton()`。若環境缺少 C 編譯器或 Triton 損壞，介面會自動停用 `torch.compile` 並記錄實際錯誤。
+
+- **首次編譯開銷**：開啟後第一張圖（或更改寬高、批次、架構）會花費額外時間編譯，之後同規格生成會明顯加速。可從歷史紀錄的 Params 檢視器查看 `compile` 階段秒數。
+- **GTX 16 / RTX 20 提醒**：自 Triton 3.3 起，這兩代顯示卡已不在官方支援範圍內，開啟 `torch.compile` 可能失敗或沒有加速效果。
+- **Windows AMD / Intel**：AMD 建議安裝 VS Build Tools（否則退回 TinyCC），Intel **必須**安裝 VS Build Tools。
+
+## Faster Quantized Models（quant_matmul）
+
+支援辨識 `comfy_quant`、`_quantization_metadata` 與 `unsloth_metadata` 三種標記，涵蓋以下 `.safetensors` 量化格式：
+
+- **可走 comfy-kitchen fused kernel（NVIDIA / AMD 免 Triton）**：`int8_tensorwise`（含 Unsloth `Int8Tensor`）、`w3a8_int8`、`asym_w4a8_int8`、`w5a8_int8`、`w6a8_int8`。ROCm 上會自動以 `float32` 輸出迴避 RDNA4 bf16 核函數錯誤。
+- **需要 Triton + `torch.compile`**：`float8_e4m3fn`、`float8_e5m2`（需 RTX 40+ / RDNA4 硬體 FP8 支援）、`convrot_w4a4`，以及 Intel GPU 上所有加速路徑。
+- **僅在關閉 `torch.compile` 時使用 fused kernel**：`awq_w4a16` 與 `svdquant_w4a4`（需 NVIDIA SM ≥ 8.0 或 HIP）。
+- **不會走 `quant_matmul`（每步解量化，但大幅省顯存）**：`gguf`、`mxfp8`、`nvfp4`，以及含 `weight_correction`、`pre_quant_scale`、`weight_zero_point` 或維度非 16 倍數的圖層。
+
+<Callout type="note" title="小批次輸入維持 dense">
+  像 timestep embedding 這類輸入列數 `≤ 16` 的線性層會維持原始精度運算，避免整數／FP8 矩陣乘法反而變慢。另外系統會停用 comfy-kitchen 的 Triton 後端，以避開已知的 FP8/NVFP4 靜默解碼錯誤。
+</Callout>
+
+## GGUF 支援格式與資料夾限制
+
+內建 12 種量化解碼器（外加 `F32` / `F16` / `BF16`）：
+`Q8_0`、`Q4_0`、`Q4_1`、`Q5_0`、`Q5_1`、`Q2_K`、`Q3_K`、`Q4_K`、`Q5_K`、`Q6_K`、`IQ4_NL`、`IQ4_XS`。
+
+對 Qwen3.5 權重會自動還原 llama.cpp 的轉換配置，但 **並非所有資料夾都允許放 GGUF**：
+
+| 狀態 | 資料夾 |
+| --- | --- |
+| **允許** | `sdxl/unet`、`anima/transformer`、`anima/text_encoder`、`anima_3_8b/transformer`、`anima_3_8b/text_encoder_2`、`moss_image/transformer`、`moss_image/text_encoder`、`krea2/transformer`、`krea2/text_encoder`、`z_image/transformer`、`z_image/text_encoder` |
+| **不允許** | `sdxl/checkpoint`、`sdxl/text_encoder`、`sdxl/text_encoder_2`、任何 `vae/`、任何 `lora/` |
+
+## 其他系統效能與精度選項
+
+| 選項 | 預設 | 說明與建議 |
+| --- | --- | --- |
+| **INT8 Attention** | 關閉 | 呼叫 `comfy_kitchen.int8_attention` 加速長序列注意力（介面依硬體支援自動決定可否啟用）。切換後會重置 compiler，但不必重載權重。 |
+| **Fuse LoRA** | 關閉 | 關閉時每步動態套用 LoRA 並可免重載調整強度；開啟時於載入階段直接融合進 GPU 密集權重，但**改變強度會觸發重新載入**（量化層則維持未融合固定強度）。 |
+| **TunableOp** | 關閉 | 僅限 CUDA / ROCm。首次以特定寬高／批次生成時會進行核函數調校並將結果快取到 `data/tunableop/results_*.csv`（動態 `M=True` 讓不同提示詞長度可共用）。 |
+| **Fast Model Loading** | 開啟 | 以 `16` 條執行緒、`32 MiB` 切片平行讀取 `.safetensors` 與 `.gguf` 權重。若磁碟／記憶體壓力過大或遇到環境相容問題，關閉即可改回 mmap。 |
+| **Compute Precision** | `auto` | `auto` 優先選用 `bf16`（不支援 bf16 的 CUDA 卡改 `fp16`）；SDXL 會額外掃描 UNet 張量分布決定 `bf16` 或 `fp16`。部分新模型強制選 `fp16` 會出現全黑圖。 |
+| **VAE Precision** | `auto` | 預設 `bf16`；若解碼畫面異常或速度異常緩慢，可試著切到 `fp32`（會消耗兩倍 VAE 顯存）。 |
+| **VAE Tiling (px)** | 開啟 / `512` | 將大圖切塊解碼（範圍 `256–2048`，間距 `64`，保留 25% 重疊），大幅降低解碼瞬間的 VRAM 峰值。 |
+| **CPU Random** | 開啟 | 在 CPU 產生種子雜訊再搬到 GPU，確保跨顯卡重現一致結果。 |

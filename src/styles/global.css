@@ -1,0 +1,385 @@
+@import "@fontsource-variable/geist";
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Visual Gallery (adapted for sparse imagery): monochrome warm exhibition palette + restrained amber accent */
+:root {
+  color-scheme: light;
+  --bg: #f7f6f2;
+  --bg-elevated: #fdfcf9;
+  --surface: #ffffff;
+  --surface-subtle: #eeece5;
+  --ink: #141413;
+  --ink-secondary: #3f3e3a;
+  --ink-muted: #63615b;
+  --rule: #dfdcd4;
+  --rule-strong: #c8c4b9;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-soft: rgb(180 83 9 / 0.08);
+  --accent-ink: #ffffff;
+  --ok: #15803d;
+  --ok-soft: rgb(21 128 61 / 0.09);
+  --warn: #b45309;
+  --warn-soft: rgb(180 83 9 / 0.09);
+  --danger: #b91c1c;
+  --danger-soft: rgb(185 28 28 / 0.09);
+  --chart-a: #141413;
+  --chart-b: #b45309;
+  --chart-c: #57534e;
+  --chart-d: #a8a29e;
+  --chart-track: #e6e3db;
+  --header-bg: rgb(247 246 242 / 0.88);
+  --shadow-popover: 0 18px 48px -12px rgb(20 20 19 / 0.14), 0 0 0 1px rgb(20 20 19 / 0.06);
+  --font-sans: "Geist Variable", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, monospace;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #121211;
+  --bg-elevated: #171715;
+  --surface: #1b1b19;
+  --surface-subtle: #232320;
+  --ink: #f3f2ee;
+  --ink-secondary: #cfcdc6;
+  --ink-muted: #9c9a93;
+  --rule: #2b2b28;
+  --rule-strong: #3d3c37;
+  --accent: #e59a28;
+  --accent-hover: #f2ae45;
+  --accent-soft: rgb(229 154 40 / 0.13);
+  --accent-ink: #141413;
+  --ok: #4ade80;
+  --ok-soft: rgb(74 222 128 / 0.12);
+  --warn: #fbbf24;
+  --warn-soft: rgb(251 191 36 / 0.12);
+  --danger: #f87171;
+  --danger-soft: rgb(248 113 113 / 0.12);
+  --chart-a: #f3f2ee;
+  --chart-b: #e59a28;
+  --chart-c: #a8a29e;
+  --chart-d: #57534e;
+  --chart-track: #272724;
+  --header-bg: rgb(18 18 17 / 0.88);
+  --shadow-popover: 0 22px 54px -12px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-size: 1rem;
+    line-height: 1.65;
+    overflow-x: clip;
+  }
+
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Shiki dual theme switching */
+.astro-code,
+.astro-code span {
+  background-color: var(--surface-subtle) !important;
+}
+
+.dark .astro-code,
+.dark .astro-code span {
+  color: var(--shiki-dark) !important;
+  background-color: var(--surface-subtle) !important;
+  font-style: var(--shiki-dark-font-style) !important;
+  font-weight: var(--shiki-dark-font-weight) !important;
+}
+
+/* Editorial gallery article prose */
+.article-prose {
+  color: var(--ink-secondary);
+  font-size: 1.015rem;
+  line-height: 1.78;
+}
+
+.article-prose > * + * {
+  margin-top: 1.25rem;
+}
+
+.article-prose h2 {
+  color: var(--ink);
+  font-size: clamp(1.5rem, 2.3vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin-top: 3.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 5.5rem;
+}
+
+.article-prose > h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.article-prose h3 {
+  color: var(--ink);
+  font-size: 1.18rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  margin-top: 2.25rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.article-prose h4 {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 1.6rem;
+}
+
+.article-prose p strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.article-prose a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1.5px;
+  transition: color 140ms ease;
+}
+
+.article-prose a:hover {
+  color: var(--accent);
+}
+
+.article-prose ul,
+.article-prose ol {
+  padding-left: 1.35rem;
+}
+
+.article-prose ul {
+  list-style-type: disc;
+}
+
+.article-prose ol {
+  list-style-type: decimal;
+}
+
+.article-prose li {
+  margin-top: 0.45rem;
+  padding-left: 0.2rem;
+}
+
+.article-prose li::marker {
+  color: var(--ink-muted);
+}
+
+.article-prose li strong {
+  color: var(--ink);
+}
+
+.article-prose blockquote {
+  border-left: 2px solid var(--accent);
+  padding: 0.25rem 0 0.25rem 1.15rem;
+  color: var(--ink-muted);
+}
+
+.article-prose :not(pre) > code {
+  font-size: 0.87em;
+  padding: 0.14em 0.4em;
+  border-radius: 4px;
+  background-color: var(--surface-subtle);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  word-break: break-word;
+}
+
+.article-prose pre {
+  margin: 1.5rem 0;
+  padding: 1.1rem 1.25rem;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background-color: var(--surface-subtle) !important;
+  overflow-x: auto;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.article-prose pre code {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  font-size: inherit;
+}
+
+.article-prose hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 3rem 0;
+}
+
+/* Responsive hairline tables */
+.article-prose .table-wrap,
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 1.5rem 0;
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.article-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 1.5rem 0;
+  display: block;
+  overflow-x: auto;
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.article-prose table thead,
+.article-prose table tbody {
+  display: table;
+  width: 100%;
+}
+
+.article-prose table th,
+.article-prose table td {
+  padding: 0.7rem 0.9rem 0.7rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+}
+
+.article-prose table th {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.article-prose table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.article-prose table td code {
+  white-space: nowrap;
+}
+
+/* Full-bleed breakout blocks inside articles (diagrams, interactive islands, screenshots) */
+.article-breakout {
+  margin: 2.25rem 0;
+}
+
+@media (min-width: 1120px) {
+  .article-breakout-wide {
+    margin-left: -3rem;
+    margin-right: -3rem;
+  }
+}
+
+/* Theme screenshot automatic visibility */
+.theme-shot-dark {
+  display: none;
+}
+
+.dark .theme-shot-light {
+  display: none;
+}
+
+.dark .theme-shot-dark {
+  display: block;
+}
+
+/* Smooth disclosure styling */
+details > summary {
+  list-style: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Keyframe for CacheSimulator step pulse */
+@keyframes step-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.step-active {
+  animation: step-pulse 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .step-active {
+    animation: none;
+  }
+}
+
+/* Lightbox dialog */
+dialog.lightbox {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: 96vw;
+  max-height: 94vh;
+  margin: auto;
+}
+
+dialog.lightbox::backdrop {
+  background: rgb(10 10 9 / 0.85);
+  backdrop-filter: blur(6px);
+}

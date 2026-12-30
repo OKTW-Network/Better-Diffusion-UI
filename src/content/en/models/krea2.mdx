@@ -1,0 +1,63 @@
+---
+title: Krea 2 (Raw / Turbo)
+description: Guide to Krea 2 manual download sources (gated official repos), auto-downloaded Qwen3-VL-4B and Qwen-Image VAE, automatic resolution-aware shift, and cfg - 1 scaling.
+kicker: Models · 04
+summary: High-fidelity modern backbone whose official transformer weights are gated—download the main weights manually while text encoder and VAE fetch automatically.
+order: 4
+archId: krea2
+folder: data/models/krea2/
+licenseNote: Gated official repository; diffusion weights are not auto-downloaded.
+specs:
+  - label: Raw / Turbo defaults
+    value: 28 @ CFG 5.5 / 8 @ CFG 1
+  - label: Default sampler
+    value: Euler / Simple
+  - label: Manual Shift
+    value: None (auto per resolution)
+  - label: A1111 syntax
+    value: Not supported
+  - label: Live preview
+    value: taew2_1
+---
+
+import Callout from '../../../components/Callout.astro';
+import SampleSlot from '../../../components/SampleSlot.astro';
+
+<Callout type="warning" title="Manual download required for main weights (Gated)">
+  Krea's official repositories require accepting gated license terms, so Better Diffusion UI <strong>does not auto-download</strong> <code>krea2/transformer/</code> weights.
+  Grab them from a manual source below (or via <strong>Models → Civitai</strong>):
+  <ul>
+    <li><a href="https://huggingface.co/krea/Krea-2-Raw" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Raw</a></li>
+    <li><a href="https://huggingface.co/krea/Krea-2-Turbo" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Turbo</a></li>
+    <li><a href="https://huggingface.co/Comfy-Org/Krea-2" target="_blank" rel="noopener noreferrer">huggingface.co/Comfy-Org/Krea-2</a></li>
+  </ul>
+</Callout>
+
+<SampleSlot
+  id="model-krea2"
+  caption="Suggested render: Krea 2 Raw (28 steps) vs Turbo (8 steps)."
+  meta="Krea 2 · 1024×1024 · Euler · Simple"
+  prompt="overcast coastal highway photography, natural grain, moody basalt cliffs"
+  aspect="16/9"
+/>
+
+## Folders & components
+
+| Slot | Subfolder | GGUF | Source |
+| --- | --- | --- | --- |
+| Diffusion Model | `data/models/krea2/transformer/` | Yes | **Manual download** (Raw / Turbo / quant / GGUF) |
+| Text Encoder | `data/models/krea2/text_encoder/` | Yes | Auto-download `qwen3_vl_4b_instruct_bf16` (`Qwen/Qwen3-VL-4B-Instruct`) |
+| VAE | `data/models/krea2/vae/` | No | Auto-download `qwen_image_vae.safetensors` (`Qwen/Qwen-Image`) |
+| LoRAs | `data/models/krea2/lora/` | No | — |
+
+Memory at `1024×1024`: quantized weights use `16–20 GB` VRAM on Model Offload or `6–8 GB` on Streaming (`32 GB+` RAM). Full weights use `40–48 GB` on Off, `~32 GB` on Model, or `6–8 GB` on Streaming (`64 GB+` RAM).
+
+## Variants & specific behaviors
+
+- **Raw**: `28` steps, `CFG 5.5`, `Euler` / `Simple`, Cache `warmup = 6`.
+- **Turbo**: `8` steps, `CFG 1.0` (skips negative branch), `Euler` / `Simple`, Cache `warmup = 3`.
+- **Automatic resolution-aware `shift`**: There is no manual `shift` slider—Raw interpolates `μ` from `0.5` (`base_seq=256`) to `1.15` (`max_seq=6400`), while Turbo uses a fixed `exp(1.15) ≈ 3.158`.
+- **`CFG - 1` scaling**: Because `Krea2Pipeline` computes `cond + g * (cond - uncond)`, your UI `CFG` is mapped to `max(cfg - 1.0, 0.0)` (`CFG 5.5` → `guidance_scale 4.5`; `CFG 1.0` disables negative guidance).
+- **Text encoder & LoRAs**: Skips building the Qwen3-VL-4B vision tower; pads positive/negative prompts to a shared length (max 512) for matching `position_ids`. Supports kohya, AI-Toolkit, and dotted-key LoRAs including `.diff_b` bias deltas.
+- **Legacy migration**: Old images saved with `architecture = "krea2_turbo"` automatically migrate to `("krea2", "turbo")` when restoring parameters.
+- **No A1111 prompt syntax**.
