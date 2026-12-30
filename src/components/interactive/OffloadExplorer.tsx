@@ -22,8 +22,8 @@ const MODE_META: Record<
   },
   streaming: {
     label: 'Streaming',
-    zhDesc: '將區塊打包進 256 MiB 對齊的 pinned RAM，透過獨立 copy stream 非同步預取下一個區塊，顯存峰值壓至 2–3 塊。',
-    enDesc: 'Packs weights into 256 MiB aligned pinned RAM and prefetches blocks asynchronously on a side stream (2–3 blocks in VRAM).',
+    zhDesc: '將整個模型打包進多塊共享 pinned RAM 緩衝區（預設每塊 256 MiB，依剩餘量與單張量大小調整，張量以 512 bytes 對齊以減少 PyTorch 記憶體浪費），透過獨立 copy stream 非同步預取下一個區塊，顯存峰值壓至 2–3 塊。',
+    enDesc: 'Packs the entire model into multiple shared pinned-RAM buffers (256 MiB by default, scaled to remaining or single-tensor size, 512-byte tensor alignment) and prefetches asynchronously on a side stream (2–3 blocks in VRAM).',
   },
   sequential: {
     label: 'Sequential',

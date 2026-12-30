@@ -1,14 +1,14 @@
 ---
 title: Offload 原理及設定
-description: 深入解析 Better Diffusion UI 的 4 種 CPU Offload 模式、256 MiB Pinned 串流預取機制、VRAM 預估器與跨 GPU 廠商調校細節。
+description: 深入解析 Better Diffusion UI 的 4 種 CPU Offload 模式、Pinned 記憶體打包與串流預取機制、VRAM 預估器與跨 GPU 廠商調校細節。
 kicker: Features · 01
 summary: 為什麼 8 GB 顯卡也能執行 30 GB 等級的現代擴散模型？了解 Off、Model、Streaming 與 Sequential 四種卸載策略的原理與取捨。
 order: 1
 specs:
   - label: 預設模式
     value: Model CPU Offload
-  - label: 串流區塊對齊
-    value: 256 MiB pinned chunks
+  - label: 串流打包方式
+    value: 共享 pinned 緩衝區（512 B 對齊）
   - label: 預取上限
     value: 2–3 blocks in VRAM
   - label: 設定位置
@@ -60,7 +60,7 @@ Better Diffusion UI 內建 `_KeepWeightsOffload` 機制，修正了 `accelerate`
 
 專為「VRAM 不足以塞進整顆 DiT／UNet」的中低顯存顯示卡設計。運作機制有三個關鍵最佳化：
 
-1. **打包固定記憶體（`pin_packed()`）**：PyTorch 原本對每個張量單獨申請 pinned RAM 時，會向上捨入到 2 的次方（例如 6.5 GB 的 SDXL 會膨脹成 8.6 GB）。因此程式將參數與緩衝區打包進 **256 MiB 對齊** 的共享 pinned 緩衝區。
+1. **打包固定記憶體（`pin_packed()`）**：Streaming 仍會將**整個模型權重**鎖定在系統 pinned RAM 中，但 PyTorch 原本對每個張量單獨申請 pinned RAM 時，會向上捨入到 2 的次方（例如 6.5 GB 的 SDXL 會膨脹成 8.6 GB）。因此程式改為建立**多塊共享的 pinned 緩衝區**（依 2 的次方配置，預設單塊上限為 `256 MiB`；剩餘量較小時改配較小的 2 的次方緩衝區，若單一張量超過 `256 MiB` 則配置該張量所需的 2 的次方大小），再把多個張量依序塞進緩衝區中（張量之間以 `512 bytes` 對齊），把額外浪費壓到最低。
 2. **雙流非同步預取**：在獨立的 copy stream 提前將第 `i + 1` 個區塊搬進 GPU，同時計算 stream 仍在運算第 `i` 個區塊。結束後記錄釋放事件並限制等待上限，使 VRAM 內同時最多只有 **2–3 個區塊**（依複製與計算速度自動變化）。
 3. **細粒度非串流模組**：其餘模組改用 group offloading（一般為 `leaf_level`；若 `text_encoder*` 具備 `.layers` 列表則改用 `block_level`，確保像 Qwen3.5 線性注意力直接讀取 `conv1d.weight` 時不會出錯）。
 

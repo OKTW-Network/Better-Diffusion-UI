@@ -1,6 +1,6 @@
 ---
 title: Offload & Memory Management
-description: How Better Diffusion UI’s 4 CPU offload modes work—including 256 MiB pinned streaming prefetch, live VRAM estimation, and GPU vendor tuning.
+description: How Better Diffusion UI’s 4 CPU offload modes work—including packed pinned-RAM streaming prefetch, live VRAM estimation, and GPU vendor tuning.
 kicker: Features · 01
 summary: Run 30 GB-class diffusion models on 8 GB GPUs. Understand the mechanics and tradeoffs of Off, Model, Streaming, and Sequential offload.
 order: 1
@@ -8,7 +8,7 @@ specs:
   - label: Default mode
     value: Model CPU Offload
   - label: Pin packing
-    value: 256 MiB aligned chunks
+    value: Shared pinned buffers (512 B aligned)
   - label: Stream window
     value: 2–3 blocks in VRAM
   - label: Location
@@ -60,7 +60,7 @@ Better Diffusion UI patches `accelerate` via `_KeepWeightsOffload`: when offload
 
 Built for mid- and low-VRAM GPUs where the entire DiT or UNet cannot fit at once:
 
-1. **Packed pinned RAM (`pin_packed()`)**: Torch's pinned allocator normally rounds each tensor up to a power of two (turning a 6.5 GB SDXL checkpoint into 8.6 GB of pinned RAM). Packing weights into shared **256 MiB aligned** buffers removes that bloat.
+1. **Packed pinned RAM (`pin_packed()`)**: Streaming still locks the **entire model** in pinned system RAM. Because PyTorch's pinned allocator rounds every individual allocation up to a power of two (turning SDXL's 6.5 GB of weights into 8.6 GB when pinned tensor by tensor), Better Diffusion UI allocates **multiple shared power-of-two pinned buffers** (typically up to `256 MiB` each—smaller for the final remainder, or larger if a single tensor exceeds `256 MiB`) and packs tensors sequentially into the first buffer with room left at `512-byte` alignment.
 2. **Async side-stream prefetch**: A dedicated copy stream fetches block `i + 1` while the compute stream runs block `i`, waiting on a completion event so only **2–3 blocks** sit in VRAM simultaneously.
 3. **Granular non-streamed offload**: Other components use diffusers group offloading (`leaf_level` normally, or `block_level` on `text_encoder*` modules with `.layers` so Qwen3.5 linear attention safely reads `conv1d.weight`).
 

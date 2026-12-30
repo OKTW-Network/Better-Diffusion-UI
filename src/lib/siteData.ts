@@ -51,8 +51,8 @@ export const ARCH_MEMORY_ROWS: ArchMemoryRow[] = [
     vram: { off: [8, 12], model: [6, 8], streaming: [4, 6], sequential: [3, 4] },
     ramMin: 16,
     ramMax: 16,
-    ramPinnedNoteZh: '16 GB+ 建議；Streaming 會以 256 MiB 區塊鎖定 pinned RAM',
-    ramPinnedNoteEn: '16 GB+ recommended; Streaming packs weights into 256 MiB pinned chunks',
+    ramPinnedNoteZh: '16 GB+ 建議；Streaming 會將整個模型打包進多塊共享 pinned RAM 緩衝區（減少對齊膨脹）',
+    ramPinnedNoteEn: '16 GB+ recommended; Streaming packs the full model into shared pinned-RAM buffers (reduces rounding bloat)',
   },
   {
     id: 'anima',

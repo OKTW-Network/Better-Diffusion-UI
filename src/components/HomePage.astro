@@ -21,7 +21,7 @@ const highlights = zh
       { n: '01', title: '免安裝獨立環境', body: '首次啟動自動在單一資料夾內透過 uv 建立 Python 與對應顯示卡的 PyTorch，不影響系統環境。' },
       { n: '02', title: '三大 GPU 廠商支援', body: '跨 Windows、Linux、WSL2 自動偵測 NVIDIA、AMD、Intel 顯示卡；支援 ARM64（NVIDIA）。' },
       { n: '03', title: '多架構與 Civitai', body: '內建 SDXL、Anima / 3.8B、MOSS-Image、Krea 2、Z-Image，搭配模型管理與 Civitai 一鍵下載。' },
-      { n: '04', title: '低顯存 Offload', body: '4 段 CPU Offload（含 256 MiB pinned 串流預取）與即時 VRAM/RAM 預估，小顯卡也能跑大模型。' },
+      { n: '04', title: '低顯存 Offload', body: '4 段 CPU Offload（含 pinned 記憶體非同步串流預取）與即時 VRAM/RAM 預估，小顯卡也能跑大模型。' },
       { n: '05', title: '8 種快取與量化加速', body: '支援 SeaCache、SpecKCast、TeaCache 校準，以及 torch.compile、FP8/INT8 與 GGUF 權重。' },
       { n: '06', title: '桌面與手機都順手', body: '區網手機掃描 QR Code 即可操作與預覽；PNG 內嵌完整參數，歷史紀錄一鍵還原。' },
     ]
@@ -29,7 +29,7 @@ const highlights = zh
       { n: '01', title: 'Self-contained & portable', body: 'First launch sets up Python and vendor-matched PyTorch inside one folder via bundled uv—no system clutter.' },
       { n: '02', title: 'NVIDIA, AMD & Intel', body: 'Auto-detects hardware across Windows, Linux, WSL2, and Linux ARM64 (NVIDIA only).' },
       { n: '03', title: '6 architectures & Civitai', body: 'Supports SDXL, Anima / 3.8B, MOSS-Image, Krea 2, and Z-Image with a built-in Models manager and Civitai search.' },
-      { n: '04', title: 'Memory-friendly Offload', body: 'Four CPU offload modes (including 256 MiB pinned streaming prefetch) plus live sidebar VRAM/RAM estimates.' },
+      { n: '04', title: 'Memory-friendly Offload', body: 'Four CPU offload modes (including async pinned-RAM streaming prefetch) plus live sidebar VRAM/RAM estimates.' },
       { n: '05', title: '8 cache methods & quants', body: 'SeaCache, SpecKCast, calibrated TeaCache, torch.compile, FP8/INT8 fused kernels, and GGUF weights.' },
       { n: '06', title: 'Desktop & mobile ready', body: 'Scan a QR code to control and preview from a phone on your LAN. PNGs embed full params for one-click restore.' },
     ];
