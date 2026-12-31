@@ -24,14 +24,23 @@ interface Props {
   headings?: MarkdownHeading[];
   prev?: LinkTarget | null;
   next?: LinkTarget | null;
+  ogImage?: string;
+  ogImageAlt?: string;
 }
 
-const { locale, title, description, kicker, summary, specs, headings = [], prev, next } = Astro.props;
+const { locale, title, description, kicker, summary, specs, headings = [], prev, next, ogImage, ogImageAlt } = Astro.props;
 const strings = SITE_STRINGS[locale];
 const tocItems = headings.filter((h) => h.depth === 2);
 ---
 
-<BaseLayout locale={locale} title={title} description={description}>
+<BaseLayout
+  locale={locale}
+  title={title}
+  description={description}
+  ogType="article"
+  ogImage={ogImage}
+  ogImageAlt={ogImageAlt}
+>
   <article class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-12 sm:pt-16 pb-8">
     <header class="max-w-[54rem]">
       {kicker && (
