@@ -1,18 +1,17 @@
 ---
 title: Offload 原理及設定
-description: 深入解析 Better Diffusion UI 的 4 種 CPU Offload 模式、Pinned 記憶體打包與串流預取機制、VRAM 預估器與跨 GPU 廠商調校細節。
-kicker: Features · 01
-summary: 為什麼 8 GB 顯卡也能執行 30 GB 等級的現代擴散模型？了解 Off、Model、Streaming 與 Sequential 四種卸載策略的原理與取捨。
-order: 1
+description: 說明 Better Diffusion UI 的 4 種 CPU Offload 模式、VRAM 與系統記憶體用量參考，以及不同顯示卡與記憶體容量的選用建議。
+kicker: 功能教學 · 01
+summary: 說明 4 種 CPU Offload 模式的運作差異、VRAM 與系統記憶體參考用量，以及不同硬體的選用建議。
 specs:
   - label: 預設模式
-    value: Model CPU Offload
-  - label: 串流打包方式
-    value: 共享 pinned 緩衝區（512 B 對齊）
-  - label: 預取上限
-    value: 2–3 blocks in VRAM
+    value: 模型 CPU Offload
+  - label: 支援模式
+    value: 關閉 / 模型 / 串流 / 逐層
+  - label: 最低 VRAM 需求
+    value: 最低約 3–6 GB VRAM
   - label: 設定位置
-    value: System → Memory
+    value: 系統 → 記憶體
 ---
 
 import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
@@ -24,80 +23,75 @@ import systemDark from '../../../assets/screenshots/system-offload-dark.png';
 
 ## 為什麼需要 CPU Offload
 
-生成一張圖片的完整流程並不是把所有權重同時運算：它會依序經過 **Text Encoder（文字編碼）→ Diffusion Model / DiT（多步去噪）→ VAE（影像解碼）**。除了模型權重本身，VRAM 還必須容納：
+生成一張圖片會依序經過三個階段：**文字編碼 → 圖片生成（去噪）→ 影像解碼（VAE）**，並不需要所有模型元件同時留在顯示卡記憶體（VRAM）裡。除了模型本身的大小外，VRAM 還必須容納：
 
-- **啟用值（Activations）**：隨解析度與 Batch Size 成長，若啟用 SLG 第 3 分支也會增加峰值。
-- **解量化暫存空間**：未啟用 `quant_matmul` 的量化模型與 GGUF 權重，在前向傳遞時會暫時還原權重矩陣。
-- **Cache 歷史特徵**：Feature Cache 會額外保留 `1` 到 `order + 1` 份特徵張量直到進入 VAE 解碼前才釋放。
+- **運算暫存**：隨解析度與單批張數增加（啟用額外引導分支時也會略增）。
+- **解碼空間**：高解析度圖片解碼時需要較多記憶體，建議保持開啟 **VAE 分塊**。
+- **快取紀錄**：啟用快取加速時會暫存前幾步的資訊，並在解碼前自動釋放。
 
-透過將「目前沒有在運算」的模組或區塊暫時移回系統 RAM，就能大幅壓低 VRAM 需求。
+**CPU Offload** 的作用，就是把「目前沒有在運算」的部分暫時放在系統記憶體（RAM），需要時再搬進 GPU，讓 VRAM 有限的顯示卡也能順利執行大型模型。
 
 <OffloadFlowDiagram locale="zh-tw" />
 
-## 互動式 VRAM / RAM 預算對比
+## VRAM / RAM 用量對比
 
-切換不同模式並選擇你顯示卡的 VRAM 容量，即時查看各架構在 `1024×1024` 單張生成下的建議範圍：
+切換不同模式並點選你顯示卡的 VRAM 容量，即可對照各架構在 `1024×1024` 單張生成下的參考用量：
 
 <OffloadExplorer client:visible locale="zh-tw" />
 
-## 四種模式運作原理
+## 四種模式差異
 
-### 1. Off（完全使用 GPU）
+### 1. 關閉（完全使用 GPU）
 
-透過 `pipe.to(device)` 將整個 pipeline 常駐在 VRAM，**完全沒有搬運開銷**。
+將整個模型常駐在 VRAM 中，完全沒有搬移資料的等待時間。
 
-- 若顯存充裕，這一定是最快的模式。
-- 這是 SDXL **唯一**會啟用 cross-attention K/V 預先計算的模式（因文字條件在整輪去噪中固定不變）。
-- 若有啟用 `Fuse LoRA`，LoRA 會直接融合進已移到 GPU 的密集權重中。
+- 只要 VRAM 足夠，這是最快的模式。
+- 適合高 VRAM 顯示卡，或記憶體與 CPU 共用的 APU／內顯。
 
-### 2. Model CPU Offload（預設）
+### 2. 模型 CPU Offload（預設）
 
-同時只保留「目前正在執行階段」的單一主要模組在 GPU（例如 Text Encoder → Transformer → VAE）。
+一次只將目前階段需要的元件（文字編碼器、主模型或 VAE）放進 GPU，其餘留在系統 RAM。
 
-Better Diffusion UI 內建 `_KeepWeightsOffload` 機制，修正了 `accelerate` 預設行為：**卸載時會直接還原原本的 CPU 張量參考，而不是把 GPU 上的權重又重新複製一份回 RAM**。唯一的例外是 diffusers 在 GPU 上就地升階為 fp32 的 SDXL fp16 VAE，此時會跳過還原以免資料類型錯位。
+- 速度接近「完全使用 GPU」，同時大幅節省 VRAM。
+- 多數情況下保持預設即可。
 
-### 3. Streaming CPU Offload
+### 3. 串流 CPU Offload
 
-專為「VRAM 不足以塞進整顆 DiT／UNet」的中低顯存顯示卡設計。運作機制有三個關鍵最佳化：
+專為放不下整個主模型的中低 VRAM 顯示卡設計。運算目前這一層時，會先從系統記憶體非同步預取下一層，避免邊算邊等。
 
-1. **打包固定記憶體（`pin_packed()`）**：Streaming 仍會將**整個模型權重**鎖定在系統 pinned RAM 中，但 PyTorch 原本對每個張量單獨申請 pinned RAM 時，會向上捨入到 2 的次方（例如 6.5 GB 的 SDXL 會膨脹成 8.6 GB）。因此程式改為建立**多塊共享的 pinned 緩衝區**（依 2 的次方配置，預設單塊上限為 `256 MiB`；剩餘量較小時改配較小的 2 的次方緩衝區，若單一張量超過 `256 MiB` 則配置該張量所需的 2 的次方大小），再把多個張量依序塞進緩衝區中（張量之間以 `512 bytes` 對齊），把額外浪費壓到最低。
-2. **雙流非同步預取**：在獨立的 copy stream 提前將第 `i + 1` 個區塊搬進 GPU，同時計算 stream 仍在運算第 `i` 個區塊。結束後記錄釋放事件並限制等待上限，使 VRAM 內同時最多只有 **2–3 個區塊**（依複製與計算速度自動變化）。
-3. **細粒度非串流模組**：其餘模組改用 group offloading（一般為 `leaf_level`；若 `text_encoder*` 具備 `.layers` 列表則改用 `block_level`，確保像 Qwen3.5 線性注意力直接讀取 `conv1d.weight` 時不會出錯）。
+- 只要 `6–8 GB` VRAM 就能執行中大型模型，速度也明顯快於逐層模式。
+- 模型會佔用較多實體系統記憶體，建議具備 `32 GB` 以上 RAM。
 
-### 4. Sequential CPU Offload
+### 4. 逐層 CPU Offload
 
-與 Streaming 同樣會逐塊／逐層搬運，但 **不會鎖定 pinned RAM**，也改用單一 compute stream 同步執行並在每塊卸載後呼叫 `synchronize`。
+一次只將單一層移到 GPU 運算，用完立刻釋放，且不會把完整模型鎖在實體記憶體中。
 
-- **優點**：VRAM 峰值最低，且不會把整個模型鎖死在實體記憶體中（適合系統 RAM 偏緊的大模型）。
-- **缺點**：無法重疊資料搬運與計算，生成速度明顯最慢。
+- **優點**：VRAM 用量最低，系統記憶體的鎖定壓力也最小（適合用 `16 GB` RAM 勉強跑大模型）。
+- **缺點**：無法同時搬運與運算，生成速度最慢。
 
 ## 介面設定與即時預估
 
-在右側 **系統（System）→ 記憶體（Memory）** 即可切換 **CPU Offload** 與 **VAE Tiling**。切換後，頂部的 **VRAM** 狀態條會立即重新向後端查詢 `/api/vram-estimate`，顯示編碼、去噪、解碼三階段的預估峰值與 Offload 佔用的系統 RAM。
+在右側 **系統 → 記憶體** 即可切換 **CPU Offload** 與 **VAE 分塊（px）**。切換後，設定側欄 GPU 名稱下方的 **預估 VRAM 峰值** 進度條會即時更新，滑鼠移上或點擊可查看編碼、生成、解碼三階段的預估用量以及 Offload 佔用的系統 RAM。
 
 <ThemeScreenshot
   light={systemLight}
   dark={systemDark}
   alt="右側系統設定中的 CPU Offload 與 VRAM 條"
-  caption="在「系統 → 記憶體」切換四種 CPU Offload 模式與 VAE Tiling 大小（256–2048 px，預設 512 px）。"
+  caption="在「系統 → 記憶體」切換四種 CPU Offload 模式與 VAE 分塊大小（256–2048 px，預設 512 px）。"
   maxWidthClass="max-w-[340px] mx-auto"
 />
 
-<Callout type="tip" title="怎麼選最適合的模式？">
+<Callout type="tip" title="選用建議">
   <ul>
-    <li><strong>先試 Model（預設）</strong>：對多數 12–16 GB 顯示卡跑 SDXL、Anima 與量化版大模型最穩也最快。</li>
-    <li><strong>頂端 VRAM 條顯示接近爆顯存</strong>：改用 <code>Streaming</code>，通常比 <code>Sequential</code> 快很多且依然只需 4–8 GB VRAM。</li>
-    <li><strong>VRAM 充足（24 GB+ 跑 SDXL / Anima）</strong>：切到 <code>Off</code> 消除每次切換元件的延遲。</li>
-    <li><strong>系統 RAM 也被吃滿或卡頓</strong>：改用 <code>Sequential</code> 解除 pinned 鎖定，或改用量化權重。</li>
+    <li><strong>一般情況先用「模型」（預設）</strong>：對多數 12–16 GB 顯示卡跑 SDXL、Anima 與量化版大模型最穩也夠快。</li>
+    <li><strong>側欄顯示接近 VRAM 上限</strong>：改用<strong>串流</strong>，通常比逐層快很多，也能將 VRAM 壓在 4–8 GB。</li>
+    <li><strong>VRAM 充裕或使用 APU／內顯</strong>：優先選<strong>關閉（完全使用 GPU）</strong>或<strong>模型</strong>，避免在記憶體之間做不必要的搬移。</li>
+    <li><strong>系統 RAM 不足導致載入失敗或卡頓</strong>：改用<strong>逐層</strong>、換成量化或 GGUF 版本，或到<strong>系統 → 效能</strong>關閉<strong>快速載入模型</strong>改用 mmap 讀取。</li>
   </ul>
 </Callout>
 
-## 與 torch.compile 及各平台互動細節
+## 使用提醒
 
-- **Per-block 編譯**：在開啟 Offload 時，程式只會對每個被串流的區塊 `block.forward` 呼叫 `torch.compile`，讓卸載 hook 留在編譯圖之外避免重複重新編譯；`torch._dynamo.config.recompile_limit` 也會自動拉高到至少 `64`（單是 SDXL 的 resnet 就會產生 14 個圖）。
-- **Z-Image 特例**：即使 `cpu_offload="off"`，Z-Image 仍會逐 block 編譯（因為其外層 forward 會隨提示詞長度分岐）。
-- **Windows / AMD / Intel 穩定性處理**：
-  - Windows HIP 預設停用舊資源快取並將硬體佇列拉到 8（`GPU_MAX_HW_QUEUES=8`），避免 offload 搬運流被運算流卡住。
-  - Windows ROCm 的 `Sequential` 會在卸載後執行完整裝置同步，防止非同步拷貝覆寫仍在執行中的核函數。
-  - Intel Arc A 系列硬體無 fp64，相關 RoPE 與時間步正弦表會自動改在 CPU 計算；WSL2 Intel 會自動解除 1 GiB 單次配置上限（`NEO_OverrideMaxMemAllocSizeMb=4095`），以容納 MOSS-Image 的文字嵌入層。
-  - 每次生成結束後（即使中途取消），`reset_streamed_blocks()` 都會將暫留在 GPU 的串流區塊安全退回 CPU 並釋放記憶體。
+- **高解析度必開 VAE 分塊**：預設 `512` px 已能大幅降低解碼瞬間的記憶體峰值，生成大圖時建議保持開啟。
+- **搭配 `torch.compile`**：開啟 Offload 後依然可以搭配 `torch.compile` 加速；每種新尺寸的第一張圖會需要額外編譯時間。
+- **釋放閒置記憶體**：若切換多個模型後覺得記憶體吃緊，可到 **系統 → 伺服器** 點擊 **釋放記憶體**。

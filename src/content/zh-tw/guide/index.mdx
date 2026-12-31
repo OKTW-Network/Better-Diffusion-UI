@@ -1,7 +1,7 @@
 ---
 title: 使用指南
-description: 完整說明 Better Diffusion UI 的介面操作、模型選擇、檔案資料夾結構、LoRA、Profiles、批次生成與手機區網遠端操作。
-kicker: Usage Guide
+description: 完整說明 Better Diffusion UI 的介面操作、模型選擇、資料夾結構、LoRA、Profiles、批次生成與手機區網遠端操作。
+kicker: 操作說明
 summary: 從第一次開啟網頁介面到管理多個架構、下載 Civitai 模型、還原 PNG 內嵌參數與手機掃碼遠端操作。
 specs:
   - label: 預設網址
@@ -9,7 +9,7 @@ specs:
   - label: 資料目錄
     value: data/
   - label: 支援語系
-    value: zh-TW / zh-CN / en / ja
+    value: 繁中 / 簡中 / EN / 日本語
   - label: 輸出格式
     value: PNG（內嵌完整參數）
 ---
@@ -26,61 +26,61 @@ import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
 
 ## 介面總覽
 
-Better Diffusion UI 採用單頁三欄工作區設計，沒有複雜的多層分頁跳轉：
+介面分為左、中、右三欄，常用功能都在同一個畫面內：
 
-- **左側導覽列**：切換 **歷史紀錄（History）**、**模型管理（Models）** 與 **Profiles**。窄螢幕或手機上會自動收合為滑出式抽屜。
-- **中央畫布與懸浮提示詞列**：即時預覽生成過程、檢視批次網格與歷史大圖；底部提示詞列支援收合、預設與展開三種高度，按下 `Ctrl + Enter`（macOS 為 `Cmd + Enter`）即可送出生成。
-- **右側設定欄**：頂部即時顯示 GPU 連線狀態、深淺色切換與 **VRAM／RAM 預估條**；下方分為 **生成（Generation）** 與 **系統（System）** 兩個頁籤。
+- **左側導覽列**：切換 **歷史紀錄**、**模型管理** 與 **Profiles**。窄螢幕或手機上會自動收合為選單。
+- **中央畫布與懸浮提示詞列**：即時預覽生成過程、檢視批次網格與歷史大圖；底部提示詞列支援收合、預設與展開三種高度，按下 `Ctrl + Enter`（macOS 為 `Cmd + Enter`）即可開始生成。
+- **右側設定欄**：頂部顯示 GPU 連線狀態、深淺色切換與即時 **預估 VRAM 峰值** 進度條（滑鼠移上或點擊可查看各階段明細與 Offload 佔用的 RAM）；下方分為 **生成** 與 **系統** 兩個分頁。
 
 <ThemeScreenshot
   light={workspaceLight}
   dark={workspaceDark}
   alt="Better Diffusion UI 三欄主工作區"
-  caption="左側導覽欄、中央畫布與提示詞列、右側生成與系統設定欄。右上角綠點表示後端與 GPU 連線正常，點擊可放大檢視。"
+  caption="左側導覽列、中央畫布與提示詞列、右側生成與系統設定欄，右上角綠點表示後端與 GPU 連線正常。"
 />
 
 ## 模型選擇與下載
 
-在右側 **生成 → 模型（Model）** 區塊中，你可以直接切換：
+在右側 **生成 → 模型** 區塊中，你可以直接切換：
 
-1. **模型架構（Model Architecture）**：選擇 `SDXL`、`SDXL (Split)`、`Anima`、`Anima 3.8B`、`MOSS-Image`、`Krea 2` 或 `Z-Image`。
-2. **模型變體（Variant）**：部分架構會顯示變體切換鈕（例如 Anima 的 `Standard` / `Turbo`、Krea 2 的 `Raw` / `Turbo`、Z-Image 的 `Base` / `Turbo`），切換後會自動套用該變體的建議步數、CFG 與 Cache 預設值。
-3. **元件槽位（Slots）**：各槽位下拉選單會將項目分成 **本機（Local）**、**自動下載（Auto-download）**，選用槽位（如 SDXL 的 VAE）則額外提供 **Built-in / None**。
+1. **模型架構**：選擇 `SDXL`、`SDXL (Split)`、`Anima`、`Anima 3.8B`、`MOSS-Image`、`Krea 2` 或 `Z-Image`。
+2. **模型變體**：部分架構提供變體切換（例如 Anima 的 `Standard` / `Turbo`、Krea 2 的 `Raw` / `Turbo`、Z-Image 的 `Base` / `Turbo`），切換後會自動套用建議步數、CFG Scale 與快取預設值。
+3. **元件選單**：各槽位會將檔案分為 **本機** 與 **自動下載**；選用槽位（例如 SDXL 的 VAE）則額外提供 **內建／無**。
 
-選好「自動下載」項目後，不需要手動搬檔案——直接按下 **生成**，程式會自動下載權重與所需的 tokenizer 到對應資料夾。唯一例外是授權受限的 **Krea 2 主擴散模型**，請參考 [Krea 2 專頁](../models/krea2/) 手動取得權重。
+選好「自動下載」項目後，不需要手動下載搬檔案，直接按下 **生成**，程式就會自動下載所需的權重與相關檔案。唯一例外是授權受限的 **Krea 2 主擴散模型**，請參考 [Krea 2 專頁](../models/krea2/) 手動取得。
 
-### 模型管理面板與 Civitai
+### 模型管理與 Civitai
 
-點擊左側圖示列開啟 **模型管理（Models）** 面板，即可集中管理本機所有權重與 LoRA：
+點擊左側 **模型管理**，即可集中管理所有本機模型與 LoRA：
 
-- **搜尋篩選**：同時比對檔名、Civitai 名稱、觸發詞與預設提示詞。
-- **全部辨識（Identify all）**：依檔案雜湊查詢 Civitai，自動補齊封面縮圖、基礎模型資訊與觸發詞。
-- **Civitai 瀏覽器**：點擊面板上的 **Civitai** 按鈕開啟瀏覽視窗，支援關鍵字搜尋、直接貼上模型 URL 或 ID、NSFW 開關與版本選擇，並透過背景下載佇列一鍵下載。部分需要登入才能存取的模型可在視窗內填入 Civitai API Key（儲存於 `data/civitai_token`）。
-- **個別模型詳情**：點擊清單中的模型可編輯 **觸發詞（Trigger words）**、LoRA **偏好強度（Preferred strength）**、**預設提示詞** 與備註；檔案標頭內含訓練標籤（Training tags）的模型還可直接點擊標籤插入提示詞。
+- **搜尋篩選**：可搜尋檔名、Civitai 名稱、觸發詞與預設提示詞。
+- **全部辨識**：依檔案雜湊查詢 Civitai，自動補上封面縮圖、基礎模型資訊與觸發詞。
+- **Civitai 瀏覽**：點擊 **Civitai** 按鈕即可搜尋關鍵字、貼上模型網址或 ID、切換 NSFW 篩選與選擇版本並一鍵下載。部分需要登入才能存取的模型可在視窗內填入 Civitai API 金鑰。
+- **模型詳情**：點擊清單中的模型可編輯 **觸發詞**、LoRA **預設強度**、**預設提示詞** 與備註；檔案內含訓練標籤的模型也可直接點擊標籤插入提示詞。
 
 <ThemeScreenshot
   light={modelsLight}
   dark={modelsDark}
   alt="模型管理面板與系統設定"
-  caption="左側「模型管理」會依架構與子資料夾列出本機權重、大小與 Civitai 識別資訊；右側顯示「系統」頁籤。"
+  caption="左側「模型管理」會依架構與資料夾列出本機模型、大小與 Civitai 識別資訊；右側顯示「系統」分頁。"
 />
 
 ## 檔案與資料夾路徑
 
-程式目錄內只有三個最上層資料夾：`app/`（程式本體）、`runtime/`（`uv` 管理的 Python 與套件快取）與 **`data/`**（所有使用者資料）。若想將模型與生成結果改放到另一顆硬碟，只要設定環境變數 `BETTER_DIFFUSION_UI_DATA` 指向新路徑即可。
+程式目錄分為三個資料夾：`app/`（程式本體）、`runtime/`（Python 與套件快取，可刪除，下次啟動會自動重建）與 **`data/`**（所有個人檔案）。想將模型與輸出改放到其他磁碟，只要設定環境變數 `BETTER_DIFFUSION_UI_DATA` 指向新路徑即可。
 
 <DataFolderDiagram locale="zh-tw" />
 
 ### 支援的權重擺放方式
 
-- 單一 `.safetensors` 或允許資料夾內的 `.gguf` 檔案（請見 [效能與量化加速](../features/performance/)）。
-- 分片權重：`<prefix>-00001-of-NNNNN.safetensors`，可直接放在目標資料夾或子資料夾內。
-- **符號連結（Symlink）** 與 **Windows 捷徑（`.lnk`）**：可直接連結既有的 ComfyUI / WebUI 模型庫而不佔用兩份空間。
-- 介面右側「系統資訊」會唯讀顯示目前的 `Models Folder` 路徑。若你剛手動放入新檔案，點擊 **模型架構** 旁的重整圖示即可重新掃描。
+- 單一 `.safetensors` 檔案，或允許資料夾內的 `.gguf` 檔案（詳見 [效能與量化加速](../features/performance/)）。
+- 分片 `.safetensors` 權重，可直接放在對應資料夾或子資料夾內。
+- **軟連結（Symlink）** 與 **Windows 捷徑（`.lnk`）**：可直接沿用既有的模型庫而不重複佔空間（`.lnk` 僅支援本機路徑，不支援網路位置）。
+- 右側 **系統 → 系統資訊** 會顯示目前的 **模型資料夾** 路徑。手動放入新檔案後，點擊 **模型架構** 旁的重新整理圖示即可選用。
 
 ### 各架構資料夾速查表
 
-| 架構 | 資料夾根路徑 | 必要／選用子資料夾 |
+| 架構 | 模型資料夾 | 元件子資料夾 |
 | --- | --- | --- |
 | **SDXL** | `data/models/sdxl/` | `checkpoint/`、`vae/`（選用）、`lora/` |
 | **SDXL (Split)** | `data/models/sdxl/` | `unet/`、`text_encoder/`、`text_encoder_2/`、`vae/`、`lora/` |
@@ -90,53 +90,54 @@ Better Diffusion UI 採用單頁三欄工作區設計，沒有複雜的多層分
 | **Krea 2** | `data/models/krea2/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 | **Z-Image** | `data/models/z_image/` | `transformer/`、`text_encoder/`、`vae/`、`lora/` |
 
-<Callout type="tip" title="共用權重不重複佔空間">
-  Anima 3.8B 會直接共用 `data/models/anima/` 底下的 Qwen3-0.6B 文字編碼器與 Qwen-Image VAE。若你已經下載過 Anima，切換到 Anima 3.8B 時不需重新下載這兩個元件。
+<Callout type="tip" title="共用元件不重複佔空間">
+  Anima 3.8B 會直接共用 `data/models/anima/` 底下的 `text_encoder/` 與 `vae/`。若你已經下載過 Anima，切換到 Anima 3.8B 時不需重複下載這兩個元件。
 </Callout>
 
-## 日常介面操作
+## 日常操作
 
 ### 提示詞列、A1111 語法與 Danbooru 標籤
 
-懸浮提示詞列右上角提供輔助設定圖示：
+點擊提示詞列右上角的設定圖示，可調整輸入輔助選項：
 
-- **A1111 權重語法**（SDXL、Anima 與 Anima 3.8B 支援）：可解析 `(text)` ×1.1、`[text]` ÷1.1、`(text:1.3)` 指定權重、`BREAK` 切分提示詞段落，以及反斜線跳脫。MOSS-Image、Krea 2 與 Z-Image 不支援 A1111 語法。
-- **格式整理**：逗號後自動補空白、生成時移除句尾逗號或多餘空白。
-- **Danbooru 標籤自動補完**：可分別開關 `Quality`、`General`、`Artist`、`Copyright`、`Character`、`Meta` 類別，資料快取於 `data/tags/danbooru.json`。
-- **負面提示詞**：當架構或 CFG 設定使負面分支不作用時（例如 CFG `1.0`），介面會直接標示 `off at CFG 1`。
+- **A1111 提示詞語法**（SDXL、Anima 與 Anima 3.8B 支援）：支援 `(文字)` 增強權重、`[文字]` 降低權重、`(文字:1.3)` 指定倍率、`BREAK` 分段與反斜線跳脫。MOSS-Image、Krea 2 與 Z-Image 不支援此語法。
+- **格式整理**：逗號後自動加空格，生成時自動刪除結尾逗號與多餘空格。
+- **Danbooru 標籤自動補完**：可分別開關 **品質**、**一般**、**畫師**、**作品**、**角色** 與 **元資料** 類別。
+- **負面提示詞提示**：當 CFG Scale 設定使負面提示詞不作用時（例如 `CFG 1`），介面會直接標示「**CFG 1 時無效**」。
 
 ### 尺寸、LoRA 與批次生成
 
-- **尺寸（Dimensions）**：內建 `1:1`（1024²）、`3:4`（896×1152）、`2:3`（832×1216）、`9:16`（768×1344）四組比例預設，支援直／橫向切換、互換寬高與鎖定比例。範圍 `256–2048`，SDXL 以 `8` px 為單位，其餘 Flow 模型以 `16` px 為單位。
-- **LoRA**：支援 kohya、ComfyUI 與 diffusers 格式的 `.safetensors`（**不支援** DoRA 與含 bias 的 LoRA）。滑桿範圍 `-1..2`，數值欄支援 `-4..4`。
-- **批次（Batch）**：`Batch Size`（1–16）決定單次並行張數，`Batch Count`（1–100）決定重複執行幾輪，`Batch Seed Mode` 可選 `Increment`（遞增）或 `Random`（隨機）。
+- **尺寸**：內建 `1:1`（1024²）、`3:4`（896×1152）、`2:3`（832×1216）、`9:16`（768×1344）四組預設，支援直／橫式切換、交換寬高與鎖定長寬比。範圍 `256–2048` px（SDXL 以 `8` px 為單位，其餘 Flow 模型以 `16` px 為單位）。
+- **LoRA**：支援常見 kohya、ComfyUI 與 diffusers 格式的 `.safetensors`（目前不支援 DoRA）。滑桿範圍 `-1` 至 `2`，數值輸入欄支援 `-4` 至 `4`。
+- **批次**：**單批張數（Batch Size）**（1–16）決定每批同時生成幾張，**批次數量（Batch Count）**（1–100）決定重複執行幾輪，**批次種子模式** 可選 **遞增** 或 **隨機**。
 
-### 歷史紀錄、參數檢視器與 PNG 還原
+### 歷史紀錄、參數檢視與一鍵還原
 
-所有輸出會以 `data/outputs/YYYY-MM-DD/<時間戳>.png` 存檔，並同時寫入 A1111 相容 `parameters` 欄位與完整 `better_diffusion_ui` JSON 中繼資料。
+生成的圖片會存放在 `data/outputs/`（依日期分資料夾），並同時寫入 A1111 相容資訊與完整 Better Diffusion UI 參數。
 
-點擊左側歷史縮圖或批次格即可進入大圖檢視（支援鍵盤左右鍵、`Escape` 與手機左右滑動），開啟 **Params** 面板可查看：
+點擊左側歷史紀錄縮圖或批次格即可放大檢視（支援鍵盤左右鍵、`Escape` 與手機左右滑動），開啟 **參數** 面板可查看：
 
-- 完整提示詞、模型槽位、LoRA 權重、採樣器、排程、Cache 設定與種子（64-bit 完整字串）。
-- **分階段耗時明細**：下載、載入、編碼、去噪、解碼，以及 `torch.compile`、`TunableOp`、`CPU Offload` 額外開銷。
-- 單項 **Apply** 或 **Apply all parameters** 一鍵把該張圖的設定套回右側欄。
+- 完整提示詞、模型、LoRA 強度、取樣器、排程類型、快取設定與種子。
+- **各階段耗時**：下載、載入、編碼、生成、解碼，以及 `torch.compile`、`TunableOp`、`CPU Offload` 的額外耗時。
+- 單項 **套用** 或 **套用所有參數** 一鍵還原整組設定。
 
 ### Profiles（設定檔）
 
-左側 **Profiles** 面板會將常用組合存為 `data/profiles/*.json`，包含模型、LoRA、提示詞、尺寸、採樣、Cache、批次與系統／Offload 群組。套用時會彈出差異確認對話框，可只勾選部分群組套用，遇到系統設定變更或本機缺少檔案時會明確提醒。
+左側 **Profiles** 可將常用組合儲存至 `data/profiles/`，包含模型、LoRA、提示詞、尺寸、取樣、快取、批次與系統／Offload 設定。套用前會顯示變更預覽，可選擇全部或部分套用；若包含全域系統設定或本機缺少檔案，介面也會明確提醒。
 
 ## 區網與手機遠端操作
 
-在電腦端改用 `start-lan.bat`（Windows）或 `./start-lan.sh`（Linux / WSL2）啟動，伺服器會監聽 `--host 0.0.0.0` 並在終端機印出區網網址與 **QR Code**。
+在電腦端改用 `start-lan.bat`（Windows）或 `./start-lan.sh`（Linux / WSL2）啟動，終端機便會顯示區網網址與 **QR Code**。
 
 <ThemeScreenshot
   light={mobileLight}
   dark={mobileDark}
   alt="Better Diffusion UI 手機版介面"
-  caption="手機掃描 QR Code 即可登入（網址透過 #token= 驗證），支援滑出式設定抽屜、即時預覽與觸控滑動瀏覽歷史圖。"
+  caption="手機掃描 QR Code 即可自動登入，支援即時預覽、展開設定面板與觸控滑動瀏覽歷史圖。"
   maxWidthClass="max-w-[260px] mx-auto"
 />
 
-- 驗證金鑰儲存在 `data/token`，第一次開啟掃碼網址（含 `#token=...`）後會自動完成登入。
-- 若使用 WSL2，需先在 Windows 的 `.wslconfig` 啟用 `networkingMode=mirrored`（或設定 port 轉送），區網手機才連得到。
-- 預設通訊埠為 `8765`，可透過 `--port 9000` 自訂。
+- 首次透過含登入權杖的網址開啟後，瀏覽器會記住登入狀態；若出現「登入」畫面，貼上 `data/token` 的內容即可。
+- 使用 WSL2 時，需先在 Windows 的 `.wslconfig` 啟用 `networkingMode=mirrored`（或設定 port 轉送），區網手機才連得到。
+- 預設連接埠為 `8765`，啟動時加上 `--port 9000` 即可改用其他連接埠。
+- 回報問題時，請一併附上 `data/logs/latest.log`。

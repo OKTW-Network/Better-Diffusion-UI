@@ -1,7 +1,7 @@
 ---
 title: Usage Guide
-description: Complete walkthrough of the Better Diffusion UI workspace, model selection, data/ folder layout, LoRAs, Profiles, batch generation, and LAN mobile control.
-kicker: Usage Guide
+description: Guide to the Better Diffusion UI workspace, model selection, folder layout, LoRAs, Profiles, batch generation, and LAN mobile control.
+kicker: Overview
 summary: From first launch to managing multiple architectures, downloading from Civitai, restoring embedded PNG parameters, and generating from your phone.
 specs:
   - label: Default URL
@@ -26,17 +26,17 @@ import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
 
 ## Workspace overview
 
-Better Diffusion UI is organized as a single-screen three-pane studio with zero page hopping:
+Better Diffusion UI uses a single-screen three-pane layout so common tasks stay in one place:
 
-- **Left navigation rail**: Switch between **History**, **Models**, and **Profiles**. On narrow or mobile screens this slides out as a drawer.
+- **Left navigation rail**: Switch between **History**, **Models**, and **Profiles**. On narrow or mobile screens this opens as a slide-out menu.
 - **Center stage & floating prompt bar**: Shows live previews, batch grids, and full-size history viewing. The bottom prompt bar supports collapsed, default, and expanded heights; press `Ctrl + Enter` (`Cmd + Enter` on macOS) to generate.
-- **Right settings sidebar**: Displays the live GPU connection status dot, theme toggle, and **VRAM/RAM estimator bar**, with **Generation** and **System** tabs below.
+- **Right settings sidebar**: Displays the live GPU connection status dot, theme toggle, and **Estimated peak VRAM** bar (hover or click it to view the per-stage breakdown and RAM used by offload), with **Generation** and **System** tabs below.
 
 <ThemeScreenshot
   light={workspaceLight}
   dark={workspaceDark}
   alt="Better Diffusion UI three-pane workspace"
-  caption="Left rail, center canvas with floating prompt bar, and right Generation/System sidebar. Click any screenshot to enlarge."
+  caption="Left rail, center canvas with floating prompt bar, and right Generation/System sidebar. The green dot indicates the backend and GPU are ready."
 />
 
 ## Selecting & downloading models
@@ -44,43 +44,43 @@ Better Diffusion UI is organized as a single-screen three-pane studio with zero 
 Inside **Generation → Model**, configure three things:
 
 1. **Model Architecture**: Choose `SDXL`, `SDXL (Split)`, `Anima`, `Anima 3.8B`, `MOSS-Image`, `Krea 2`, or `Z-Image`.
-2. **Variant**: Shown when an architecture has tuned variants (such as Anima `Standard` / `Turbo`, Krea 2 `Raw` / `Turbo`, or Z-Image `Base` / `Turbo`). Switching variants automatically applies recommended steps, CFG, and cache defaults.
-3. **Component Slots**: Dropdowns group weights into **Local** and **Auto-download**, plus **Built-in / None** for optional slots like SDXL's VAE.
+2. **Variant**: Shown when an architecture has tuned variants (such as Anima `Standard` / `Turbo`, Krea 2 `Raw` / `Turbo`, or Z-Image `Base` / `Turbo`). Switching variants automatically applies recommended steps, CFG Scale, and cache defaults.
+3. **Component Slots**: Dropdowns group files into **Local** and **Auto-download**, plus **Built-in / None** for optional slots like SDXL's VAE.
 
-When you pick an auto-download entry, just click **Generate**—Better Diffusion UI fetches the weights and tokenizers into the correct folder automatically. The only exception is **Krea 2's gated diffusion model**, which must be downloaded manually; see the [Krea 2 page](../models/krea2/) for sources.
+When you select an auto-download item, you don't need to move any files manually: just click **Generate** and Better Diffusion UI downloads the required weights automatically. The only exception is **Krea 2's main diffusion model**, which requires accepting its license terms; see the [Krea 2 page](../models/krea2/) for download sources.
 
 ### Models manager & Civitai browser
 
 Open **Models** from the left rail to manage every weight and LoRA on disk:
 
 - **Search**: Matches filenames, Civitai names, trigger words, and default prompts.
-- **Identify all**: Hash-looks up models on Civitai to fetch cover images, base model labels, and trigger words.
-- **Civitai browser**: Click **Civitai** to search by keyword, paste a model URL or ID, toggle NSFW filtering, choose a version, and queue background downloads. Restricted downloads accept an API key stored in `data/civitai_token`.
-- **Model detail view**: Edit **Trigger words**, LoRA **Preferred strength**, **Default prompt**, and notes. Models with training tags in their `.safetensors` header expose clickable chips that insert straight into the prompt.
+- **Identify all**: Looks up local models on Civitai by file hash to fill in cover images, base model labels, and trigger words.
+- **Civitai browser**: Click **Civitai** to search by keyword, paste a model URL or ID, toggle NSFW filtering, choose a version, and download in one click. Restricted models accept a Civitai API key directly inside the dialog.
+- **Model detail view**: Click any model to edit **Trigger words**, LoRA **Preferred strength**, **Default prompt**, and notes. Models with embedded training tags expose clickable chips that insert straight into the prompt.
 
 <ThemeScreenshot
   light={modelsLight}
   dark={modelsDark}
   alt="Models manager and System tab"
-  caption="The Models panel groups local files by architecture and subfolder alongside file size and Civitai metadata."
+  caption="The Models panel groups local files by architecture and folder alongside file size and Civitai metadata; the System tab is shown on the right."
 />
 
 ## Files & folder layout
 
-The portable folder has three top-level directories: `app/` (application bundle), `runtime/` (Python and cache managed by `uv`), and **`data/`** (all user data). Set `BETTER_DIFFUSION_UI_DATA` to move `data/` onto another drive.
+The program directory contains three folders: `app/` (the app itself), `runtime/` (Python and package cache; safe to delete and rebuilt on next launch), and **`data/`** (all personal data). Set `BETTER_DIFFUSION_UI_DATA` to move `data/` onto another drive.
 
 <DataFolderDiagram locale="en" />
 
 ### Supported layouts & shortcuts
 
 - Single `.safetensors` files, or `.gguf` files in allowed folders (see [Performance & Quantization](../features/performance/)).
-- Sharded weights: `<prefix>-00001-of-NNNNN.safetensors`, placed directly in the folder or inside a subfolder.
-- **Symlinks** and **Windows `.lnk` shortcuts** so you can share existing ComfyUI/WebUI libraries without duplicating multi-gigabyte files.
-- The read-only **Models Folder** path appears under **System → System Info**. Click the refresh button next to **Model Architecture** after copying files in manually.
+- Sharded `.safetensors` weights placed directly in the target folder or inside a subfolder.
+- **Symlinks** and **Windows shortcuts (`.lnk`)** so you can reuse existing model libraries without duplicating multi-gigabyte files (`.lnk` supports local paths only; network paths are not supported).
+- The **Models Folder** path appears under **System → System Info**. After copying new files in manually, click the refresh button next to **Model Architecture**.
 
 ### Model folder cheat sheet
 
-| Architecture | Root folder | Component subfolders |
+| Architecture | Model folder | Component subfolders |
 | --- | --- | --- |
 | **SDXL** | `data/models/sdxl/` | `checkpoint/`, `vae/` (optional), `lora/` |
 | **SDXL (Split)** | `data/models/sdxl/` | `unet/`, `text_encoder/`, `text_encoder_2/`, `vae/`, `lora/` |
@@ -91,52 +91,53 @@ The portable folder has three top-level directories: `app/` (application bundle)
 | **Z-Image** | `data/models/z_image/` | `transformer/`, `text_encoder/`, `vae/`, `lora/` |
 
 <Callout type="tip" title="Shared Anima components">
-  Anima 3.8B reuses Qwen3-0.6B and Qwen-Image VAE directly from `data/models/anima/`. If you already downloaded Anima, you do not need to download those two components again.
+  Anima 3.8B reuses `text_encoder/` and `vae/` directly from `data/models/anima/`. If you already downloaded Anima, you do not need to download those two components again.
 </Callout>
 
-## Everyday UI workflows
+## Daily use
 
 ### Prompt bar, A1111 syntax & Danbooru tags
 
-Click the assist icon in the prompt bar header to toggle:
+Click the assist icon in the prompt bar header to configure input helpers:
 
-- **A1111 prompt syntax** (SDXL, Anima, and Anima 3.8B): `(text)` ×1.1, `[text]` ÷1.1, `(text:1.3)`, `BREAK` chunk breaks, and backslash escapes. MOSS-Image, Krea 2, and Z-Image do not support A1111 syntax.
-- **Formatting helpers**: Auto space after comma, trim trailing commas, and collapse extra spaces on generate.
-- **Danbooru autocomplete**: Toggle `Quality`, `General`, `Artist`, `Copyright`, `Character`, and `Meta` categories independently (cached in `data/tags/danbooru.json`).
-- **Negative prompt hint**: Automatically shows `off at CFG 1` when the negative branch is skipped by CFG or architecture defaults.
+- **A1111 prompt syntax** (SDXL, Anima, and Anima 3.8B): supports `(text)` emphasis, `[text]` de-emphasis, `(text:1.3)` custom weights, `BREAK` chunk breaks, and backslash escapes. MOSS-Image, Krea 2, and Z-Image do not support A1111 syntax.
+- **Formatting helpers**: Add space after comma, remove trailing comma, and collapse extra spaces on generate.
+- **Danbooru autocomplete**: Toggle **Quality**, **General**, **Artist**, **Copyright**, **Character**, and **Meta** categories independently.
+- **Negative prompt hint**: When CFG Scale disables the negative prompt (for example at `CFG 1`), the UI clearly marks it **`off at CFG 1`**.
 
 ### Dimensions, LoRAs & batching
 
-- **Dimensions**: Four presets (`1:1` 1024², `3:4` 896×1152, `2:3` 832×1216, `9:16` 768×1344), Portrait/Landscape toggle, swap button, and aspect-ratio lock. Bounds are `256–2048` px (multiples of `8` for SDXL, `16` for flow models).
-- **LoRAs**: Supports kohya, ComfyUI, and diffusers `.safetensors` (DoRA and LoRAs with bias are rejected). Sliders span `-1..2`; numeric fields accept `-4..4`.
-- **Batch**: `Batch Size` (`1–16`) sets images per pass, `Batch Count` (`1–100`) sets rounds, and `Batch Seed Mode` switches between `Increment` and `Random`.
+- **Dimensions**: Four presets (`1:1` 1024², `3:4` 896×1152, `2:3` 832×1216, `9:16` 768×1344), Portrait/Landscape toggle, swap button, and aspect-ratio lock. Range is `256–2048` px (multiples of `8` for SDXL, `16` for flow models).
+- **LoRAs**: Supports common kohya, ComfyUI, and diffusers `.safetensors` (DoRA is not currently supported). Sliders span `-1` to `2`; numeric fields accept `-4` to `4`.
+- **Batch**: **Batch Size** (`1–16`) sets images per pass, **Batch Count** (`1–100`) sets rounds, and **Batch Seed Mode** switches between **Increment** and **Random**.
 
 ### History, Params Inspector & PNG restore
 
-Generated PNGs are written to `data/outputs/YYYY-MM-DD/<timestamp>.png` with both A1111-compatible `parameters` text and full `better_diffusion_ui` JSON metadata.
+Generated PNGs are saved under `data/outputs/` (organized by date) with both A1111-compatible metadata and full Better Diffusion UI parameters.
 
-Click any history thumbnail or batch tile to open the stage viewer (Arrow keys, `Escape`, and touch swipe work). Open **Params** to inspect:
+Click any history thumbnail or batch tile to open the full viewer (Arrow keys, `Escape`, and touch swipe work). Open **Params** to inspect:
 
-- Full prompt, model slots, LoRA weights, sampler, schedule, cache config, and 64-bit seed string.
+- Full prompt, model selection, LoRA strengths, sampler, schedule type, cache config, and seed.
 - **Stage timings**: Downloading, loading, encoding, generating, decoding, plus `torch.compile`, `TunableOp`, and `CPU Offload` overhead.
-- Individual **Apply** buttons or **Apply all parameters** to restore the entire recipe in one click.
+- Individual **Apply** buttons or **Apply all parameters** to restore everything in one click.
 
 ### Profiles
 
-**Profiles** save presets as JSON under `data/profiles/` covering model, LoRA, prompt, dimensions, sampling, cache, batch, and system/offload groups. Applying a profile opens a diff confirmation dialog where you can selectively apply groups and review missing-file or system-setting warnings.
+**Profiles** saves reusable presets under `data/profiles/` covering model, LoRA, prompt, dimensions, sampling, cache, batch, and system/offload settings. Applying a profile opens a diff preview where you can apply all or only selected groups, with clear warnings for global system changes or missing local files.
 
 ## Remote LAN & mobile control
 
-Launch with `start-lan.bat` (Windows) or `./start-lan.sh` (Linux/WSL2) to bind `--host 0.0.0.0` and print a terminal **QR code**.
+Launch with `start-lan.bat` (Windows) or `./start-lan.sh` (Linux/WSL2) to print a LAN URL and **QR code** in the terminal.
 
 <ThemeScreenshot
   light={mobileLight}
   dark={mobileDark}
   alt="Better Diffusion UI mobile layout"
-  caption="Scan the QR code to authenticate automatically via #token= and control generation from a phone or tablet on your LAN."
+  caption="Scan the QR code to sign in automatically, watch live previews, open the settings drawer, and swipe through history."
   maxWidthClass="max-w-[260px] mx-auto"
 />
 
-- The auth token lives in `data/token`.
-- On WSL2, enable `networkingMode=mirrored` in `.wslconfig` (or configure Windows port forwarding) before using `./start-lan.sh`.
+- Your browser remembers the session after opening the login URL once; if the **Sign in** screen appears, paste the contents of `data/token`.
+- On WSL2, enable `networkingMode=mirrored` in Windows `.wslconfig` (or configure port forwarding) before running `./start-lan.sh`.
 - Default port is `8765`, customizable with `--port 9000`.
+- When reporting issues, please attach `data/logs/latest.log`.

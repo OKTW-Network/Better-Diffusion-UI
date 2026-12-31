@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Visual Gallery (adapted for sparse imagery): monochrome warm exhibition palette + restrained amber accent */
+/* Light theme tokens */
 :root {
   color-scheme: light;
   --bg: #f7f6f2;
@@ -128,7 +128,7 @@
   font-weight: var(--shiki-dark-font-weight) !important;
 }
 
-/* Editorial gallery article prose */
+/* Article prose */
 .article-prose {
   color: var(--ink-secondary);
   font-size: 1.015rem;
@@ -258,17 +258,7 @@
   margin: 3rem 0;
 }
 
-/* Responsive hairline tables */
-.article-prose .table-wrap,
-.table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin: 1.5rem 0;
-  border-top: 1px solid var(--rule-strong);
-  border-bottom: 1px solid var(--rule-strong);
-}
-
+/* Tables */
 .article-prose table {
   width: 100%;
   border-collapse: collapse;
@@ -312,11 +302,7 @@
   white-space: nowrap;
 }
 
-/* Full-bleed breakout blocks inside articles (diagrams, interactive islands, screenshots) */
-.article-breakout {
-  margin: 2.25rem 0;
-}
-
+/* Wide figure breakout */
 @media (min-width: 1120px) {
   .article-breakout-wide {
     margin-left: -3rem;

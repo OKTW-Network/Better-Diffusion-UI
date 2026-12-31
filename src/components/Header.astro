@@ -32,7 +32,6 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
   class="sticky top-0 z-40 w-full border-b border-[var(--rule)] bg-[var(--header-bg)] backdrop-blur-md"
 >
   <div class="mx-auto flex h-15 max-w-[82rem] items-center justify-between gap-4 px-5 sm:px-8">
-    <!-- Brand -->
     <a
       href={homeHref}
       class="flex items-center gap-2.5 text-[var(--ink)] hover:opacity-80 transition-opacity shrink-0"
@@ -54,8 +53,7 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
       </span>
     </a>
 
-    <!-- Desktop 4-category navigation -->
-    <nav aria-label="Primary" class="hidden md:flex items-center gap-1 lg:gap-2">
+    <nav aria-label={strings.nav.primaryLabel} class="hidden md:flex items-center gap-1 lg:gap-2">
       <a
         href={homeHref}
         class:list={[
@@ -79,7 +77,6 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
         {strings.nav.guide}
       </a>
 
-      <!-- Features dropdown -->
       <div class="relative" data-nav-dropdown>
         <button
           type="button"
@@ -128,7 +125,6 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
         </div>
       </div>
 
-      <!-- Models dropdown -->
       <div class="relative" data-nav-dropdown>
         <button
           type="button"
@@ -178,7 +174,6 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
       </div>
     </nav>
 
-    <!-- Right utility controls -->
     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <a
         href={otherHref}
@@ -228,10 +223,9 @@ const modelsActive = isUnderSection(pathname, locale, 'models');
     </div>
   </div>
 
-  <!-- Mobile drawer -->
   <nav
     id="bdui-mobile-menu"
-    aria-label="Mobile"
+    aria-label={strings.nav.mobileLabel}
     hidden
     class="md:hidden border-t border-[var(--rule)] bg-[var(--bg-elevated)] px-5 py-5 max-h-[82dvh] overflow-y-auto"
   >

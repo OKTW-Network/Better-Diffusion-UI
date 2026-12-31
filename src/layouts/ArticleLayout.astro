@@ -33,7 +33,6 @@ const tocItems = headings.filter((h) => h.depth === 2);
 
 <BaseLayout locale={locale} title={title} description={description}>
   <article class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-12 sm:pt-16 pb-8">
-    <!-- Exhibition-style editorial header (no docs wiki sidebar) -->
     <header class="max-w-[54rem]">
       {kicker && (
         <p class="font-mono text-xs uppercase tracking-[0.12em] text-[var(--accent)] mb-4">
@@ -48,7 +47,6 @@ const tocItems = headings.filter((h) => h.depth === 2);
       </p>
     </header>
 
-    <!-- Horizontal hairline quick specs band -->
     {specs && specs.length > 0 && (
       <dl class="mt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-5 border-y border-[var(--rule)] py-5">
         {specs.map((item) => (
@@ -68,7 +66,6 @@ const tocItems = headings.filter((h) => h.depth === 2);
       <div class="mt-10 border-t border-[var(--rule)]" />
     )}
 
-    <!-- Compact collapsible On-This-Page index (keeps editorial reading flow uncluttered) -->
     {tocItems.length > 1 && (
       <details class="mt-7 border-b border-[var(--rule)] pb-5 max-w-[52rem] mx-auto group">
         <summary class="flex cursor-pointer items-center justify-between gap-2 text-xs font-mono uppercase tracking-[0.09em] text-[var(--ink-muted)] hover:text-[var(--ink)]">
@@ -93,15 +90,13 @@ const tocItems = headings.filter((h) => h.depth === 2);
       </details>
     )}
 
-    <!-- Reading column with controlled wide breakouts -->
     <div class="mx-auto mt-12 max-w-[52rem] article-prose">
       <slot />
     </div>
 
-    <!-- Bottom editorial pagination -->
     {(prev || next) && (
       <nav
-        aria-label="Article navigation"
+        aria-label={strings.article.navLabel}
         class="mx-auto mt-20 max-w-[52rem] grid sm:grid-cols-2 gap-6 border-t border-[var(--rule)] pt-8"
       >
         <div>

@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
-import { LATEST_RELEASE_TAG, LATEST_RELEASE_URL, RELEASE_ASSETS, REPO_URL } from '../lib/siteData';
+import { CI_ARTIFACTS_URL, LATEST_RELEASE_TAG, LATEST_RELEASE_URL, RELEASE_ASSETS, REPO_URL } from '../lib/siteData';
 import type { Locale } from '../lib/i18n';
+
+const VC_REDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
+const VS_BUILD_TOOLS_URL = 'https://aka.ms/vs/17/release/vs_BuildTools.exe';
 
 interface Props {
   locale: Locale;
@@ -9,7 +12,7 @@ interface Props {
 
 type TabId = 'windows' | 'linux' | 'arm64' | 'wsl2' | 'source' | 'update';
 
-function CopyCommand({ code }: { code: string }) {
+function CopyCommand({ code, label }: { code: string; label: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -28,7 +31,7 @@ function CopyCommand({ code }: { code: string }) {
       <button
         type="button"
         onClick={handleCopy}
-        aria-label="Copy command"
+        aria-label={label}
         className="mt-0.5 shrink-0 cursor-pointer rounded-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)] transition-colors"
       >
         {copied ? <Check className="size-3.5 text-[var(--ok)]" /> : <Copy className="size-3.5" />}
@@ -39,6 +42,7 @@ function CopyCommand({ code }: { code: string }) {
 
 export default function DownloadTabs({ locale }: Props) {
   const zh = locale === 'zh-tw';
+  const copyLabel = zh ? '複製指令' : 'Copy command';
   const [tab, setTab] = useState<TabId>('windows');
 
   const tabs: { id: TabId; label: string }[] = [
@@ -49,6 +53,38 @@ export default function DownloadTabs({ locale }: Props) {
     { id: 'source', label: zh ? '原始碼執行' : 'From Source' },
     { id: 'update', label: zh ? '版本更新' : 'Updating' },
   ];
+
+  const devBuildNote = (
+    <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+      {zh ? (
+        <>
+          想使用最新開發版，可改從{' '}
+          <a
+            href={CI_ARTIFACTS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[var(--ink-secondary)] underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]"
+          >
+            CI Artifacts
+          </a>
+          {' '}下載（需登入 GitHub 帳號）。
+        </>
+      ) : (
+        <>
+          For the latest dev build, download from{' '}
+          <a
+            href={CI_ARTIFACTS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[var(--ink-secondary)] underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]"
+          >
+            CI Artifacts
+          </a>
+          {' '}(GitHub login required).
+        </>
+      )}
+    </p>
+  );
 
   return (
     <div className="w-full">
@@ -106,52 +142,112 @@ export default function DownloadTabs({ locale }: Props) {
               <p className="font-mono text-xs text-[var(--ink-muted)]">
                 {RELEASE_ASSETS.windows.filename}
               </p>
+              {devBuildNote}
 
               <ol className="mt-4 space-y-3 text-sm leading-relaxed text-[var(--ink-secondary)] list-decimal pl-5">
                 <li>
                   {zh
-                    ? '解壓縮至路徑簡短且無特殊權限限制的資料夾（避免放在 Program Files）。'
-                    : 'Extract to a short, writable folder path (avoid Program Files).'}
+                    ? '解壓縮至剩餘空間充足且路徑簡短的資料夾（避免放在 Program Files）。'
+                    : 'Extract to a short, writable folder with plenty of free space (avoid Program Files).'}
                 </li>
                 <li>
                   {zh
-                    ? '雙擊 start.bat（首次啟動會自動以內建 uv 下載 Python、相依套件與對應顯示卡的 PyTorch）。'
-                    : 'Double-click start.bat (first launch uses bundled uv to install Python, deps, and matching PyTorch).'}
+                    ? '雙擊 start.bat（僅供本機開啟，預設 http://127.0.0.1:8765）；想讓區網手機或平板連線，改執行 start-lan.bat。'
+                    : 'Double-click start.bat (local access only, default http://127.0.0.1:8765); run start-lan.bat for LAN phone/tablet access.'}
                 </li>
                 <li>
                   {zh
-                    ? '自動開啟 http://127.0.0.1:8765；區網手機操作請改執行 start-lan.bat 並掃描 QR Code。'
-                    : 'Open http://127.0.0.1:8765; for LAN phone/tablet access, run start-lan.bat and scan the QR code.'}
+                    ? '首次啟動會自動下載執行環境與對應顯卡的 PyTorch（約需數分鐘）；完成後以瀏覽器開啟終端機顯示的網址即可使用（網址內含登入權杖，開啟一次後瀏覽器會記住狀態）。區網操作可直接用手機掃描終端機上的 QR Code。'
+                    : 'First launch downloads the runtime and GPU-matched PyTorch (a few minutes). Open the URL printed in the terminal in your browser (it includes your login token, which your browser remembers after the first visit). For LAN access, scan the QR code shown in the terminal.'}
                 </li>
               </ol>
             </div>
 
             <div className="space-y-4 border-t lg:border-t-0 lg:border-l border-[var(--rule)] pt-5 lg:pt-0 lg:pl-8 text-sm">
               <p className="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                {zh ? 'Windows 前置需求' : 'Windows prerequisites'}
+                {zh ? 'Windows 編譯加速前置需求（torch.compile）' : 'Windows prerequisites (for torch.compile)'}
+              </p>
+              <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                {zh
+                  ? '一般圖片生成無需額外安裝編譯工具；若要開啟 torch.compile 加速，請依顯示卡廠牌準備以下元件：'
+                  : 'Standard image generation works without compiler tools. To enable torch.compile acceleration, install the prerequisites for your GPU vendor:'}
               </p>
               <ul className="space-y-2 text-[var(--ink-secondary)] leading-relaxed">
                 <li>
                   <strong className="text-[var(--ink)]">NVIDIA：</strong>
-                  {zh ? '安裝最新 Visual C++ 可轉散發套件即可（vc_redist.x64.exe）。' : 'Install the latest Visual C++ Redistributable (vc_redist.x64.exe).'}
+                  {zh ? (
+                    <>
+                      安裝最新版{' '}
+                      <a href={VC_REDIST_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual C++ 可轉散發套件
+                      </a>
+                      {' '}即可。
+                    </>
+                  ) : (
+                    <>
+                      Install the latest{' '}
+                      <a href={VC_REDIST_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual C++ Redistributable
+                      </a>
+                      .
+                    </>
+                  )}
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">AMD：</strong>
-                  {zh
-                    ? '建議安裝 Visual Studio Build Tools（勾選「使用 C++ 的桌面開發」），否則會改用內建 TinyCC，但可能編譯失敗。'
-                    : 'Visual Studio Build Tools ("Desktop development with C++") is recommended; otherwise bundled TinyCC is used.'}
+                  {zh ? (
+                    <>
+                      除最新版{' '}
+                      <a href={VC_REDIST_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual C++ 可轉散發套件
+                      </a>
+                      {' '}外，建議再安裝{' '}
+                      <a href={VS_BUILD_TOOLS_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual Studio Build Tools
+                      </a>
+                      （勾選「使用 C++ 的桌面開發」），否則會改用內建的 TinyCC，但可能編譯失敗。
+                    </>
+                  ) : (
+                    <>
+                      Install the latest{' '}
+                      <a href={VC_REDIST_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual C++ Redistributable
+                      </a>
+                      , plus{' '}
+                      <a href={VS_BUILD_TOOLS_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual Studio Build Tools
+                      </a>
+                      {' '}(“Desktop development with C++”) is recommended; otherwise bundled TinyCC is used and may fail to compile.
+                    </>
+                  )}
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">Intel：</strong>
-                  {zh
-                    ? '必須安裝 Visual Studio Build Tools（C++ 桌面開發），start.bat 會自動載入環境。'
-                    : 'Requires Visual Studio Build Tools ("Desktop development with C++"); start.bat loads it automatically.'}
+                  {zh ? (
+                    <>
+                      必須安裝{' '}
+                      <a href={VS_BUILD_TOOLS_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual Studio Build Tools
+                      </a>
+                      （勾選「使用 C++ 的桌面開發」），安裝後直接執行 start.bat 即可（會自動載入環境）。
+                    </>
+                  ) : (
+                    <>
+                      Requires{' '}
+                      <a href={VS_BUILD_TOOLS_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
+                        Visual Studio Build Tools
+                      </a>
+                      {' '}(“Desktop development with C++”). Then run start.bat normally; it loads the environment automatically.
+                    </>
+                  )}
                 </li>
               </ul>
-              <p className="text-xs text-[var(--ink-muted)]">
-                {zh ? '若解壓或載入遇到路徑過長錯誤，可在系統管理員 PowerShell 啟用長路徑：' : 'If you hit Windows MAX_PATH errors, enable long paths in an admin PowerShell:'}
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                {zh
+                  ? '若啟動時提示「未啟用長路徑」，請以系統管理員身分開啟命令提示字元執行以下指令並重新啟動 Windows：'
+                  : 'If startup warns that long paths are disabled, run this in an Administrator Command Prompt and restart Windows:'}
               </p>
-              <CopyCommand code='New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force' />
+              <CopyCommand label={copyLabel} code='reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f' />
             </div>
           </div>
         )}
@@ -173,18 +269,32 @@ export default function DownloadTabs({ locale }: Props) {
                       : zh ? `下載 ${LATEST_RELEASE_TAG} (Linux ARM64)` : `Download ${LATEST_RELEASE_TAG} (Linux ARM64)`}
                   </span>
                 </a>
+                <a
+                  href={LATEST_RELEASE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-[var(--ink-muted)] underline decoration-[var(--rule-strong)] underline-offset-4 hover:text-[var(--ink)]"
+                >
+                  {zh ? '檢視 Release 頁面' : 'Release notes'}
+                </a>
               </div>
               <p className="font-mono text-xs text-[var(--ink-muted)]">
                 {tab === 'linux' ? RELEASE_ASSETS.linuxX64.filename : RELEASE_ASSETS.linuxArm64.filename}
                 {tab === 'arm64' && (zh ? ' · 僅限 NVIDIA GPU' : ' · NVIDIA GPUs only')}
               </p>
+              {devBuildNote}
               <CopyCommand
+                label={copyLabel}
                 code={`tar -xzf ${tab === 'linux' ? RELEASE_ASSETS.linuxX64.filename : RELEASE_ASSETS.linuxArm64.filename}\ncd "Better Diffusion UI"\n./start.sh`}
               />
-              <p className="text-sm text-[var(--ink-muted)]">
-                {zh
-                  ? '啟動參數範例：./start-lan.sh（區網 QR Code）、./start.sh --port 9000、./setup.sh --gpu amd --no-triton。'
-                  : 'Launcher flags: ./start-lan.sh (LAN QR code), ./start.sh --port 9000, ./setup.sh --gpu amd --no-triton.'}
+              <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
+                {tab === 'linux'
+                  ? zh
+                    ? '常用啟動選項：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --gpu nvidia|amd|intel（指定顯卡廠牌）、./setup.sh --no-triton（停用 Triton）。'
+                    : 'Common options: ./start-lan.sh (LAN QR code), ./start.sh --port 9000 (custom port), ./setup.sh --gpu nvidia|amd|intel (pick GPU vendor), ./setup.sh --no-triton (disable Triton).'
+                  : zh
+                    ? '常用啟動選項：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --no-triton（停用 Triton）。'
+                    : 'Common options: ./start-lan.sh (LAN QR code), ./start.sh --port 9000 (custom port), ./setup.sh --no-triton (disable Triton).'}
               </p>
             </div>
             <div className="space-y-3 border-t lg:border-t-0 lg:border-l border-[var(--rule)] pt-5 lg:pt-0 lg:pl-8 text-sm">
@@ -193,14 +303,14 @@ export default function DownloadTabs({ locale }: Props) {
               </p>
               <p className="text-[var(--ink-secondary)]">
                 {zh
-                  ? 'Triton / torch.compile 需要系統內有 gcc 或 clang（Debian / Ubuntu）：'
-                  : 'Triton / torch.compile requires gcc or clang (Debian / Ubuntu):'}
+                  ? '若要使用 torch.compile 加速，請先安裝 gcc 或 clang（Debian / Ubuntu）：'
+                  : 'For torch.compile acceleration, install gcc or clang first (Debian / Ubuntu):'}
               </p>
-              <CopyCommand code="sudo apt install build-essential" />
+              <CopyCommand label={copyLabel} code="sudo apt install build-essential" />
               <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
                 {zh
-                  ? 'NVIDIA 不必額外裝 CUDA Toolkit，只要能執行 nvidia-smi（驅動 ≥ 580，建議 595+）。'
-                  : 'No separate CUDA Toolkit needed for NVIDIA—just a driver ≥ 580 (595+ recommended) with nvidia-smi.'}
+                  ? 'NVIDIA 不必額外裝 CUDA Toolkit，只要系統已安裝驅動程式（≥ 580，建議 595 以上）並可執行 nvidia-smi 即可。'
+                  : 'No separate CUDA Toolkit is needed for NVIDIA; just install driver ≥ 580 (595+ recommended) with nvidia-smi available.'}
               </p>
             </div>
           </div>
@@ -219,29 +329,35 @@ export default function DownloadTabs({ locale }: Props) {
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">NVIDIA：</strong>
-                  {zh ? '只在 Windows 裝驅動（自動提供 /usr/lib/wsl/lib/nvidia-smi），切勿在 WSL2 內另裝 Linux 顯示卡驅動。' : ' Install only the Windows driver—do not install a Linux display driver inside WSL2.'}
+                  {zh ? '只在 Windows 安裝驅動程式，切勿在 WSL2 內另裝 Linux 顯示卡驅動或含驅動的 CUDA 套件。' : ' Install only the Windows driver; do not install a Linux display driver inside WSL2.'}
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">{zh ? 'AMD：' : 'AMD:'}</strong>
-                  {zh ? '在 Windows 裝支援的驅動即會自動偵測架構（異常可設 ROCM_BOOTSTRAP_FORCE_GFX_ARCH）。' : ' Automatically detected through the Windows driver (override with ROCM_BOOTSTRAP_FORCE_GFX_ARCH if needed).'}
+                  {zh ? '在 Windows 安裝支援的驅動即會自動偵測，無需另裝 Linux 驅動。' : ' Automatically detected through the Windows driver; no separate Linux driver is needed.'}
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">{zh ? '手機區網與共用資料：' : 'Mobile LAN & shared data:'}</strong>
-                  {zh ? '在 .wslconfig 啟用 networkingMode=mirrored；若要與 Windows 版共用資料夾，請勿兩邊同時執行。' : ' Enable networkingMode=mirrored in .wslconfig; never run Windows and WSL2 instances simultaneously against the same data/ folder.'}
+                  {zh ? '在 Windows 的 .wslconfig 啟用 networkingMode=mirrored（或設定 port 轉送）再執行 ./start-lan.sh；若與 Windows 版共用 data/，兩邊請勿同時執行。' : ' Enable networkingMode=mirrored in Windows .wslconfig (or set port forwarding) before running ./start-lan.sh. Never run Windows and WSL2 instances at the same time against the same data/ folder.'}
                 </li>
               </ul>
             </div>
             <div className="space-y-3">
               <p className="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                {zh ? 'Intel GPU (WSL2 手動前置步驟)' : 'Intel GPU on WSL2 (manual setup)'}
+                {zh ? 'Intel GPU（WSL2 手動前置步驟）' : 'Intel GPU on WSL2 (manual setup)'}
+              </p>
+              <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                {zh
+                  ? '請先在 Windows 安裝最新版 Intel 顯示卡驅動程式，再於 WSL2 內依序執行：'
+                  : 'Install the latest Intel graphics driver on Windows first, then run these commands inside WSL2:'}
               </p>
               <CopyCommand
+                label={copyLabel}
                 code={`sudo apt install -y libze1 libze-intel-gpu1 intel-opencl-icd clinfo libze-dev intel-ocloc\nsudo apt remove --purge -y intel-opencl-icd-legacy libze-intel-gpu-legacy1-1 intel-ocloc-legacy\n./setup.sh --gpu intel`}
               />
               <p className="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)] pt-2">
-                {zh ? '選用：連結 Windows 版 data/' : 'Optional: share data/ with Windows build'}
+                {zh ? '選用：與 Windows 版共用 data/' : 'Optional: share data/ with Windows build'}
               </p>
-              <CopyCommand code='ln -s "/mnt/c/Better Diffusion UI/data" data' />
+              <CopyCommand label={copyLabel} code='ln -s "/mnt/c/Better Diffusion UI/data" data' />
             </div>
           </div>
         )}
@@ -250,10 +366,11 @@ export default function DownloadTabs({ locale }: Props) {
           <div className="space-y-4 max-w-3xl text-sm">
             <p className="text-[var(--ink-secondary)] leading-relaxed">
               {zh
-                ? '開發者或想體驗 main 最新提交者，需先備妥 git、uv 與 pnpm（Node.js）。Intel Windows 請從「x64 Native Tools Command Prompt for VS」執行。'
-                : 'To run from source, make sure git, uv, and pnpm (Node.js) are installed. On Windows with Intel GPUs, use x64 Native Tools Command Prompt for VS.'}
+                ? '從原始碼執行需要 git、uv、Node.js 與 pnpm。若在 Windows 使用 Intel 顯示卡，請從「x64 Native Tools Command Prompt for VS」啟動。'
+                : 'To run from source, make sure git, uv, Node.js, and pnpm are installed. On Windows with Intel GPUs, launch from “x64 Native Tools Command Prompt for VS”.'}
             </p>
             <CopyCommand
+              label={copyLabel}
               code={`git clone ${REPO_URL}.git\ncd Better-Diffusion-UI/frontend && pnpm install && pnpm build\ncd ../backend && uv run --no-project install_torch.py && uv run better-diffusion-ui`}
             />
           </div>
@@ -265,15 +382,15 @@ export default function DownloadTabs({ locale }: Props) {
               <p className="font-medium text-[var(--ink)]">{zh ? '安全更新步驟' : 'Safe update procedure'}</p>
               <p className="text-[var(--ink-secondary)] leading-relaxed">
                 {zh
-                  ? '保留 data/（模型、生成圖、設定）與 runtime/（uv Python 與快取），先完整刪除舊的 app/ 資料夾（請勿直接覆蓋！），再放入新版 app/ 與根目錄有更新的啟動腳本。下次啟動會沿用 runtime/ 快取並自動重建虛擬環境。'
-                  : 'Keep data/ and runtime/, delete the entire app/ folder first (do not overwrite in place), then copy in the new app/ folder and any updated root launcher scripts. Next launch reuses runtime/ cache and rebuilds automatically.'}
+                  ? '保留 data/（模型、生成圖、設定）與 runtime/（Python 與套件快取），先完整刪除舊的 app/ 資料夾（請勿直接覆蓋），再放入新版 app/ 與根目錄有變動的啟動檔。下次啟動會沿用 runtime/ 快取並自動重建環境。'
+                  : 'Keep data/ (models, outputs, settings) and runtime/ (Python and package cache), delete the entire app/ folder first (do not overwrite in place), then copy in the new app/ folder and any updated root launcher scripts. The next launch reuses runtime/ cache and rebuilds automatically.'}
               </p>
             </div>
             <div className="space-y-2.5 border-l-2 border-[var(--rule-strong)] pl-4">
               <p className="font-medium text-[var(--ink)]">{zh ? '完全移除' : 'Uninstalling'}</p>
               <p className="text-[var(--ink-secondary)] leading-relaxed">
                 {zh
-                  ? '直接刪除整個 Better Diffusion UI 資料夾即可。外部快取可能僅殘留 Triton / torch.compile 快取以及 AMD 的 ~/.miopen。'
+                  ? '直接刪除整個 Better Diffusion UI 資料夾即可。資料夾外可能僅留有 Triton / torch.compile 快取以及 AMD 的 ~/.miopen。'
                   : 'Delete the entire Better Diffusion UI folder. Only external Triton / torch.compile caches and AMD’s ~/.miopen may remain outside the directory.'}
               </p>
             </div>

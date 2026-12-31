@@ -7,7 +7,6 @@ const articleSchema = z.object({
   description: z.string(),
   kicker: z.string().optional(),
   summary: z.string().optional(),
-  order: z.number().default(0),
   specs: z
     .array(
       z.object({
@@ -30,11 +29,7 @@ const features = defineCollection({
 
 const models = defineCollection({
   loader: glob({ pattern: '*/models/*.mdx', base: './src/content' }),
-  schema: articleSchema.extend({
-    archId: z.string(),
-    folder: z.string(),
-    licenseNote: z.string().optional(),
-  }),
+  schema: articleSchema,
 });
 
 export const collections = { guide, features, models };

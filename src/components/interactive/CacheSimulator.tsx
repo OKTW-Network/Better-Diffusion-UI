@@ -46,7 +46,7 @@ function simulateSchedule(
         sinceFull += 1;
       }
     } else if (method === 'spectrum') {
-      if (sinceFull >= Math.max(1, Math.round(curWindow) - 1)) {
+      if (sinceFull >= Math.max(1, Math.floor(curWindow) - 1)) {
         result.push('full');
         sinceFull = 0;
         curWindow += flex;
@@ -92,6 +92,16 @@ export default function CacheSimulator({ locale }: Props) {
     }
   };
 
+  const handleMethodChange = (next: CacheMethodId) => {
+    setMethod(next);
+    if (next === 'spectrum') {
+      setIntervalVal(2);
+    } else if (next === 'hicache' || next === 'taylorseer' || next === 'deepcache') {
+      setIntervalVal(3);
+    }
+    setCursor(null);
+  };
+
   const timeline = useMemo(
     () => simulateSchedule(steps, warmup, tail, method, interval, 0.75),
     [steps, warmup, tail, method, interval],
@@ -118,7 +128,7 @@ export default function CacheSimulator({ locale }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
         <div>
           <p className="font-mono text-[0.72rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-            {zh ? '快取跳步時間軸模擬器（概念示意）' : 'Step-skipping timeline simulator (conceptual)'}
+            {zh ? '快取跳步模擬' : 'Step-skipping simulator'}
           </p>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
             {zh ? methodSpec.summaryZh : methodSpec.summaryEn}
@@ -137,7 +147,7 @@ export default function CacheSimulator({ locale }: Props) {
           <button
             type="button"
             onClick={() => setCursor(null)}
-            aria-label="Reset simulation"
+            aria-label={zh ? '重設模擬' : 'Reset simulation'}
             className="inline-flex cursor-pointer items-center justify-center rounded-sm border border-[var(--rule)] p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)]"
           >
             <RotateCcw className="size-3.5" />
@@ -149,11 +159,11 @@ export default function CacheSimulator({ locale }: Props) {
       <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
         <label className="space-y-1.5">
           <span className="font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-            {zh ? 'Cache 方法' : 'Method'}
+            {zh ? '快取方法' : 'Cache Method'}
           </span>
           <select
             value={method}
-            onChange={(e) => { setMethod(e.target.value as CacheMethodId); setCursor(null); }}
+            onChange={(e) => handleMethodChange(e.target.value as CacheMethodId)}
             className="w-full rounded-sm border border-[var(--rule-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
           >
             {CACHE_METHODS.map((m) => (
@@ -181,7 +191,7 @@ export default function CacheSimulator({ locale }: Props) {
 
         <label className="space-y-1.5">
           <div className="flex justify-between font-mono text-[var(--ink-muted)]">
-            <span>STEPS</span>
+            <span>{zh ? '步數' : 'STEPS'}</span>
             <span className="text-[var(--ink)] tabular-nums">{steps}</span>
           </div>
           <input
@@ -196,7 +206,13 @@ export default function CacheSimulator({ locale }: Props) {
 
         <label className="space-y-1.5">
           <div className="flex justify-between font-mono text-[var(--ink-muted)]">
-            <span>{isAdaptive ? (zh ? '模擬平均間隔' : 'EST. CADENCE') : 'INTERVAL / WINDOW'}</span>
+            <span>
+              {isAdaptive
+                ? zh ? '約略間隔' : 'APPROX. INTERVAL'
+                : method === 'spectrum'
+                  ? zh ? '起始間隔步數' : 'INITIAL INTERVAL'
+                  : zh ? '間隔步數' : 'INTERVAL'}
+            </span>
             <span className="text-[var(--ink)] tabular-nums">{interval}</span>
           </div>
           <input
@@ -216,6 +232,9 @@ export default function CacheSimulator({ locale }: Props) {
           {timeline.map((kind, i) => {
             const isPastOrCurrent = cursor === null || i <= cursor;
             const isCurrent = cursor === i;
+            const stepLabel = zh
+              ? { warmup: '開頭完整步數', full: '完整計算', skip: '跳過', tail: '結尾完整步數' }[kind]
+              : kind;
             const styleClass =
               kind === 'warmup'
                 ? 'bg-[var(--ink)] text-[var(--bg)]'
@@ -230,7 +249,7 @@ export default function CacheSimulator({ locale }: Props) {
             return (
               <div
                 key={i}
-                title={`Step ${i + 1}: ${kind}`}
+                title={zh ? `第 ${i + 1} 步：${stepLabel}` : `Step ${i + 1}: ${stepLabel}`}
                 className={`flex h-9 w-9 items-center justify-center rounded-sm font-mono text-[0.72rem] tabular-nums transition-opacity duration-150 ${styleClass} ${
                   isCurrent ? 'ring-2 ring-[var(--accent)] step-active' : ''
                 } ${isPastOrCurrent ? 'opacity-100' : 'opacity-25'}`}
@@ -243,26 +262,28 @@ export default function CacheSimulator({ locale }: Props) {
 
         {/* Summary & Legend */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--rule)] pt-4 text-xs">
-          <div className="flex flex-wrap gap-x-4 gap-y-2 text-[var(--ink-muted)] font-mono">
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[var(--ink)] inline-block" />
-              Warmup ({Math.min(warmup, steps)})
+              {zh ? `開頭完整步數 (${Math.min(warmup, steps)})` : `Full at start (${Math.min(warmup, steps)})`}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs border border-[var(--ink)] bg-[var(--surface)] inline-block" />
-              Full run
+              {zh ? '完整計算' : 'Full run'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[var(--accent-soft)] border border-[var(--accent)]/50 inline-block" />
-              {methodSpec.mode === 'output' ? 'Forecast (0 layers)' : 'Skip (shallow + residual)'}
+              {methodSpec.mode === 'output'
+                ? zh ? '跳過（直接預測輸出）' : 'Skipped (forecast output)'
+                : zh ? '跳過（預測）' : 'Skipped'}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[var(--ink-secondary)] inline-block" />
-              Tail ({Math.min(tail, Math.max(0, steps - warmup))})
+              {zh ? `結尾完整步數 (${Math.min(tail, Math.max(0, steps - warmup))})` : `Full at end (${Math.min(tail, Math.max(0, steps - warmup))})`}
             </span>
           </div>
           <div className="font-mono text-sm tabular-nums text-[var(--ink)]">
-            <span className="text-[var(--ink-muted)]">{zh ? '完整運算：' : 'Full: '}</span>
+            <span className="text-[var(--ink-muted)]">{zh ? '完整計算：' : 'Full: '}</span>
             <strong>{fullCount}</strong>
             <span className="mx-2 text-[var(--rule-strong)]">|</span>
             <span className="text-[var(--ink-muted)]">{zh ? '跳過比例：' : 'Skipped: '}</span>
@@ -274,11 +295,11 @@ export default function CacheSimulator({ locale }: Props) {
       <p className="mt-2.5 text-[0.75rem] text-[var(--ink-muted)]">
         {isAdaptive
           ? zh
-            ? `註：${methodSpec.name} 在實作中會依據實際張量誤差或風險值動態決定何時重跑，並非固定間隔。`
-            : `Note: ${methodSpec.name} triggers full runs dynamically from actual tensor error/risk, not on a fixed stride.`
+            ? `註：${methodSpec.name} 實際生成時會依畫面變化程度自動判斷何時完整計算，並非固定間隔。`
+            : `Note: In practice, ${methodSpec.name} triggers full runs dynamically based on how much the image changes, not on a fixed interval.`
           : zh
-            ? `註：${methodSpec.name} 會依照上述步數規則決定完整與跳過步驟。`
-            : `Note: ${methodSpec.name} follows the deterministic step cadence shown above.`}
+            ? `註：${methodSpec.name} 會依照上述步數規則決定完整計算與跳過的步驟。`
+            : `Note: ${methodSpec.name} follows the step cadence shown above.`}
       </p>
     </div>
   );

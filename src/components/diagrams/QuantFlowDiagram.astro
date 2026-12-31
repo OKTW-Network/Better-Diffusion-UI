@@ -11,69 +11,92 @@ const zh = locale === 'zh-tw';
 
 <figure class="not-prose my-8 rounded border border-[var(--rule)] bg-[var(--surface)] p-5 sm:p-6 overflow-x-auto">
   <div class="pb-4 border-b border-[var(--rule)] font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-    {zh ? '量化權重運算路徑（quant_matmul / torch.compile）' : 'Quantized weight execution paths'}
+    {zh ? '常見量化格式與建議加速設定' : 'Quantized formats & recommended settings'}
   </div>
 
-  <svg viewBox="0 0 680 205" class="mt-5 w-full min-w-[540px] h-auto" role="img" aria-label="Quantization execution decision diagram">
-    <!-- Input column -->
-    <rect x="8" y="16" width="150" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="83" y="34" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">INT8 · W3–W6A8</text>
-    <text x="83" y="48" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">NVIDIA / AMD</text>
-
-    <rect x="8" y="70" width="150" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="83" y="88" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">FP8 · W4A4 · Intel</text>
-    <text x="83" y="102" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">RTX 40+ / RDNA4 / XPU</text>
-
-    <rect x="8" y="124" width="150" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="83" y="142" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">AWQ · SVDQuant</text>
-    <text x="83" y="156" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">{zh ? '關閉 compile 時啟用' : 'eager mode only'}</text>
-
-    <rect x="8" y="172" width="150" height="28" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" stroke-dasharray="3 2.5" />
-    <text x="83" y="190" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink-muted)">GGUF · MXFP8 · NVFP4</text>
-
-    <!-- Gate column -->
-    <rect x="230" y="16" width="186" height="40" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
-    <text x="323" y="34" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">comfy-kitchen kernel</text>
-    <text x="323" y="48" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">{zh ? '免 Triton 亦可執行' : 'Works without Triton'}</text>
-
-    <rect x="230" y="70" width="186" height="40" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
-    <text x="323" y="88" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">Triton + torch.compile</text>
-    <text x="323" y="102" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">torch._scaled_mm / _int_mm</text>
-
-    <rect x="230" y="124" width="186" height="40" rx="3" fill="var(--bg-elevated)" stroke="var(--rule-strong)" />
-    <text x="323" y="142" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">Direct fused kernel</text>
-    <text x="323" y="156" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">SM ≥ 8.0 / HIP</text>
-
-    <rect x="230" y="172" width="186" height="28" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
-    <text x="323" y="190" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink-muted)">{zh ? '每步解量化再運算' : 'Dequantize per forward'}</text>
-
-    <!-- Result column -->
-    <rect x="488" y="16" width="182" height="148" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="579" y="70" text-anchor="middle" font-size="12" font-weight="600" font-family="var(--font-sans)" fill="var(--ink)">
-      {zh ? '原位低精度 GEMM' : 'Fused low-precision'}
+  <svg viewBox="0 0 700 228" class="mt-5 w-full min-w-[560px] h-auto" role="img" aria-label={zh ? '量化模型建議設定示意圖' : 'Quantized model recommended settings diagram'}>
+    <text x="88" y="14" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--ink-muted)">
+      {zh ? '模型格式' : 'MODEL FORMAT'}
     </text>
-    <text x="579" y="90" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--accent)">quant_matmul = ON</text>
-    <text x="579" y="114" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
-      {zh ? '省去 8× 解量化暫存' : 'Skips dequant workspace'}
+    <text x="345" y="14" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--ink-muted)">
+      {zh ? '建議開啟的系統設定' : 'RECOMMENDED SETTINGS'}
     </text>
-    <text x="579" y="130" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
-      {zh ? '（≤16 列輸入維持 dense）' : '(≤16-row inputs stay dense)'}
+    <text x="602" y="14" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--ink-muted)">
+      {zh ? '預期效果' : 'WHAT TO EXPECT'}
     </text>
 
-    <rect x="488" y="172" width="182" height="28" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
-    <text x="579" y="190" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--ink-muted)">
-      {zh ? '省顯存、無 GEMM 加速' : 'Saves VRAM, dense matmul'}
+    <rect x="8" y="26" width="160" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="88" y="44" text-anchor="middle" font-size="11" font-family="var(--font-mono)" font-weight="600" fill="var(--ink)">INT8 · W3–W6A8</text>
+    <text x="88" y="59" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">.safetensors</text>
+
+    <rect x="210" y="26" width="270" height="40" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
+    <text x="345" y="44" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">
+      {zh ? '加速量化模型' : 'Faster Quantized Models'}
+    </text>
+    <text x="345" y="59" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? 'Intel GPU 須同時開啟 torch.compile' : 'Intel GPUs also require torch.compile'}
     </text>
 
-    <!-- Connectors -->
-    <line x1="158" y1="36" x2="230" y2="36" stroke="var(--accent)" stroke-width="1.4" />
-    <line x1="158" y1="90" x2="230" y2="90" stroke="var(--accent)" stroke-width="1.4" />
-    <line x1="158" y1="144" x2="230" y2="144" stroke="var(--rule-strong)" stroke-width="1.4" />
-    <line x1="158" y1="186" x2="230" y2="186" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="3 2.5" />
+    <rect x="520" y="26" width="172" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="606" y="49" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+      {zh ? '省 VRAM＋直接加速' : 'Less VRAM + faster'}
+    </text>
 
-    <line x1="416" y1="36" x2="488" y2="54" stroke="var(--accent)" stroke-width="1.4" />
-    <line x1="416" y1="90" x2="488" y2="90" stroke="var(--accent)" stroke-width="1.4" />
-    <line x1="416" y1="144" x2="488" y2="128" stroke="var(--rule-strong)" stroke-width="1.4" />
-    <line x1="416" y1="186" x2="488" y2="186" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="3 2.5" />
+    <rect x="8" y="78" width="160" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="88" y="96" text-anchor="middle" font-size="11" font-family="var(--font-mono)" font-weight="600" fill="var(--ink)">FP8 · W4A4</text>
+    <text x="88" y="111" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">.safetensors</text>
+
+    <rect x="210" y="78" width="270" height="40" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
+    <text x="345" y="96" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">
+      {zh ? '加速量化模型 ＋ torch.compile' : 'Faster Quantized + torch.compile'}
+    </text>
+    <text x="345" y="111" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? 'FP8 需 RTX 40+ 或 AMD RDNA4' : 'FP8 needs RTX 40+ or AMD RDNA4'}
+    </text>
+
+    <rect x="520" y="78" width="172" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="606" y="101" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+      {zh ? '省 VRAM＋編譯加速' : 'Less VRAM + compiled'}
+    </text>
+
+    <rect x="8" y="130" width="160" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="88" y="148" text-anchor="middle" font-size="11" font-family="var(--font-mono)" font-weight="600" fill="var(--ink)">GGUF</text>
+    <text x="88" y="163" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">Q2_K–Q8_0 · IQ4</text>
+
+    <rect x="210" y="130" width="270" height="40" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
+    <text x="345" y="148" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">
+      {zh ? '建議開啟 torch.compile' : 'Recommend torch.compile'}
+    </text>
+    <text x="345" y="163" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? '大幅降低解量化帶來的額外耗時' : 'Greatly reduces dequant overhead'}
+    </text>
+
+    <rect x="520" y="130" width="172" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="606" y="153" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+      {zh ? '省 VRAM＋接近原版速度' : 'Less VRAM, near-native'}
+    </text>
+
+    <rect x="8" y="182" width="160" height="38" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" stroke-dasharray="3 2.5" />
+    <text x="88" y="199" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink-muted)">MXFP8 · NVFP4</text>
+    <text x="88" y="213" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">.safetensors</text>
+
+    <rect x="210" y="182" width="270" height="38" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
+    <text x="345" y="205" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+      {zh ? '無需額外開關（量化加速選項不適用）' : 'No extra toggle (quant speedup N/A)'}
+    </text>
+
+    <rect x="520" y="182" width="172" height="38" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
+    <text x="606" y="205" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+      {zh ? '節省 VRAM 為主' : 'VRAM savings only'}
+    </text>
+
+    <line x1="168" y1="46" x2="210" y2="46" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="480" y1="46" x2="520" y2="46" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="168" y1="98" x2="210" y2="98" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="480" y1="98" x2="520" y2="98" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="168" y1="150" x2="210" y2="150" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="480" y1="150" x2="520" y2="150" stroke="var(--accent)" stroke-width="1.4" />
+    <line x1="168" y1="201" x2="210" y2="201" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="3 2.5" />
+    <line x1="480" y1="201" x2="520" y2="201" stroke="var(--rule-strong)" stroke-width="1.2" stroke-dasharray="3 2.5" />
   </svg>
 </figure>

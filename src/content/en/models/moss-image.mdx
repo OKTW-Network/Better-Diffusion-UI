@@ -1,22 +1,19 @@
 ---
 title: MOSS-Image
-description: Guide to MOSS-Image Base/SFT and Unsloth prequantized auto-downloads, Qwen3.5-9B thinking chat template, Skip Layers/SLG 3-branch guidance, and Automatic grid limits.
+description: Guide to MOSS-Image Base/SFT and Unsloth prequantized auto-downloads, Skip Layers and SLG settings, and Automatic schedule compatibility.
 kicker: Models · 03
-summary: 42-block DiT paired with Qwen3.5-9B and FLUX.2 VAE, shipping with ready-to-download Unsloth INT8-ConvRot and FP8 builds.
-order: 3
-archId: moss_image
-folder: data/models/moss_image/
+summary: Uses Qwen3.5-9B and FLUX.2 VAE, with official bf16 and Unsloth prequantized builds available for auto-download.
 specs:
   - label: Default sampler
     value: Euler / Automatic
   - label: Steps / CFG
     value: 50 steps · CFG 3.0
-  - label: Shift / Skip
-    value: shift 5.0 · skip [22]
+  - label: Shift / Skip Layers
+    value: shift 5.0 · [22]
   - label: A1111 syntax
     value: Not supported
-  - label: Live preview
-    value: taef2
+  - label: Rec. VRAM (Quant)
+    value: 12–16 GB (Model) / 6–8 GB (Streaming)
 ---
 
 import Callout from '../../../components/Callout.astro';
@@ -25,49 +22,48 @@ import MossSlgDiagram from '../../../components/diagrams/MossSlgDiagram.astro';
 
 <SampleSlot
   id="model-moss-image"
-  caption="Suggested render: MOSS-Image SFT comparing default skip_layers=[22] vs optional SLG."
+  caption="MOSS-Image SFT comparing default Skip Layers with optional SLG."
   meta="MOSS-Image · 1024×1024 · 50 steps · CFG 3.0 · shift 5.0"
-  prompt="cinematic night alleyway bathed in rain reflections and soft lantern glow"
   aspect="16/9"
 />
 
 ## Folders & auto-downloads (incl. Unsloth quants)
 
-MOSS-Image includes both official bf16 weights and **Unsloth prequantized** builds straight inside the dropdown:
+MOSS-Image includes both official bf16 weights and **Unsloth prequantized** builds directly in the dropdown; just pick one and click **Generate**:
 
-| Slot | Subfolder | GGUF | Auto-download options |
+| Component | Subfolder | GGUF | Auto-download options |
 | --- | --- | --- | --- |
 | Diffusion Model | `data/models/moss_image/transformer/` | Yes | `moss_image_sft_bf16`, `moss_image_base_bf16`, plus **6 Unsloth quants** (SFT/Base × `INT8-ConvRot`, `INT8`, `FP8`) |
 | Text Encoder | `data/models/moss_image/text_encoder/` | Yes | `qwen3.5_9b_bf16`, `MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors` (shared by Base & SFT) |
 | VAE | `data/models/moss_image/vae/` | No | `flux2-vae_small.safetensors` (FLUX.2 VAE) |
 | LoRAs | `data/models/moss_image/lora/` | No | — |
 
-Memory at `1024×1024`: quantized weights use `12–16 GB` VRAM on Model Offload or `6–8 GB` on Streaming (`32 GB+` RAM). Full bf16 needs `~32 GB` on Off (`48–64 GB` RAM).
+**Memory (`1024×1024`)**: Quantized builds need `12–16 GB` VRAM on Model Offload or `6–8 GB` on Streaming (`32 GB+` RAM recommended). Full bf16 needs `~32 GB` on Off (Full GPU) with `48–64 GB` RAM recommended.
 
 ## Skip Layers & SLG (Skip Layer Guidance)
 
-The 42-block DiT skips **block 22 in the negative branch** by default (`skip_layers = [22]`), enabling crisp contrast at low `CFG 3.0`.
+MOSS-Image has `42` layers (`0–41`) and skips **layer 22 in the negative branch by default**, allowing strong contrast and structure at a low `CFG 3.0`.
 
 <MossSlgDiagram locale="en" />
 
 Tune these under **Generation → Sampling → Advanced options → Skip Layers**:
 
-- **Negative branch (`skip_layers`)**: Default `[22]` (valid indices `0..41`).
-- **Skip Layer Guidance (`slg_layers` / `slg_scale`)**: Values above `0` add a skipped positive branch—yielding `2` branches at `CFG = 1` (`cond_skip + slg_scale * (cond - cond_skip)`) or **`3` branches** when `CFG ≠ 1`.
-- **Active window (`skip_layer_start` / `skip_layer_stop`)**: Default `0.0` to `1.0`.
+- **Negative branch (CFG)**: Defaults to `22`; clear the field to disable skipping.
+- **Skip Layer Guidance (extra pass)**: Active when you specify layers and set **SLG Scale** above `0`. Uses `2` branches when `CFG = 1`, or **`3` branches** when `CFG ≠ 1` (slightly increasing compute time and VRAM).
+- **Start / End**: Limits both options to that fraction of the denoising steps (defaults to `0.0` → `1.0`, the full run).
 
-## Why 9 multistep samplers disable `Automatic`
+## `Automatic` schedule compatibility
 
-<Callout type="warning" title="Schedule restriction">
-  MOSS-Image's snapped <code>Automatic</code> training grid takes a <strong>~3–5× longer log-sigma step</strong> right before 0, causing multistep extrapolation overshoot. Only these 9 samplers keep <code>Automatic</code>:
+<Callout type="warning" title="Automatic schedule hidden on 9 multistep samplers">
+  MOSS-Image’s native <code>Automatic</code> schedule drops sharply on the final step, which can cause artifacts with some multistep samplers. Only these 9 samplers offer <code>Automatic</code>:
   <code>Euler</code>, <code>Euler a</code>, <code>Heun</code>, <code>DPM++ 2S</code>, <code>DEIS</code>, <code>ER SDE</code>, <code>RES 2S</code>, <code>RES 3S</code>, and <code>LCM</code>.
-  For the other 9 multistep samplers (such as <code>DPM++ 2M</code>, <code>RES Multistep</code>, or <code>UniPC</code>), use <code>Simple</code>, <code>Karras</code>, <code>Exponential</code>, or <code>Beta</code>.
+  For the other 9 samplers (such as <code>DPM++ 2M</code>, <code>RES Multistep</code>, or <code>UniPC</code>), choose <code>Simple</code>, <code>Karras</code>, <code>Exponential</code>, or <code>Beta</code>.
 </Callout>
 
-## Additional technical notes
+## Notes
 
-- **Qwen3.5-9B encoding**: Vision tower is never built. Prompts use `add_generation_prompt=True, enable_thinking=True` (up to 4096 tokens), encoded unpadded one by one so padding doesn't perturb GDN linear attention.
-- **fp32 noise & Euler updates**: Noise sampling and CFG/Euler updates run in fp32; VAE decodes in `vae_dtype` (`bf16` halves decode VRAM with quality close to upstream `fp32`).
-- **Fused QKV splitting**: Splits fused `qkv` projections at load and supports `.proj.qkv` LoRA keys automatically.
-- **No A1111 prompt syntax**; default Cache `warmup` is `10` (matching the 50-step default).
-- **WSL2 Intel**: Automatically sets `NEO_OverrideMaxMemAllocSizeMb=4095` to bypass the 1 GiB allocation cap for MOSS-Image's 1.9 GiB text embedding.
+- **No A1111 prompt syntax**; write natural-language descriptions instead.
+- **Negative prompt behavior**: `CFG = 1` skips the negative branch; values below `1` still apply negative guidance.
+- **Cache defaults**: Pairs the 50-step default with **10 full steps at start** to keep composition steady.
+- **VAE VRAM**: Decodes in `bf16` by default to save VRAM; if colors or details look off, switch **VAE Precision** to `fp32` under **System → Device**.
+- **Quantization acceleration**: Turn on **Faster Quantized Models** for Unsloth `INT8` / `INT8-ConvRot`; for `FP8`, turn on `torch.compile` as well.

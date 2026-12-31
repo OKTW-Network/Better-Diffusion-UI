@@ -12,7 +12,7 @@ const zh = locale === 'zh-tw';
 <figure class="not-prose my-8 rounded border border-[var(--rule)] bg-[var(--surface)] p-5 sm:p-6 overflow-x-auto">
   <div class="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[var(--rule)]">
     <span class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-      {zh ? '四種 CPU Offload 記憶體駐留對比' : 'Resident weights across 4 CPU offload modes'}
+      {zh ? '四種 CPU Offload 記憶體配置' : 'Memory layout across 4 CPU offload modes'}
     </span>
     <span class="font-mono text-xs text-[var(--ink-muted)]">VRAM ↔ RAM</span>
   </div>
@@ -20,37 +20,37 @@ const zh = locale === 'zh-tw';
   <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 min-w-[260px]">
     {[
       {
-        title: 'Off',
-        sub: zh ? '全部駐留 GPU' : 'Full GPU',
-        ram: zh ? '無卸載（0x 搬運）' : 'No offload',
-        vramRows: ['Text Enc', 'DiT / UNet', 'VAE'],
+        title: zh ? '關閉（全 GPU）' : 'Off',
+        sub: zh ? '全部留在 VRAM' : 'Full GPU',
+        vramRows: zh ? ['文字編碼器', '主模型', 'VAE'] : ['Text Enc', 'Main model', 'VAE'],
         ramRows: [],
-        note: zh ? '速度最快；SDXL 啟用 K/V 預計算' : 'Fastest; enables SDXL K/V cache',
+        transfer: '—',
+        note: zh ? '速度最快，VRAM 足夠時首選。' : 'Fastest when VRAM is sufficient.',
       },
       {
-        title: 'Model',
-        sub: zh ? '預設：整個元件' : 'Default: whole module',
-        ram: zh ? '保留原始 CPU 張量' : 'Keeps original CPU tensors',
-        vramRows: ['Active module'],
-        ramRows: ['Idle modules'],
-        note: zh ? '平衡速度與顯存；免重複複製回 RAM' : 'Balanced; avoids copy-back to RAM',
+        title: zh ? '模型（預設）' : 'Model',
+        sub: zh ? '一次載入一個元件' : 'Default: one module',
+        vramRows: zh ? ['目前使用的元件'] : ['Active component'],
+        ramRows: zh ? ['其他待命元件'] : ['Idle components'],
+        transfer: zh ? '↕ 切換階段時搬移' : '↕ swapped per stage',
+        note: zh ? '速度接近全 GPU，同時大幅節省 VRAM。' : 'Near-full speed with much lower VRAM.',
       },
       {
-        title: 'Streaming',
-        sub: zh ? 'Pinned RAM 打包預取' : 'Packed pinned prefetch',
-        ram: zh ? 'Pinned RAM（非同步）' : 'Pinned RAM (async)',
-        vramRows: ['Blk i', 'Blk i+1'],
-        ramRows: ['All blocks (pinned)'],
+        title: zh ? '串流' : 'Streaming',
+        sub: zh ? '提前預取下一層' : 'Async prefetch',
+        vramRows: zh ? ['運算中的層', '預取中的層'] : ['Active layer', 'Next layer'],
+        ramRows: zh ? ['完整模型（高速搬移）'] : ['Full model in RAM'],
+        transfer: zh ? '⇅ 邊算邊搬' : '⇅ async prefetch',
         accent: true,
-        note: zh ? '側流預取下一塊，同時僅駐留 2–3 塊' : 'Side stream prefetches next 2–3 blocks',
+        note: zh ? '6–8 GB VRAM 也能跑大模型；建議 32 GB+ RAM。' : 'Runs large models in 6–8 GB VRAM (32 GB+ RAM rec.).',
       },
       {
-        title: 'Sequential',
-        sub: zh ? '逐塊同步搬運' : 'Unpinned sync stream',
-        ram: zh ? '一般 RAM（不鎖定）' : 'Unpinned RAM',
-        vramRows: ['1 block / leaf'],
-        ramRows: ['Rest of model'],
-        note: zh ? '最低 VRAM 與最低鎖定 RAM，速度最慢' : 'Lowest VRAM & no pin lock; slowest',
+        title: zh ? '逐層' : 'Sequential',
+        sub: zh ? '用完即放回記憶體' : 'One layer at a time',
+        vramRows: zh ? ['單一運算層'] : ['1 layer'],
+        ramRows: zh ? ['其餘模型'] : ['Rest of model'],
+        transfer: zh ? '↕ 逐層依序搬移' : '↕ sync per layer',
+        note: zh ? 'VRAM 與記憶體鎖定壓力最低，但速度最慢。' : 'Lowest VRAM & RAM lock, slowest speed.',
       },
     ].map((mode) => (
       <div
@@ -60,8 +60,8 @@ const zh = locale === 'zh-tw';
         ]}
       >
         <div>
-          <div class="flex items-baseline justify-between gap-2">
-            <span class="font-mono text-sm font-semibold text-[var(--ink)]">{mode.title}</span>
+          <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <span class="text-sm font-semibold text-[var(--ink)]">{mode.title}</span>
             <span class="text-[0.72rem] text-[var(--ink-muted)]">{mode.sub}</span>
           </div>
 
@@ -74,7 +74,7 @@ const zh = locale === 'zh-tw';
                 {mode.vramRows.map((label) => (
                   <span
                     class:list={[
-                      'rounded-sm px-1.5 py-0.5 font-mono text-[0.7rem]',
+                      'rounded-sm px-1.5 py-0.5 text-[0.7rem]',
                       mode.accent
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
                         : 'bg-[var(--surface-subtle)] text-[var(--ink)] border border-[var(--rule)]',
@@ -86,24 +86,24 @@ const zh = locale === 'zh-tw';
               </div>
             </div>
 
-            <div class="flex items-center justify-center font-mono text-[0.7rem] text-[var(--ink-muted)]">
-              {mode.ramRows.length > 0 ? (mode.accent ? '⇅ copy stream' : '↕ sync copy') : '—'}
+            <div class="flex items-center justify-center text-[0.7rem] text-[var(--ink-muted)]">
+              {mode.transfer}
             </div>
 
             <div class="rounded-sm border border-dashed border-[var(--rule-strong)] p-2 min-h-[52px]">
               <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
-                System RAM
+                {zh ? '系統 RAM' : 'System RAM'}
               </div>
               {mode.ramRows.length > 0 ? (
                 <div class="flex flex-wrap gap-1">
                   {mode.ramRows.map((label) => (
-                    <span class="rounded-sm bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[0.7rem] text-[var(--ink-secondary)]">
+                    <span class="rounded-sm bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.7rem] text-[var(--ink-secondary)]">
                       {label}
                     </span>
                   ))}
                 </div>
               ) : (
-                <span class="font-mono text-[0.7rem] text-[var(--ink-muted)]">—</span>
+                <span class="text-[0.7rem] text-[var(--ink-muted)]">—</span>
               )}
             </div>
           </div>

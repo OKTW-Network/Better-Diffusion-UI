@@ -68,7 +68,7 @@ export default function SamplerExplorer({ locale }: Props) {
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={zh ? '搜尋採樣器或排程…' : 'Search sampler or schedule…'}
+          placeholder={zh ? '搜尋取樣器或排程…' : 'Search sampler or schedule…'}
           className="w-full sm:w-56 rounded-sm border border-[var(--rule-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
         />
       </div>
@@ -87,7 +87,7 @@ export default function SamplerExplorer({ locale }: Props) {
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
               }`}
             >
-              {k}
+              {k === 'ALL' && zh ? '全部' : k}
             </button>
           ))}
         </div>
@@ -112,7 +112,7 @@ export default function SamplerExplorer({ locale }: Props) {
               onChange={(e) => setOnlyMossAuto(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            <span>{zh ? '僅顯示 MOSS 支援 Automatic' : 'MOSS Automatic enabled only'}</span>
+            <span>{zh ? '僅顯示 MOSS 支援 Automatic 排程' : 'MOSS Automatic enabled only'}</span>
           </label>
         )}
 
@@ -126,19 +126,27 @@ export default function SamplerExplorer({ locale }: Props) {
         <table className="w-full min-w-[620px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-[var(--rule)] text-left font-mono text-[0.7rem] uppercase tracking-[0.07em] text-[var(--ink-muted)]">
-              <th className="py-2.5 pr-4">{zh ? '採樣器' : 'Sampler'}</th>
+              <th className="py-2.5 pr-4">{zh ? '取樣器' : 'Sampler'}</th>
               <th className="py-2.5 pr-4">{zh ? '類型' : 'Type'}</th>
-              <th className="py-2.5 pr-4">{zh ? '呼叫/步' : 'Calls'}</th>
+              <th className="py-2.5 pr-4">{zh ? '每步運算' : 'Cost/step'}</th>
               <th className="py-2.5 pr-4">
                 {family === 'sdxl' ? 'v-pred' : 'MOSS Auto'}
               </th>
-              <th className="py-2.5 pr-4">{zh ? '排程（首項預設）' : 'Schedules (1st = default)'}</th>
+              <th className="py-2.5 pr-4">
+                {family === 'sdxl'
+                  ? zh ? '支援排程（首項預設）' : 'Schedules (1st = default)'
+                  : zh ? '支援排程' : 'Schedules'}
+              </th>
               <th className="py-2.5">{zh ? '備註' : 'Notes'}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((s) => {
               const mossAutoOk = !mossDisabledSet.has(s.name);
+              const scheduleText =
+                family === 'flow' && mossAutoOk
+                  ? `Automatic (MOSS), ${s.schedules.join(', ')}`
+                  : s.schedules.join(', ');
               return (
                 <tr key={s.name} className="border-b border-[var(--rule)] last:border-0 align-top">
                   <td className="py-3 pr-4 font-mono text-[0.82rem] font-medium text-[var(--ink)] whitespace-nowrap">
@@ -170,7 +178,7 @@ export default function SamplerExplorer({ locale }: Props) {
                     )}
                   </td>
                   <td className="py-3 pr-4 text-xs text-[var(--ink-muted)]">
-                    {s.schedules.join(', ')}
+                    {scheduleText}
                   </td>
                   <td className="py-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
                     {zh ? s.noteZh : s.noteEn}
@@ -181,13 +189,21 @@ export default function SamplerExplorer({ locale }: Props) {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={6} className="py-8 text-center text-sm text-[var(--ink-muted)]">
-                  {zh ? '沒有符合條件的採樣器。' : 'No samplers match your filters.'}
+                  {zh ? '沒有符合條件的取樣器。' : 'No samplers match your filters.'}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {family === 'flow' && (
+        <p className="mt-3 border-t border-[var(--rule)] pt-3 text-xs text-[var(--ink-muted)]">
+          {zh
+            ? 'Flow 模型預設排程依架構而定：Anima、Krea 2、Z-Image 預設 Simple；Anima 3.8B 預設 Beta；MOSS-Image 標記 ✓ 者預設 Automatic，其餘預設 Simple。'
+            : 'Default Flow schedule depends on architecture: Simple for Anima / Krea 2 / Z-Image, Beta for Anima 3.8B, and Automatic (where marked ✓) or Simple for MOSS-Image.'}
+        </p>
+      )}
     </div>
   );
 }

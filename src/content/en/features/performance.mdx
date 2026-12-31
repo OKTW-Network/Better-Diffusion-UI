@@ -1,16 +1,15 @@
 ---
 title: Performance & Quantization
-description: Guide to torch.compile, Triton probing, Faster Quantized Models (quant_matmul), supported safetensors/GGUF formats, INT8 Attention, Fuse LoRA, TunableOp, fast loading, and VAE tiling.
+description: User guide to torch.compile, Faster Quantized Models, supported GGUF formats and folder rules, INT8 Attention, Fuse LoRA, TunableOp, fast loading, and precision settings.
 kicker: Features · 04
-summary: Beyond offload and caching, see which quantization formats get fused low-precision kernels, when Triton is required, and how each System → Performance toggle behaves.
-order: 4
+summary: Which settings to enable for each quantized format, how to set up torch.compile, and what each System → Performance option does.
 specs:
   - label: Quant formats
     value: FP8 / INT8 / W3–W6A8 / W4A4 / GGUF
-  - label: Fast loader
-    value: 16 threads · 32 MiB pieces
+  - label: Key toggles
+    value: torch.compile · Faster Quantized
   - label: VAE Tiling
-    value: 512 px default (25% overlap)
+    value: 512 px default
   - label: Location
     value: System → Performance
 ---
@@ -18,54 +17,59 @@ specs:
 import Callout from '../../../components/Callout.astro';
 import QuantFlowDiagram from '../../../components/diagrams/QuantFlowDiagram.astro';
 
-## Quantized execution decision path
+## Getting speedups from quantized models
 
-Smaller weight files do not automatically mean faster matrix multiplies. Some formats execute natively on fused low-precision kernels, while others only save VRAM and dequantize back to bf16/fp16 every forward pass.
+Smaller files don't automatically run faster; different quantization formats benefit from different toggles under **System → Performance**.
 
 <QuantFlowDiagram locale="en" />
 
-## torch.compile & Triton
+Common ComfyUI and Unsloth quantized `.safetensors` formats are detected automatically:
 
-At startup, Better Diffusion UI compiles a tiny test kernel (`_triton_available()`) instead of trusting `torch.has_triton()`, exposing real driver or compiler errors and safely disabling `torch.compile` when Triton is broken.
+- **INT8 / W3–W6A8** (NVIDIA / AMD): Turn on **Faster Quantized Models** for direct acceleration without needing Triton. On **Intel GPUs**, enable **`torch.compile`** as well.
+- **FP8 / W4A4**: Enable both **Faster Quantized Models** and **`torch.compile`**. FP8 also requires NVIDIA RTX 40 series or newer, or AMD RDNA4.
+- **AWQ W4A16 / SVDQuant W4A4**: Accelerated on NVIDIA / AMD when **Faster Quantized Models** is enabled with **`torch.compile` turned off** (SVDQuant W4A4 requires RTX 30 series or newer on NVIDIA).
+- **GGUF**: Does not use **Faster Quantized Models**, but **`torch.compile` is strongly recommended** to reduce dequantization overhead and reach speed close to unquantized weights.
+- **MXFP8 / NVFP4**: Save VRAM; **Faster Quantized Models** has no effect on these formats.
 
-- **First-run overhead**: The first generation at a given resolution/batch compiles kernels (tracked as `compile` overhead inside Params Inspector). Subsequent runs reuse the compiled graphs.
-- **GTX 16 / RTX 20 note**: Starting with Triton 3.3, these GPUs sit outside Triton's official support, so `torch.compile` may fail or offer no speedup.
-- **Windows compilers**: AMD recommends VS Build Tools (TinyCC fallback); Intel **requires** VS Build Tools ("Desktop development with C++").
-
-## Faster Quantized Models (`quant_matmul`)
-
-Recognizes `comfy_quant`, `_quantization_metadata`, and `unsloth_metadata` headers across these `.safetensors` formats:
-
-- **Fused comfy-kitchen kernels (NVIDIA/AMD, works without Triton)**: `int8_tensorwise` (incl. Unsloth `Int8Tensor`), `w3a8_int8`, `asym_w4a8_int8`, `w5a8_int8`, `w6a8_int8`. On ROCm, `int8_linear` requests `out_dtype=float32` to work around an RDNA4 bf16 bug.
-- **Requires Triton + `torch.compile`**: `float8_e4m3fn`, `float8_e5m2` (RTX 40+ / RDNA4 hardware FP8), `convrot_w4a4`, and all acceleration paths on Intel XPU.
-- **Eager-only fused kernels (`torch.compile` off)**: `awq_w4a16` and `svdquant_w4a4` (NVIDIA SM ≥ 8.0 or HIP).
-- **Never uses `quant_matmul` (dequantizes per forward to save VRAM)**: `gguf`, `mxfp8`, `nvfp4`, layers with `weight_correction`/`pre_quant_scale`/`weight_zero_point`, or dims not divisible by 16.
-
-<Callout type="note" title="Tiny projections stay dense">
-  Inputs with `≤ 16` rows (such as timestep embeddings) stay dense because low-precision matmul kernels add overhead at tiny batch sizes. Comfy-kitchen's Triton backend is disabled internally to avoid silent FP8/NVFP4 decode errors.
+<Callout type="note" title="Subtle detail differences">
+  Both **Faster Quantized Models** and **INT8 Attention** trade a tiny amount of precision for speed, so fine details may vary slightly compared to default precision. Turn them off when doing strict side-by-side comparisons.
 </Callout>
 
-## GGUF decoders & allowed folders
+## `torch.compile` acceleration
 
-Twelve quantized decoders are built in (plus dense `F32` / `F16` / `BF16`):
-`Q8_0`, `Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`, `IQ4_NL`, `IQ4_XS`.
+**`torch.compile`** compiles the model into optimized GPU code for faster generation:
 
-llama.cpp's Qwen3.5 tensor conversion is undone automatically, though GGUF placement is restricted:
+- **First-run compile time**: The first image at each new resolution, batch size, or architecture takes longer while compiling; subsequent runs are noticeably faster. Check `compile` time inside the History **Params** inspector.
+- **Safe auto-disable**: If Triton or a C compiler is unavailable, the UI automatically disables the toggle and logs the reason.
+- **NVIDIA GTX 16 / RTX 20 series**: Outside official Triton 3.3+ support, so `torch.compile` may fail or provide no speedup.
+- **Compiler prerequisites**: On Linux / WSL2 install `gcc` or `clang` (`sudo apt install build-essential` on Debian / Ubuntu). On Windows, NVIDIA needs the Visual C++ Redistributable, AMD recommends adding Visual Studio Build Tools, and Intel **requires** Visual Studio Build Tools (see the home page Download & Install section for links).
+
+If a driver or app update causes compile errors, clear these cache folders and try again:
+- **Windows**: `%USERPROFILE%\.triton\cache\` and `%TEMP%\torchinductor_<username>\`
+- **Linux / WSL2**: `~/.triton/cache/` and `/tmp/torchinductor_<username>/`
+
+If Triton still fails on your setup, run `setup.bat --no-triton` (`./setup.sh --no-triton` on Linux / WSL2). All models continue to work normally; only `torch.compile` and quantized accelerations that depend on it are disabled.
+
+## GGUF formats & folder rules
+
+Supported quantization types include `Q2_K`, `Q3_K`, `Q4_0`, `Q4_1`, `Q4_K`, `Q5_0`, `Q5_1`, `Q5_K`, `Q6_K`, `Q8_0`, `IQ4_NL`, and `IQ4_XS` (plus unquantized `F16`, `BF16`, and `F32`).
+
+Drop `.gguf` files into the matching folder for automatic detection, keeping in mind which folders allow them:
 
 | Status | Folders |
 | --- | --- |
-| **Allowed** | `sdxl/unet`, `anima/transformer`, `anima/text_encoder`, `anima_3_8b/transformer`, `anima_3_8b/text_encoder_2`, `moss_image/transformer`, `moss_image/text_encoder`, `krea2/transformer`, `krea2/text_encoder`, `z_image/transformer`, `z_image/text_encoder` |
-| **Not allowed** | `sdxl/checkpoint`, `sdxl/text_encoder`, `sdxl/text_encoder_2`, any `vae/`, any `lora/` |
+| **Supported** | `sdxl/unet` (use **SDXL (Split)**), `anima/transformer`, `anima/text_encoder`, `anima_3_8b/transformer`, `anima_3_8b/text_encoder_2`, `moss_image/transformer`, `moss_image/text_encoder`, `krea2/transformer`, `krea2/text_encoder`, `z_image/transformer`, `z_image/text_encoder` |
+| **Not supported** | `sdxl/checkpoint`, `sdxl/text_encoder`, `sdxl/text_encoder_2`, any `vae/`, any `lora/` |
 
-## Other System → Performance toggles
+## System performance & precision toggles
 
-| Toggle | Default | Behavior & tip |
+| Setting | Default | What it does & when to change it |
 | --- | --- | --- |
-| **INT8 Attention** | Off | Uses `comfy_kitchen.int8_attention` when supported by your GPU. Resets the compiler without reloading weights. |
-| **Fuse LoRA** | Off | When off, LoRA deltas apply dynamically so strength changes never reload weights. When on, deltas fuse into dense weights on GPU at load—**changing strength reloads the model**. |
-| **TunableOp** | Off | CUDA / ROCm only. Tunes GEMMs per `(LoadKey, W, H, batch)` and caches CSVs in `data/tunableop/results_*.csv` with dynamic `M=True` so prompt lengths share results. |
-| **Fast Model Loading** | On | Reads `.safetensors` and `.gguf` in parallel (`16` threads, `32 MiB` pieces). Disable to fall back to standard mmap. |
-| **Compute Precision** | `auto` | Picks `bf16` (or `fp16` on CUDA without bf16); SDXL inspects UNet tensor dtypes (`bf16` vs `fp16`). Forcing `fp16` on some newer models outputs black images. |
-| **VAE Precision** | `auto` | Uses `bf16`; try `fp32` if decoding looks off or unusually slow (doubles VAE VRAM). |
-| **VAE Tiling (px)** | On / `512` | Decodes in overlapping tiles (`256–2048` px, step `64`, 25% overlap) to slash peak decode VRAM. |
-| **CPU Random** | On | Generates seeded noise on CPU and copies asynchronously to GPU for cross-GPU seed parity. |
+| **INT8 Attention** | Off | NVIDIA / AMD only (enabled automatically when supported). Speeds up both full and quantized models, with slight differences in fine detail. |
+| **Fuse LoRA** | Off | When off, adjust LoRA strength freely without reloading. Once locked in for batch runs, turn on to merge LoRAs at load time and remove per-step overhead (**changing strength reloads the model**). |
+| **TunableOp** | Off | NVIDIA / AMD only. Benchmarks GPU matrix kernels and caches the fastest one per size; the first run at a new size is slower. |
+| **Fast Model Loading** | On | Uses parallel reads, up to several times faster on fast SSDs. Turn off if low system RAM makes loading fail or crawl, falling back to memory-mapped loading. |
+| **Compute Precision** | Auto | For diffusion model and text encoders. Auto picks `bf16` (SDXL uses `fp16` unless weights are `bf16`). Forcing `fp16` produces black images on some newer models; `fp32` doubles VRAM usage. |
+| **VAE Precision** | Auto | Defaults to `bf16`. Switch to `fp32` if decoding looks wrong or runs unusually slow (doubles VAE VRAM). |
+| **VAE Tiling (px)** | On / `512` | Decodes in tiles (`256–2048` px, step `64`) to reduce peak VRAM; keep on for large images. |
+| **CPU Random** | On | Draws initial seed noise on CPU so the same seed matches across different GPUs. |

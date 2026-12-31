@@ -8,27 +8,31 @@ interface Props {
 
 const MODE_META: Record<
   OffloadModeId,
-  { label: string; zhDesc: string; enDesc: string }
+  { zhLabel: string; enLabel: string; zhDesc: string; enDesc: string }
 > = {
   off: {
-    label: 'Off (Full GPU)',
-    zhDesc: '完整權重常駐 VRAM，完全沒有 CPU ↔ GPU 搬運延遲；SDXL 僅在此模式啟用 cross-attention K/V 預計算。',
-    enDesc: 'Keeps every module resident in VRAM with zero transfer overhead. Only mode enabling SDXL cross-attention K/V cache.',
+    zhLabel: '關閉（全 GPU）',
+    enLabel: 'Off (Full GPU)',
+    zhDesc: '將整個模型保留在顯示卡記憶體（VRAM）中，完全不需搬移資料，速度最快。適合 VRAM 充裕的顯示卡，或記憶體與 CPU 共用的 APU／內顯。',
+    enDesc: 'Keeps the entire model in GPU VRAM without moving weights. Fastest when VRAM is sufficient, and recommended for APUs / integrated GPUs with shared memory.',
   },
   model: {
-    label: 'Model (Default)',
-    zhDesc: '預設模式。同時僅將目前階段的元件（例如 Text Encoder / DiT / VAE）放進 GPU，並保留原始 CPU 張量不重複複製回 RAM。',
-    enDesc: 'Default. Moves one major component onto the GPU at a time and restores original CPU tensors instead of copying back.',
+    zhLabel: '模型（預設）',
+    enLabel: 'Model (Default)',
+    zhDesc: '預設模式。一次只將目前階段需要的元件（文字編碼器、主模型或 VAE）移至 GPU，速度接近全 GPU，同時大幅節省 VRAM。',
+    enDesc: 'Default mode. Loads one major component (text encoder, main model, or VAE) onto the GPU at a time, keeping speed close to Full GPU while using much less VRAM.',
   },
   streaming: {
-    label: 'Streaming',
-    zhDesc: '將整個模型打包進多塊共享 pinned RAM 緩衝區（預設每塊 256 MiB，依剩餘量與單張量大小調整，張量以 512 bytes 對齊以減少 PyTorch 記憶體浪費），透過獨立 copy stream 非同步預取下一個區塊，顯存峰值壓至 2–3 塊。',
-    enDesc: 'Packs the entire model into multiple shared pinned-RAM buffers (256 MiB by default, scaled to remaining or single-tensor size, 512-byte tensor alignment) and prefetches asynchronously on a side stream (2–3 blocks in VRAM).',
+    zhLabel: '串流',
+    enLabel: 'Streaming',
+    zhDesc: '運算目前這一層時，提前從系統記憶體非同步預取下一層，讓 6–8 GB VRAM 也能執行中大型模型，速度遠快於逐層模式。建議搭配 32 GB 以上 RAM。',
+    enDesc: 'Prefetches the next layer asynchronously from system RAM while the current layer runs, fitting large models into 6–8 GB VRAM much faster than Sequential (32 GB+ RAM recommended).',
   },
   sequential: {
-    label: 'Sequential',
-    zhDesc: '不鎖定 pinned RAM，每塊／每層同步搬運後立即釋放；顯存與鎖定 RAM 需求最低，但速度最慢。',
-    enDesc: 'Avoids pinning RAM and copies one block/leaf synchronously at a time. Lowest memory lock, slowest generation.',
+    zhLabel: '逐層',
+    enLabel: 'Sequential',
+    zhDesc: '一次只搬運單一層，且不會把完整模型鎖在實體記憶體中，VRAM 用量最低、記憶體壓力最小，適合 4–6 GB VRAM 或 RAM 偏緊時執行大模型，但速度最慢。',
+    enDesc: 'Loads one layer at a time without locking the full model in RAM. Lowest VRAM and memory-lock pressure. Best for 4–6 GB GPUs or limited RAM, though slowest.',
   },
 };
 
@@ -45,9 +49,9 @@ export default function OffloadExplorer({ locale }: Props) {
       <div className="flex flex-col gap-4 border-b border-[var(--rule)] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
           <p className="font-mono text-[0.72rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-            {zh ? '互動式記憶體預算對比（1024×1024）' : 'Interactive memory estimator (1024×1024)'}
+            {zh ? 'VRAM 與 RAM 用量參考（1024×1024）' : 'VRAM & RAM estimates (1024×1024)'}
           </p>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="CPU Offload mode">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={zh ? 'CPU Offload 模式' : 'CPU Offload mode'}>
             {(['off', 'model', 'streaming', 'sequential'] as OffloadModeId[]).map((m) => (
               <button
                 key={m}
@@ -59,7 +63,7 @@ export default function OffloadExplorer({ locale }: Props) {
                     : 'border-[var(--rule)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                {MODE_META[m].label}
+                {zh ? MODE_META[m].zhLabel : MODE_META[m].enLabel}
               </button>
             ))}
           </div>
@@ -67,7 +71,7 @@ export default function OffloadExplorer({ locale }: Props) {
 
         <div className="space-y-1.5 shrink-0">
           <p className="font-mono text-[0.7rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-            {zh ? '你的 GPU 顯存' : 'Your GPU VRAM'}
+            {zh ? '你的 GPU VRAM' : 'Your GPU VRAM'}
           </p>
           <div className="flex flex-wrap gap-1">
             {GPU_PRESETS.map((gb) => (
@@ -120,11 +124,11 @@ export default function OffloadExplorer({ locale }: Props) {
                 : zh ? '超出 VRAM' : 'Over';
 
           return (
-            <div key={row.id} className="grid gap-1.5 sm:grid-cols-[190px_1fr_118px] sm:items-center sm:gap-4">
+            <div key={row.id} className="grid gap-1.5 sm:grid-cols-[215px_1fr_118px] sm:items-center sm:gap-4">
               <div>
                 <div className="text-sm font-medium text-[var(--ink)]">{row.label}</div>
                 <div className="text-[0.72rem] text-[var(--ink-muted)]">
-                  {zh ? row.noteZh : row.noteEn}
+                  {zh ? row.noteZh : row.noteEn} · {zh ? `建議 RAM ${row.ramLabel}` : `Rec. RAM ${row.ramLabel}`}
                 </div>
               </div>
 
@@ -173,10 +177,14 @@ export default function OffloadExplorer({ locale }: Props) {
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs text-[var(--ink-muted)]">
         <span>
           {zh
-            ? `垂直黑線代表 ${gpuGb} GB VRAM。估算數據對應專案 README 與 1024×1024 單張基準，實際值隨解析度、batch 與量化格式變動。`
-            : `Vertical line marks ${gpuGb} GB VRAM. Values reflect README 1024×1024 single-image estimates; actual usage varies with size, batch, and quantization.`}
+            ? `垂直標線代表 ${gpuGb} GB VRAM。以上為 1024×1024 單張生成的參考值，實際用量會依解析度、批次與量化格式變動。`
+            : `Vertical line marks ${gpuGb} GB VRAM. Values are 1024×1024 single-image estimates; actual usage varies with resolution, batch size, and quantization.`}
         </span>
-        <span className="font-mono">{mode === 'off' ? 'RAM: minimal' : 'RAM: 16–64 GB+'}</span>
+        <span className="font-mono">
+          {mode === 'off'
+            ? zh ? '未使用 Offload，僅在載入模型時短暫使用 RAM' : 'Offload off: RAM is only used while loading'
+            : zh ? 'Offload 期間會持續使用系統 RAM（依模型約 16–64 GB+）' : 'System RAM stays in use while loaded (16–64 GB+ depending on model)'}
+        </span>
       </div>
     </div>
   );

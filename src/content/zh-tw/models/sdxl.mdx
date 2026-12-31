@@ -1,13 +1,10 @@
 ---
 title: SDXL 與 SDXL (Split)
-description: 說明 SDXL 單檔 Checkpoint 與 Split 分拆架構的資料夾配置、GGUF 限制、v-prediction 自動偵測、CLIP Skip、BREAK 分段與 DeepCache 支援。
-kicker: Models · 01
-summary: 唯一同時支援單檔與分拆架構、以及獨家提供 DeepCache 的經典基底模型。包含 v-prediction 採樣器限制與常見排錯。
-order: 1
-archId: sdxl
-folder: data/models/sdxl/
+description: 說明 SDXL 單檔與 Split 分拆架構的資料夾配置、GGUF 支援、v-prediction 自動偵測、Clip Skip、BREAK 分段與 DeepCache。
+kicker: 特定模型 · 01
+summary: 支援單檔 Checkpoint 與分拆元件兩種模式，也是唯一支援 DeepCache 的架構。
 specs:
-  - label: 預設採樣器
+  - label: 預設取樣器
     value: Euler a / Automatic
   - label: 預設步數 / CFG
     value: 25 steps · CFG 7.0
@@ -15,8 +12,8 @@ specs:
     value: 8 px
   - label: A1111 語法
     value: 支援（含 BREAK）
-  - label: 預覽解碼器
-    value: taesdxl
+  - label: 快取支援
+    value: 全部 8 種（含 DeepCache）
 ---
 
 import Callout from '../../../components/Callout.astro';
@@ -24,15 +21,14 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 
 <SampleSlot
   id="model-sdxl"
-  caption="建議補上：SDXL Base 或 v-pred 社群微調模型的 1024×1024 範例圖。"
+  caption="SDXL 1024×1024 生成範例。"
   meta="SDXL · 1024×1024 · 25 steps · CFG 7.0 · Euler a"
-  prompt="minimalist ceramic studio interior, soft window light, 35mm film"
   aspect="16/9"
 />
 
 ## 兩種架構與資料夾配置
 
-Better Diffusion UI 提供 `SDXL`（單檔 Checkpoint）與 `SDXL (Split)`（獨立 UNet＋雙 CLIP＋VAE）兩種模式，兩者共用 `data/models/sdxl/` 根目錄與 `lora/`、`vae/`：
+Better Diffusion UI 同時支援 **`SDXL`**（單檔 Checkpoint）與 **`SDXL (Split)`**（獨立 UNet、雙文字編碼器與 VAE）。兩者共用 `data/models/sdxl/` 下的 `vae/` 與 `lora/`。一般社群模型請選 `SDXL`；若要使用 GGUF 版 UNet 或自由替換文字編碼器，請改選 `SDXL (Split)`。
 
 | 模式 | 子資料夾 | 自動下載來源（官方） | GGUF 支援 |
 | --- | --- | --- | --- |
@@ -43,23 +39,20 @@ Better Diffusion UI 提供 `SDXL`（單檔 Checkpoint）與 `SDXL (Split)`（獨
 | **共用** | `vae/`（SDXL 選用 / Split 必填） | `sdxl_vae.safetensors`（`madebyollin/sdxl-vae-fp16-fix`） | 不支援 |
 | **共用** | `lora/` | — | 不支援 |
 
-Tokenizers（`vocab.json`、`merges.txt`）會自動下載到 `data/models/sdxl/text_encoder/`。
-
 ## v-prediction 自動偵測與限制
 
-**Prediction Type** 預設為 `auto`。載入時程式會掃描 checkpoint（或 Split 的 UNet）是否包含 `"v_pred"` 標記鍵值（例如 NoobAI-XL V-Pred、Illustrious V-Pred 系列）。
+**預測類型** 預設為 **自動（依 checkpoint 判斷）**，會自動辨識常見的 `v-prediction` 模型（例如 NoobAI-XL V-Pred 或 Illustrious V-Pred 系列）。
 
-一旦判斷為 `v-prediction`，系統會自動啟用 `rescale_betas_zero_snr=True` 與 `trailing` 時間步對齊，並套用以下相容規則：
+啟用 `v-prediction` 模式時，介面會自動套用合適的取樣方式並隱藏不相容的選項：
 
-- **停用的 9 個採樣器**：`LMS`、`Heun`、`DPM2`、`DPM2 a`、`DPM++ 2S`、`DPM++ SDE`、`DEIS`、`SA-Solver`、`PLMS`（diffusers 未對這些求解器實作 `rescale_betas_zero_snr`）。
-- **停用的 2 個排程**：`Karras`、`Exponential`（在 zero terminal SNR 下 `sigma_max` 會逼近 4096，導致前半段步數幾乎沒有訊號）。
-- 若社群模型未寫入 `v_pred` 標記鍵，可在 **生成 → 模型 → Advanced options** 手動將 Prediction Type 改為 `V-Prediction`。
+- **自動隱藏的 9 個取樣器**：`LMS`、`Heun`、`DPM2`、`DPM2 a`、`DPM++ 2S`、`DPM++ SDE`、`DEIS`、`SA-Solver`、`PLMS`。
+- **自動隱藏的 2 個排程**：`Karras`、`Exponential`。
+- 若模型未自動識別為 v-prediction，可到 **生成 → 模型 → 進階選項** 手動將 **預測類型** 切換為 **V-Prediction**。
 
-## 專屬設定與實作細節
+## 專屬設定與使用建議
 
-- **CLIP Skip**：預設 `2`（`1` 為最後一層，`2` 為倒數第二層）。載入與編碼時會檢查是否產生 `NaN`；若出現異常訊息，嘗試切換不同的 `Clip Skip` 層數。
-- **77-token 分段與 `BREAK`**：提示詞不會被截斷，而是自動切成多個 77-token 區塊；寫入大寫 `BREAK` 會強制換段。空負面提示詞預設將嵌入歸零（`force_zeros_for_empty_prompt`）。
-- **自動精度判斷**：`Compute Precision = auto` 時會統計 UNet 張量型別（`bf16 > fp16` 用 `bf16`，否則 `fp16`）。若搭配 fp16 VAE 且 diffusers 強制升階為 fp32，Streaming Offload 會自動將該 VAE 直接常駐 GPU 避免讀回過時 fp16 拷貝。
-- **CFG Rescale**：範圍 `0–1`（預設 `0.0`），高 CFG 容易過飽和或高對比爆炸時可調到 `0.3–0.7`。
-- **獨家 `DeepCache`**：SDXL / SDXL (Split) 是唯一支援 `DeepCache` 的架構（可調整 `interval` 與 `branch` `0–2`；詳見 [Cache 加速與校準](../../features/cache/)）。
-- **全 GPU 最佳化**：只有 `cpu_offload = "off"` 時，SDXL 會預先計算並快取 cross-attention K/V 投影，加快每一步去噪速度。
+- **Clip Skip**：預設為 `2`（從最後一層往回數，`1` 為最後一層）。若載入或編碼時發生異常錯誤，可嘗試調整為其他層數。
+- **長提示詞與 `BREAK`**：提示詞不會被截斷，程式會自動分段處理；寫入大寫 `BREAK` 即可手動換段。
+- **CFG Rescale**：範圍 `0–1`（預設 `0.0`），可減少高 CFG 造成的過飽和與過曝，v-prediction 模型常用 `0.7` 左右。
+- **DeepCache 支援**：SDXL / SDXL (Split) 是唯一支援 `DeepCache` 的架構（詳見 [快取加速與校準](../../features/cache/)）。
+- **記憶體建議**：`1024×1024` 單張生成在 `模型` Offload 下約需 `6–8 GB` VRAM、`關閉（完全使用 GPU）` 下約 `8–12 GB`，系統 RAM 建議 `16 GB+`。

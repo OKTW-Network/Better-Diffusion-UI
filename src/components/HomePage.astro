@@ -18,32 +18,71 @@ const strings = SITE_STRINGS[locale];
 
 const highlights = zh
   ? [
-      { n: '01', title: '免安裝獨立環境', body: '首次啟動自動在單一資料夾內透過 uv 建立 Python 與對應顯示卡的 PyTorch，不影響系統環境。' },
-      { n: '02', title: '三大 GPU 廠商支援', body: '跨 Windows、Linux、WSL2 自動偵測 NVIDIA、AMD、Intel 顯示卡；支援 ARM64（NVIDIA）。' },
-      { n: '03', title: '多架構與 Civitai', body: '內建 SDXL、Anima / 3.8B、MOSS-Image、Krea 2、Z-Image，搭配模型管理與 Civitai 一鍵下載。' },
-      { n: '04', title: '低顯存 Offload', body: '4 段 CPU Offload（含 pinned 記憶體非同步串流預取）與即時 VRAM/RAM 預估，小顯卡也能跑大模型。' },
-      { n: '05', title: '8 種快取與量化加速', body: '支援 SeaCache、SpecKCast、TeaCache 校準，以及 torch.compile、FP8/INT8 與 GGUF 權重。' },
-      { n: '06', title: '桌面與手機都順手', body: '區網手機掃描 QR Code 即可操作與預覽；PNG 內嵌完整參數，歷史紀錄一鍵還原。' },
+      { n: '01', title: '免安裝獨立環境', body: '首次啟動會在單一資料夾內自動建置 Python 與對應顯示卡的 PyTorch，不弄亂系統環境。' },
+      { n: '02', title: '三大 GPU 廠商支援', body: '跨 Windows、Linux 與 WSL2 自動偵測 NVIDIA、AMD、Intel 顯示卡；另支援 Linux ARM64（僅限 NVIDIA）。' },
+      { n: '03', title: '多架構與 Civitai', body: '支援 SDXL、Anima / 3.8B、MOSS-Image、Krea 2 與 Z-Image，內建模型管理與 Civitai 搜尋下載。' },
+      { n: '04', title: '低 VRAM Offload', body: '提供 4 種 CPU Offload 模式與側欄即時 VRAM／RAM 預估，低 VRAM 顯示卡也能執行大模型。' },
+      { n: '05', title: '快取與量化加速', body: '支援 8 種快取加速方法（含單模型校準）、torch.compile、量化加速與 GGUF 權重。' },
+      { n: '06', title: '桌面與手機都順手', body: '區網手機掃描 QR Code 即可操作與預覽；PNG 內嵌完整參數，歷史紀錄可一鍵還原。' },
     ]
   : [
-      { n: '01', title: 'Self-contained & portable', body: 'First launch sets up Python and vendor-matched PyTorch inside one folder via bundled uv—no system clutter.' },
-      { n: '02', title: 'NVIDIA, AMD & Intel', body: 'Auto-detects hardware across Windows, Linux, WSL2, and Linux ARM64 (NVIDIA only).' },
-      { n: '03', title: '6 architectures & Civitai', body: 'Supports SDXL, Anima / 3.8B, MOSS-Image, Krea 2, and Z-Image with a built-in Models manager and Civitai search.' },
-      { n: '04', title: 'Memory-friendly Offload', body: 'Four CPU offload modes (including async pinned-RAM streaming prefetch) plus live sidebar VRAM/RAM estimates.' },
-      { n: '05', title: '8 cache methods & quants', body: 'SeaCache, SpecKCast, calibrated TeaCache, torch.compile, FP8/INT8 fused kernels, and GGUF weights.' },
-      { n: '06', title: 'Desktop & mobile ready', body: 'Scan a QR code to control and preview from a phone on your LAN. PNGs embed full params for one-click restore.' },
+      { n: '01', title: 'Self-contained & portable', body: 'First launch sets up Python and GPU-matched PyTorch inside one folder without cluttering your system.' },
+      { n: '02', title: 'NVIDIA, AMD & Intel', body: 'Auto-detects hardware across Windows, Linux, and WSL2, plus Linux ARM64 (NVIDIA only).' },
+      { n: '03', title: 'Multi-architecture & Civitai', body: 'Supports SDXL, Anima / 3.8B, MOSS-Image, Krea 2, and Z-Image with a built-in Models manager and Civitai downloads.' },
+      { n: '04', title: 'Memory-friendly Offload', body: 'Four CPU offload modes plus live sidebar VRAM/RAM estimates let smaller GPUs run large models.' },
+      { n: '05', title: 'Caching & quantization', body: '8 step-skipping cache methods (with calibration), torch.compile, accelerated quantized models, and GGUF weights.' },
+      { n: '06', title: 'Desktop & mobile friendly', body: 'Scan a QR code to control and preview from a phone on your LAN. PNGs embed full params for one-click restore.' },
     ];
+
+const AMD_DOCS_URL = 'https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html';
+const INTEL_DOCS_URL = 'https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html';
 
 const gpuRows = zh
   ? [
-      { vendor: 'NVIDIA', hw: 'GTX 16 / RTX 20 以上（算力 ≥ 7.5）', req: '驅動 ≥ 580（建議 595+）· torch 2.15.0+cu132', note: 'GTX 16 / RTX 20 位於 Triton 3.3+ 官方支援範圍外，compile 可能失敗。' },
-      { vendor: 'AMD', hw: 'RX 7000 / 9000、RDNA 3 / 3.5 APU', req: 'torch 2.15.0+rocm10.2.0', note: 'Windows 建議安裝 VS Build Tools（C++ 桌面開發），WSL2 透過 clinfo.exe 偵測。' },
-      { vendor: 'Intel', hw: 'Arc A / B 獨顯、Core Ultra 內顯', req: 'torch 2.14.1+xpu（釘選版本）', note: '避免 2.15.0+xpu 在 Arc Alchemist 觸發裝置遺失錯誤；WSL2 需手動執行 ./setup.sh --gpu intel。' },
+      {
+        vendor: 'NVIDIA',
+        hw: 'GTX 16 / RTX 20 系列以上',
+        req: '驅動程式 ≥ 580（建議 595 以上），免另裝 CUDA Toolkit',
+        link: null,
+        note: '支援 Windows、Linux、WSL2 與 Linux ARM64；GTX 16 / RTX 20 不在官方 Triton 支援範圍內，torch.compile 可能無法使用。',
+      },
+      {
+        vendor: 'AMD',
+        hw: 'RX 7000 / 9000 系列與 RDNA 3 / 3.5 APU',
+        req: '安裝支援的 AMD 驅動',
+        link: { href: AMD_DOCS_URL, label: '官方清單' },
+        note: '支援 Windows、Linux 與 WSL2；Windows 若要使用 torch.compile 建議安裝 VS Build Tools。',
+      },
+      {
+        vendor: 'Intel',
+        hw: 'Arc A / B 系列獨顯與 Core Ultra 內顯',
+        req: '建議更新至最新版顯示卡驅動',
+        link: { href: INTEL_DOCS_URL, label: '官方文件' },
+        note: '支援 Windows、Linux 與 WSL2；Windows 啟用 torch.compile 須安裝 VS Build Tools；WSL2 須手動執行 ./setup.sh --gpu intel。',
+      },
     ]
   : [
-      { vendor: 'NVIDIA', hw: 'GTX 16 / RTX 20 series and newer (CC ≥ 7.5)', req: 'Driver ≥ 580 (595+ rec.) · torch 2.15.0+cu132', note: 'GTX 16 / RTX 20 sit outside official Triton 3.3+ support; torch.compile may fail.' },
-      { vendor: 'AMD', hw: 'RX 7000 / 9000 & RDNA 3 / 3.5 APUs', req: 'torch 2.15.0+rocm10.2.0', note: 'VS Build Tools (C++) recommended on Windows; WSL2 detects arch via clinfo.exe.' },
-      { vendor: 'Intel', hw: 'Arc A / B discrete & Core Ultra integrated', req: 'torch 2.14.1+xpu (pinned)', note: 'Pinned to avoid 2.15.0+xpu device-lost crash on Arc Alchemist; WSL2 needs ./setup.sh --gpu intel.' },
+      {
+        vendor: 'NVIDIA',
+        hw: 'GTX 16 / RTX 20 series and newer',
+        req: 'Driver ≥ 580 (595+ recommended); no separate CUDA Toolkit needed',
+        link: null,
+        note: 'Supports Windows, Linux, WSL2, and Linux ARM64. GTX 16 / RTX 20 sit outside official Triton support, so torch.compile may be unavailable.',
+      },
+      {
+        vendor: 'AMD',
+        hw: 'RX 7000 / 9000 series & RDNA 3 / 3.5 APUs',
+        req: 'Supported AMD driver',
+        link: { href: AMD_DOCS_URL, label: 'Compatibility list' },
+        note: 'Supports Windows, Linux, and WSL2. VS Build Tools is recommended on Windows if you want to use torch.compile.',
+      },
+      {
+        vendor: 'Intel',
+        hw: 'Arc A / B discrete & Core Ultra integrated',
+        req: 'Latest graphics driver recommended',
+        link: { href: INTEL_DOCS_URL, label: 'Prerequisites' },
+        note: 'Supports Windows, Linux, and WSL2. Windows requires VS Build Tools for torch.compile; WSL2 requires ./setup.sh --gpu intel.',
+      },
     ];
 ---
 
@@ -57,7 +96,6 @@ const gpuRows = zh
   }
   fullTitle
 >
-  <!-- Exhibition Hero (tuned for sparse imagery: 1 strong real UI screenshot + typography + whitespace) -->
   <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-14 sm:pt-20 pb-12">
     <div class="max-w-[52rem]">
       <h1 class="text-[clamp(2.5rem,6vw,4.7rem)] font-semibold tracking-[-0.04em] leading-[1.02] text-[var(--ink)]">
@@ -68,15 +106,15 @@ const gpuRows = zh
           </>
         ) : (
           <>
-            Run diffusion locally.<br />
-            Own every step.
+            Local AI image generation,<br />
+            on desktop and mobile.
           </>
         )}
       </h1>
       <p class="mt-6 max-w-[45rem] text-[1.12rem] sm:text-[1.24rem] leading-[1.6] text-[var(--ink-muted)]">
         {zh
-          ? '免除繁瑣 Python 環境設定。解壓即啟動，自動偵測 NVIDIA / AMD / Intel 顯示卡，內建多段 CPU Offload、8 種快取加速與 6 大現代架構支援。'
-          : 'A self-contained portable web UI for local image generation. Auto-detects NVIDIA, AMD, and Intel GPUs with streaming offload, 8 cache methods, and 6 model architectures.'}
+          ? '解壓即可啟動，自動建置 Python 環境並偵測 NVIDIA、AMD、Intel 顯示卡；內建多段 CPU Offload、快取加速與多款主流擴散模型支援。'
+          : 'Unzip and run. Automatically sets up Python and GPU-matched PyTorch for NVIDIA, AMD, and Intel, with CPU offload, step-skipping cache, and multi-architecture support.'}
       </p>
 
       <div class="mt-9 flex flex-wrap items-center gap-4">
@@ -105,23 +143,17 @@ const gpuRows = zh
       </div>
     </div>
 
-    <!-- Single focal UI screenshot automatically matching light / dark mode -->
     <div class="mt-14 sm:mt-16">
       <ThemeScreenshot
         light={workspaceLight}
         dark={workspaceDark}
         alt={zh ? 'Better Diffusion UI 主工作區介面截圖' : 'Better Diffusion UI workspace screenshot'}
-        caption={
-          zh
-            ? `Better Diffusion UI ${LATEST_RELEASE_TAG} 實機介面（隨系統或右上角切換淺色／深色模式自動對應截圖，點擊可放大檢視）`
-            : `Better Diffusion UI ${LATEST_RELEASE_TAG} interface — switches automatically with light/dark theme. Click to enlarge.`
-        }
+        caption={zh ? 'Better Diffusion UI 主工作區介面' : 'Better Diffusion UI main workspace'}
         priority
       />
     </div>
   </section>
 
-  <!-- Primary focus: Download & Install -->
   <section id="download" class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-16 border-t border-[var(--rule)] scroll-mt-20">
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
       <div>
@@ -144,7 +176,6 @@ const gpuRows = zh
 
     <DownloadTabs client:visible locale={locale} />
 
-    <!-- GPU compatibility summary -->
     <div class="mt-14 pt-10 border-t border-[var(--rule)]">
       <h3 class="font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)] mb-5">
         {zh ? '硬體與驅動需求' : 'Supported GPUs & drivers'}
@@ -155,7 +186,7 @@ const gpuRows = zh
             <tr class="border-b border-[var(--rule)] text-left font-mono text-[0.7rem] uppercase tracking-[0.07em] text-[var(--ink-muted)]">
               <th class="py-3 pr-5">{zh ? '廠商' : 'Vendor'}</th>
               <th class="py-3 pr-5">{zh ? '支援型號' : 'Hardware'}</th>
-              <th class="py-3 pr-5">{zh ? '驅動 / PyTorch' : 'Driver / PyTorch'}</th>
+              <th class="py-3 pr-5">{zh ? '驅動與系統需求' : 'Driver & setup'}</th>
               <th class="py-3">{zh ? '備註' : 'Notes'}</th>
             </tr>
           </thead>
@@ -164,7 +195,23 @@ const gpuRows = zh
               <tr class="border-b border-[var(--rule)] last:border-0 align-top">
                 <td class="py-3.5 pr-5 font-semibold text-[var(--ink)] whitespace-nowrap">{g.vendor}</td>
                 <td class="py-3.5 pr-5 text-[var(--ink-secondary)]">{g.hw}</td>
-                <td class="py-3.5 pr-5 font-mono text-xs text-[var(--ink)] whitespace-nowrap">{g.req}</td>
+                <td class="py-3.5 pr-5 text-xs leading-relaxed text-[var(--ink)]">
+                  {g.req}
+                  {g.link && (
+                    <>
+                      {zh ? '（詳見' : ' ('}
+                      <a
+                        href={g.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]"
+                      >
+                        {g.link.label}
+                      </a>
+                      {zh ? '）' : ')'}
+                    </>
+                  )}
+                </td>
                 <td class="py-3.5 text-xs leading-relaxed text-[var(--ink-muted)]">{g.note}</td>
               </tr>
             ))}
@@ -174,7 +221,6 @@ const gpuRows = zh
     </div>
   </section>
 
-  <!-- Concise features & highlights (hairline typographic columns, no icon-stuffed bento boxes) -->
   <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-16 border-t border-[var(--rule)]">
     <h2 class="text-[clamp(1.6rem,2.8vw,2.2rem)] font-semibold tracking-[-0.03em] text-[var(--ink)] mb-10">
       {zh ? '特色重點' : 'Highlights'}
@@ -194,7 +240,6 @@ const gpuRows = zh
     </div>
   </section>
 
-  <!-- Directory index to deep-dive pages -->
   <section class="mx-auto max-w-[82rem] px-5 sm:px-8 pt-16 pb-8 border-t border-[var(--rule)]">
     <div class="grid gap-12 lg:grid-cols-2">
       <div>

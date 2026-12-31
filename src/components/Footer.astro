@@ -62,7 +62,7 @@ const otherHref = switchLocaleHref(Astro.url.pathname, strings.otherLocale);
 
       <div class="space-y-2.5 text-sm">
         <p class="font-mono text-[0.72rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-          Links
+          {strings.footer.links}
         </p>
         <ul class="space-y-2">
           <li>
@@ -96,7 +96,7 @@ const otherHref = switchLocaleHref(Astro.url.pathname, strings.otherLocale);
 
     <div class="mt-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-[var(--rule)] pt-6 text-xs text-[var(--ink-muted)]">
       <span>{strings.footer.copyright}</span>
-      <span>{strings.footer.deployNote}</span>
+      <span>{strings.footer.licenseNote}</span>
     </div>
   </div>
 </footer>

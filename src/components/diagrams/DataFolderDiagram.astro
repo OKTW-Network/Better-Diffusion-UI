@@ -21,19 +21,16 @@ const zh = locale === 'zh-tw';
     <div class="font-mono text-[0.82rem] leading-[1.85] text-[var(--ink-secondary)] overflow-x-auto">
       <div class="font-semibold text-[var(--ink)]">Better Diffusion UI/</div>
       <div class="pl-4 border-l border-[var(--rule)] ml-1.5 space-y-0.5">
-        <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">app/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '程式本體（更新時整包取代）' : 'App bundle (replace whole folder)'}</span></div>
-        <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">runtime/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? 'uv Python 與套件快取（可刪）' : 'uv Python & cache (safe to delete)'}</span></div>
-        <div><span class="text-[var(--ink-muted)]">└──</span> <span class="font-semibold text-[var(--accent)]">data/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '所有使用者資料（更新保留）' : 'User data (keep on update)'}</span></div>
+        <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">app/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '程式本體（更新時先刪除再放入新版）' : 'App bundle (replace whole folder on update)'}</span></div>
+        <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">runtime/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? 'Python 與套件快取（可刪除，會自動重建）' : 'Python & package cache (safe to delete)'}</span></div>
+        <div><span class="text-[var(--ink-muted)]">└──</span> <span class="font-semibold text-[var(--accent)]">data/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '所有個人資料（更新時保留）' : 'All user data (keep on update)'}</span></div>
         <div class="pl-5 border-l border-[var(--rule)] ml-1.5 space-y-0.5">
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">models/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '權重、LoRA、sidecar、封面' : 'Weights, LoRAs, sidecars, covers'}</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">outputs/YYYY-MM-DD/</span> <span class="text-xs text-[var(--ink-muted)]">— PNG</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">profiles/</span> <span class="text-xs text-[var(--ink-muted)]">— *.json</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">tags/danbooru.json</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">tunableop/</span> <span class="text-xs text-[var(--ink-muted)]">— results_*.csv</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">logs/</span> <span class="text-xs text-[var(--ink-muted)]">— latest.log</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">settings.json</span></div>
-          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">token / civitai_token</span></div>
-          <div><span class="text-[var(--ink-muted)]">└──</span> <span class="text-[var(--ink-muted)]">.hf_cache/</span></div>
+          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">models/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '模型權重與 LoRA' : 'Model weights & LoRAs'}</span></div>
+          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">outputs/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '生成的 PNG（依日期分資料夾）' : 'Generated PNGs (organized by date)'}</span></div>
+          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">profiles/</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '已儲存的 Profiles' : 'Saved Profiles'}</span></div>
+          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">logs/latest.log</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '回報問題時可附上' : 'Attach when reporting issues'}</span></div>
+          <div><span class="text-[var(--ink-muted)]">├──</span> <span class="text-[var(--ink)]">settings.json</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '系統設定' : 'System settings'}</span></div>
+          <div><span class="text-[var(--ink-muted)]">└──</span> <span class="text-[var(--ink)]">token</span> <span class="text-xs text-[var(--ink-muted)]">— {zh ? '登入權杖' : 'Access token'}</span></div>
         </div>
       </div>
     </div>
@@ -43,7 +40,7 @@ const zh = locale === 'zh-tw';
         <p class="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)] mb-2">
           {zh ? '跨架構共用關係' : 'Shared folders inside models/'}
         </p>
-        <svg viewBox="0 0 280 154" class="w-full h-auto" role="img" aria-label="Shared model folders diagram">
+        <svg viewBox="0 0 280 154" class="w-full h-auto" role="img" aria-label={zh ? '模型共用資料夾示意圖' : 'Shared model folders diagram'}>
           <rect x="6" y="10" width="112" height="32" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
           <text x="62" y="30" text-anchor="middle" font-size="11.5" font-family="var(--font-mono)" fill="var(--ink)">sdxl/ (split)</text>
 
@@ -74,8 +71,8 @@ const zh = locale === 'zh-tw';
       </div>
       <p class="text-xs leading-relaxed text-[var(--ink-muted)]">
         {zh
-          ? '權重檔旁會自動產生 <檔名>.bdui.json（Civitai 資訊、觸發詞、校準數據）與 <檔名>.preview.*（封面縮圖）。'
-          : 'Sidecars sit beside weights as <stem>.bdui.json (Civitai metadata, trigger words, calibration) and <stem>.preview.* (cover thumbnails).'}
+          ? '各模型的封面縮圖、觸發詞、備註與快取校準結果會自動儲存在模型檔案旁，不需手動管理。'
+          : 'Model covers, trigger words, notes, and cache calibration data are saved automatically alongside each model.'}
       </p>
     </div>
   </div>

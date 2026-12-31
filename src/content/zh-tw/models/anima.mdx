@@ -1,11 +1,8 @@
 ---
 title: Anima 與 Anima 3.8B
-description: 說明 Anima（Standard / Turbo，2B / 2.9B）與 Anima 3.8B（52-block DiT + Qwen3.5-4B Semantic Connector v2）的共用資料夾、預設採樣與 LoRA 限制。
-kicker: Models · 02
-summary: 輕量高畫質動漫／插畫架構家族，涵蓋 8 步 Turbo 變體與搭載 Qwen3.5-4B 的 3.8B 擴充版。
-order: 2
-archId: anima
-folder: data/models/anima/ & anima_3_8b/
+description: 說明 Anima（Standard / Turbo）與 Anima 3.8B 的版本預設、共用資料夾、提示詞語法與使用建議。
+kicker: 特定模型 · 02
+summary: 動漫與插畫導向的模型家族，包含 Standard、8 步 Turbo 變體，以及搭配 Qwen3.5-4B 的 Anima 3.8B。
 specs:
   - label: Anima (Std / Turbo)
     value: ER SDE 30步 / Euler 8步
@@ -14,9 +11,9 @@ specs:
   - label: 尺寸倍數
     value: 16 px
   - label: A1111 語法
-    value: 支援（僅作用於 T5）
-  - label: 預覽解碼器
-    value: taew2_1
+    value: 支援
+  - label: 建議 VRAM（模型）
+    value: 6–8 GB（Anima）/ 12 GB（3.8B）
 ---
 
 import Callout from '../../../components/Callout.astro';
@@ -24,45 +21,39 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 
 <SampleSlot
   id="model-anima"
-  caption="建議補上：Anima Standard / Turbo 與 Anima 3.8B 同提示詞對比圖。"
+  caption="Anima Standard、Turbo 與 Anima 3.8B 同提示詞對比範例。"
   meta="Anima 1024×1024 · shift 3.0 · A1111 prompt syntax"
-  prompt="editorial anime ink portrait, dramatic morning light through cedar trees"
   aspect="16/9"
 />
 
 ## 版本對照與預設參數
 
-| 架構 / 變體 | DiT 規模 | 預設採樣器 / 排程 | 預設步數 / CFG | Shift | 自動下載主權重 |
+| 架構 / 變體 | 模型規模 | 預設取樣器 / 排程 | 預設步數 / CFG | Shift | 自動下載主模型 |
 | --- | --- | --- | --- | --- | --- |
-| **Anima (`standard`)** | 2B（28 層）或 2.9B（40 層） | `ER SDE` / `Simple` | `30` / `4.0` | `3.0` | `anima-aesthetic-v1.1`、`anima-base-v1.0` |
-| **Anima (`turbo`)** | 同上（蒸餾） | `Euler` / `Simple` | `8` / `1.0` | `3.0` | `anima-turbo-v1.2`、`anima-turbo-v1.2b` |
-| **Anima 3.8B** | 3.8B（52 層） | `RES Multistep` / `Beta` | `30` / `5.0` | `3.0` | `Anima-3.8B-v1.1`（`lylogummy/Anima-3.8B`） |
+| **Anima (`Standard`)** | 2B 或 2.9B | `ER SDE` / `Simple` | `30` / `4.0` | `3.0` | `anima-aesthetic-v1.1`、`anima-base-v1.0` |
+| **Anima (`Turbo`)** | 同上（蒸餾版） | `Euler` / `Simple` | `8` / `1.0` | `3.0` | `anima-turbo-v1.2`、`anima-turbo-v1.2b` |
+| **Anima 3.8B** | 3.8B | `RES Multistep` / `Beta` | `30` / `5.0` | `3.0` | `Anima-3.8B-v1.1`（`lylogummy/Anima-3.8B`） |
+
+切換 **模型變體**（`Standard` / `Turbo`）時，介面會自動帶入對應的步數、取樣器、CFG Scale 與快取預設值。
 
 ## 資料夾與共用元件
 
-Anima 3.8B 會**直接共用** `data/models/anima/` 下的 Qwen3-0.6B 文字編碼器與 Qwen-Image VAE，不必重複下載：
+Anima 3.8B 會**直接共用** `data/models/anima/` 下的 `text_encoder/` 與 `vae/`，已下載過 Anima 就不需要重複下載：
 
-| 元件槽位 | 資料夾 | GGUF | 自動下載檔名 / 來源 |
+| 元件 | 資料夾 | GGUF | 自動下載來源 |
 | --- | --- | --- | --- |
 | Anima 主模型 | `data/models/anima/transformer/` | 支援 | `circlestone-labs/Anima` |
 | Anima 3.8B 主模型 | `data/models/anima_3_8b/transformer/` | 支援 | `Anima-3.8B-v1.1.safetensors`（`lylogummy/Anima-3.8B`） |
 | **共用** Text Encoder 1 | `data/models/anima/text_encoder/` | 支援 | `qwen_3_06b_base.safetensors` |
-| Anima 3.8B Text Encoder 2 | `data/models/anima_3_8b/text_encoder_2/` | 支援 | `qwen35_4b.safetensors`（預量化，Qwen3.5-4B） |
+| Anima 3.8B Text Encoder 2 | `data/models/anima_3_8b/text_encoder_2/` | 支援 | `qwen35_4b.safetensors`（預量化 Qwen3.5-4B） |
 | **共用** VAE | `data/models/anima/vae/` | 不支援 | `qwen_image_vae.safetensors`（`Qwen/Qwen-Image`） |
 | LoRA | `anima/lora/` 與 `anima_3_8b/lora/` | 不支援 | — |
 
-## 使用與實作細節（特別留意）
+## 使用建議與提醒
 
-### A1111 權重語法僅作用於 T5
-啟用 **A1111 prompt syntax** 時：
-- **Qwen3-0.6B** 收到的是移除權重符號後的純文字。
-- **T5 token embeddings**（上限 512 tokens）才會套用解析後的權重倍率。
-
-### 負面提示詞在 `CFG < 1` 時仍會運作
-Anima 與 Anima 3.8B 均開啟 `negative_guides_below_one = True`；即使將 CFG 設為 `0.5` 這類小於 1 的數值，仍會執行負面分支並朝負面提示詞偏移。設為 `1.0`（例如 Turbo 變體）則會跳過負面分支。
-
-### Anima 3.8B 專屬特性與限制
-- **Semantic Connector v2（只作用於正面提示詞）**：52 層 DiT 內建 `anima_v2_connector.*`，每個去噪步會結合 Qwen3.5-4B 第 `(7, 15, 23, 31)` 層的原始隱藏狀態（上限 1024 tokens，無 chat template；自動省略第 31 層 MLP 與 `lm_head`）。**負面提示詞維持原本的 Anima 編碼路徑**。
-- **精準 fp32 時間步**：因為 bf16 捨入誤差會被 `×1000` 正弦嵌入放大，3.8B 會特別保持 `timestep` 為 fp32。
-- **LoRA 限制**：3.8B **不支援**鎖定 `llm_adapter` 的 LoRA（載入時會跳出明確錯誤）。
-- **記憶體建議**：Anima 2B/2.9B 在 Model Offload 下僅需 `6–8 GB` VRAM；Anima 3.8B 在 Model Offload 下約需 `12 GB` VRAM、Streaming 下 `6–8 GB` VRAM，並建議具備 `32 GB+` 系統 RAM（Qwen3.5-4B 在 Streaming 下使用 `block_level` 卸載）。
+- **A1111 提示詞語法**：支援 `(文字)`、`[文字]`、`(文字:1.3)` 與 `BREAK`，權重會套用於文字編碼器輸出。
+- **負面提示詞行為**：將 CFG Scale 設為 `1`（例如 Turbo 變體）會關閉負向分支以加速生成；但若設為小於 `1` 的數值（如 `0.5`），負向提示詞仍會生效。
+- **Anima 3.8B 差異**：3.8B 額外結合 **Qwen3.5-4B** 來強化正面提示詞的語意理解（負面提示詞沿用原本方式）；另外，3.8B **不支援** 針對文字轉接層（`llm_adapter`）訓練的 LoRA。
+- **記憶體建議（`1024×1024`）**：
+  - **Anima（2B / 2.9B）**：`模型` Offload 約需 `6–8 GB` VRAM、`串流` 約 `4–6 GB`，系統 RAM 建議 `16 GB+`。
+  - **Anima 3.8B**：`模型` Offload 約需 `12 GB` VRAM、`串流` 約 `6–8 GB`，系統 RAM 建議 `32 GB+`。

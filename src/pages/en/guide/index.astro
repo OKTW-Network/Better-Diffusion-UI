@@ -1,11 +1,12 @@
 ---
 import { getCollection, render } from 'astro:content';
 import ArticleLayout from '../../../layouts/ArticleLayout.astro';
-import { localeHref } from '../../../lib/i18n';
+import { SITE_STRINGS, localeHref } from '../../../lib/i18n';
 
 const [entry] = await getCollection('guide', ({ id }) => id.startsWith('en/'));
 if (!entry) throw new Error('Missing en guide content');
 const { Content, headings } = await render(entry);
+const firstFeature = SITE_STRINGS['en'].featuresMenu[0];
 ---
 <ArticleLayout
   locale="en"
@@ -15,7 +16,7 @@ const { Content, headings } = await render(entry);
   summary={entry.data.summary}
   specs={entry.data.specs}
   headings={headings}
-  next={{ label: 'Offload & Memory', fullHref: localeHref('en', 'features/offload') }}
+  next={{ label: firstFeature.label, fullHref: localeHref('en', firstFeature.href) }}
 >
   <Content />
 </ArticleLayout>

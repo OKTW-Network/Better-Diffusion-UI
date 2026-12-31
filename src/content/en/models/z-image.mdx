@@ -1,11 +1,8 @@
 ---
 title: Z-Image (Base / Turbo)
-description: Guide to Z-Image Base and Turbo auto-downloads (note the ~24.6 GB fp32 official Turbo weights), Qwen3-4B + FLUX.1 VAE, cfg - 1 scaling, and RoPE compile patches.
+description: Guide to Z-Image Base and Turbo auto-downloads, the large official fp32 Turbo checkpoint, variant defaults, and memory recommendations.
 kicker: Models · 05
-summary: Versatile Base and 8-step Turbo flow architecture—watch out for the ~24.6 GB fp32 official Turbo checkpoint.
-order: 5
-archId: z_image
-folder: data/models/z_image/
+summary: Includes Base (28-step) and Turbo (8-step) variants with auto-download for all components. Note the large file size of the official fp32 Turbo weights.
 specs:
   - label: Base / Turbo defaults
     value: 28 @ CFG 5.0 / 8 @ CFG 1
@@ -15,47 +12,46 @@ specs:
     value: Euler / Simple
   - label: A1111 syntax
     value: Not supported
-  - label: Live preview
-    value: taef1
+  - label: Rec. VRAM
+    value: 16 GB (Model) / 4–6 GB (Streaming)
 ---
 
 import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 
 <Callout type="warning" title="Official Turbo weights are fp32 (~24.6 GB)">
-  The auto-downloaded <code>z_image_bf16.safetensors</code> (Base) is ~<strong>12.3 GB</strong>, whereas the official <code>z_image_turbo_fp32.safetensors</code> (Turbo) is <strong>fp32 (~24.6 GB)</strong> and takes roughly 25 GB of RAM to load. If disk or RAM is tight, drop a community bf16, quantized <code>.safetensors</code>, or <code>.gguf</code> build into <code>data/models/z_image/transformer/</code>.
+  Among the auto-download options, <code>z_image_bf16</code> (Base) is roughly <strong>12.3 GB</strong>, whereas the official <code>z_image_turbo_fp32</code> (Turbo) is in fp32 format (about <strong>24.6 GB</strong> on disk, requiring around 25 GB of free RAM to load). If disk space or RAM is tight, drop a bf16, quantized <code>.safetensors</code>, or <code>.gguf</code> build into <code>data/models/z_image/transformer/</code> instead.
 </Callout>
 
 <SampleSlot
   id="model-z-image"
-  caption="Suggested render: Z-Image Base (28 steps) vs Turbo (8 steps)."
+  caption="Z-Image Base (28 steps) vs Turbo (8 steps) with the same prompt."
   meta="Z-Image · 1024×1024 · Euler · Simple"
-  prompt="warm sunlit reading room with timber bookshelves and linen curtain"
   aspect="16/9"
 />
 
 ## Folders & auto-download sources
 
-| Slot | Subfolder | GGUF | Auto-download source |
+All components download automatically on first generation:
+
+| Component | Subfolder | GGUF | Auto-download source |
 | --- | --- | --- | --- |
 | Diffusion Model | `data/models/z_image/transformer/` | Yes | `z_image_bf16` (`Tongyi-MAI/Z-Image`), `z_image_turbo_fp32` (`Tongyi-MAI/Z-Image-Turbo`) |
 | Text Encoder | `data/models/z_image/text_encoder/` | Yes | `qwen3_4b_bf16` (`Tongyi-MAI/Z-Image-Turbo`) |
 | VAE | `data/models/z_image/vae/` | No | `flux1_vae.safetensors` (FLUX.1 VAE) |
 | LoRAs | `data/models/z_image/lora/` | No | — |
 
-Tokenizers (including the chat template) auto-download into `data/models/z_image/text_encoder/`.
+## Variant defaults & memory
 
-## Variants & memory
+Switch between variants under **Variant** on the right:
 
-- **Base**: `28` steps, `CFG 5.0`, `shift = 6.0`, `Euler` / `Simple`, Cache `warmup = 10`.
-- **Turbo**: `8` steps, `CFG 1.0` (skips negative branch), `shift = 3.0`, `Euler` / `Simple`, Cache `warmup = 3`.
-- **Memory (`1024×1024`)**: `Off` `~24 GB` VRAM, `Model` `~16 GB` VRAM, `Streaming` `4–6 GB` VRAM (`32 GB+` RAM recommended).
+- **`Base`**: Defaults to `28` steps, `CFG Scale 5.0`, `Shift 6.0`, `Euler` / `Simple`, and `10` full steps at start when caching.
+- **`Turbo`**: Defaults to `8` steps, `CFG Scale 1` (no negative prompt), `Shift 3.0`, `Euler` / `Simple`, and `3` full steps at start when caching.
 
-## Implementation notes
+**Memory (`1024×1024`)**: Expect `~24 GB` VRAM on Off (Full GPU), `~16 GB` on Model Offload, or `4–6 GB` on Streaming, with `32 GB+` system RAM recommended.
 
-- **`CFG - 1` scaling**: Like Krea 2, `ZImagePipeline` computes `cond + g * (cond - uncond)`, mapping UI `CFG` to `max(cfg - 1.0, 0.0)`.
-- **`torch.compile` optimizations**:
-  - `RopeEmbedder.__call__` is patched to real `[L, D/2, 2]` cos/sin tables because `torch.compile` cannot emit code for complex tensors.
-  - `ZImageTransformerBlock` is always compiled **per block**—even when `cpu_offload="off"`—because the outer forward branches on prompt length.
-- **GGUF & LoRA support**: Automatically reshapes 1D `*_pad_token` tensors in certain GGUFs to `(1, -1)`. Accepts kohya, dotted-key, and diffusers LoRAs (original or diffusers key names; splits fused `qkv`).
-- **No A1111 prompt syntax**.
+## Notes
+
+- **Standard CFG Scale values**: The UI maps CFG automatically to Z-Image; just use the recommended settings (`5.0` for Base, `1` for Turbo).
+- **LoRA & GGUF support**: Compatible with common kohya and diffusers LoRAs, as well as `.gguf` diffusion models and text encoders (enable `torch.compile` for best GGUF speed).
+- **No A1111 prompt syntax**; write natural-language prompts instead.

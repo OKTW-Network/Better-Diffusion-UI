@@ -1,11 +1,8 @@
 ---
 title: SDXL & SDXL (Split)
-description: Guide to SDXL single-checkpoint and Split architectures, GGUF restrictions, automatic v-prediction detection, CLIP Skip, BREAK chunking, and DeepCache.
+description: User guide to SDXL single-checkpoint and Split layouts, GGUF support, automatic v-prediction detection, Clip Skip, BREAK chunking, and DeepCache.
 kicker: Models · 01
-summary: The classic backbone supporting both single-file checkpoints and split components—plus exclusive DeepCache support.
-order: 1
-archId: sdxl
-folder: data/models/sdxl/
+summary: Supports both single-file checkpoints and split components, and is the only architecture with DeepCache support.
 specs:
   - label: Default sampler
     value: Euler a / Automatic
@@ -15,8 +12,8 @@ specs:
     value: 8 px
   - label: A1111 syntax
     value: Supported (incl. BREAK)
-  - label: Live preview
-    value: taesdxl
+  - label: Cache support
+    value: All 8 (incl. DeepCache)
 ---
 
 import Callout from '../../../components/Callout.astro';
@@ -24,15 +21,14 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 
 <SampleSlot
   id="model-sdxl"
-  caption="Suggested render: 1024×1024 SDXL Base or v-prediction community finetune."
+  caption="SDXL 1024×1024 sample generation."
   meta="SDXL · 1024×1024 · 25 steps · CFG 7.0 · Euler a"
-  prompt="minimalist ceramic studio interior, soft window light, 35mm film"
   aspect="16/9"
 />
 
 ## Two layouts & folder structure
 
-Better Diffusion UI supports both `SDXL` (single checkpoint) and `SDXL (Split)` (separate UNet + dual CLIP + VAE). Both share `data/models/sdxl/`, `vae/`, and `lora/`:
+Better Diffusion UI supports both **`SDXL`** (single-file checkpoint) and **`SDXL (Split)`** (separate UNet, dual text encoders, and VAE). Both share `vae/` and `lora/` under `data/models/sdxl/`. Use `SDXL` for standard community checkpoints; switch to `SDXL (Split)` if you want to run a GGUF UNet or swap text encoders individually.
 
 | Mode | Subfolder | Auto-download source (official) | GGUF |
 | --- | --- | --- | --- |
@@ -43,23 +39,20 @@ Better Diffusion UI supports both `SDXL` (single checkpoint) and `SDXL (Split)` 
 | **Shared** | `vae/` (opt / Split req) | `sdxl_vae.safetensors` (`madebyollin/sdxl-vae-fp16-fix`) | No |
 | **Shared** | `lora/` | — | No |
 
-Tokenizers (`vocab.json`, `merges.txt`) download automatically into `data/models/sdxl/text_encoder/`.
-
 ## Automatic v-prediction & compatibility rules
 
-**Prediction Type** defaults to `auto`. When loading, Better Diffusion UI checks for a `"v_pred"` marker key inside the checkpoint or UNet (common in NoobAI-XL V-Pred and Illustrious V-Pred finetunes).
+**Prediction Type** defaults to **Auto (from checkpoint)** and automatically detects common `v-prediction` models (such as NoobAI-XL V-Pred and Illustrious V-Pred finetunes).
 
-When `v-prediction` is active, `rescale_betas_zero_snr=True` and `trailing` timestep spacing are enforced, automatically filtering out:
+When `v-prediction` is active, incompatible options are hidden automatically:
 
-- **9 incompatible samplers**: `LMS`, `Heun`, `DPM2`, `DPM2 a`, `DPM++ 2S`, `DPM++ SDE`, `DEIS`, `SA-Solver`, and `PLMS` (diffusers lacks `rescale_betas_zero_snr` support for them).
-- **2 incompatible schedules**: `Karras` and `Exponential` (zero terminal SNR puts `sigma_max ~ 4096`, wasting early steps with no signal).
-- If a finetune omits the `"v_pred"` marker, switch **Prediction Type** to `V-Prediction` manually under **Generation → Model → Advanced options**.
+- **9 hidden samplers**: `LMS`, `Heun`, `DPM2`, `DPM2 a`, `DPM++ 2S`, `DPM++ SDE`, `DEIS`, `SA-Solver`, and `PLMS`.
+- **2 hidden schedules**: `Karras` and `Exponential`.
+- If a finetune is not auto-detected, switch **Prediction Type** to **V-Prediction** manually under **Generation → Model → Advanced options**.
 
-## Model-specific settings & quirks
+## Model-specific settings & tips
 
-- **CLIP Skip**: Defaults to `2` (`1` = last layer, `2` = penultimate). Encoding checks for `NaN` states and suggests trying a different `Clip Skip` if triggered.
-- **Chunked 77-token encoding & `BREAK`**: Long prompts are never truncated; uppercase `BREAK` starts a fresh chunk. Empty negative prompts zero out embeddings when `force_zeros_for_empty_prompt` is active.
-- **Auto compute precision**: Scans UNet tensor counts (`bf16 > fp16` chooses `bf16`, else `fp16`). Under Streaming Offload, an fp16 VAE with `force_upcast=True` stays pinned on GPU so hooks don't reload stale fp16 weights.
-- **CFG Rescale**: `0–1` (default `0.0`) tames saturation and high-contrast clipping at elevated CFG.
-- **Exclusive `DeepCache`**: Only SDXL and SDXL (Split) support `DeepCache` (`interval`, `branch 0–2`; see [Cache & Calibration](../../features/cache/)).
-- **Full-GPU fast path**: Cross-attention K/V projections are precomputed once per run exclusively when `cpu_offload="off"`.
+- **Clip Skip**: Defaults to `2` (counted from the last layer, where `1` is the last layer). If loading or encoding fails with an error, try a different Clip Skip value.
+- **Long prompts & `BREAK`**: Long prompts are split into chunks automatically instead of being truncated; uppercase `BREAK` starts a fresh chunk.
+- **CFG Rescale**: `0–1` (default `0.0`) reduces overexposure and oversaturation at high CFG; `0.7` is common for v-prediction models.
+- **DeepCache**: Only SDXL and SDXL (Split) support `DeepCache` (see [Cache & Calibration](../../features/cache/)).
+- **Memory**: For `1024×1024` single-image runs, expect `6–8 GB` VRAM on Model Offload or `8–12 GB` on Off (Full GPU), with `16 GB+` system RAM recommended.

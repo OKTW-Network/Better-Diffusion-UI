@@ -1,16 +1,15 @@
 ---
 title: Offload & Memory Management
-description: How Better Diffusion UI’s 4 CPU offload modes work—including packed pinned-RAM streaming prefetch, live VRAM estimation, and GPU vendor tuning.
+description: Understand Better Diffusion UI’s 4 CPU offload modes, VRAM and system RAM estimates, and tips for choosing the right setting for your hardware.
 kicker: Features · 01
-summary: Run 30 GB-class diffusion models on 8 GB GPUs. Understand the mechanics and tradeoffs of Off, Model, Streaming, and Sequential offload.
-order: 1
+summary: How the four CPU offload modes work, how much VRAM and RAM they use, and which mode fits your hardware.
 specs:
   - label: Default mode
     value: Model CPU Offload
-  - label: Pin packing
-    value: Shared pinned buffers (512 B aligned)
-  - label: Stream window
-    value: 2–3 blocks in VRAM
+  - label: Modes
+    value: Off / Model / Streaming / Sequential
+  - label: Low VRAM floor
+    value: Down to ~3–6 GB VRAM
   - label: Location
     value: System → Memory
 ---
@@ -22,58 +21,57 @@ import OffloadExplorer from '../../../components/interactive/OffloadExplorer';
 import systemLight from '../../../assets/screenshots/system-offload-light.png';
 import systemDark from '../../../assets/screenshots/system-offload-dark.png';
 
-## Why CPU offload matters
+## How CPU offload works
 
-Image generation runs sequentially through **Text Encoder → Diffusion Model / DiT → VAE**. Beyond raw weight size, peak VRAM also has to hold:
+Generating an image moves through three stages in order: **Text Encoding → Image Generation (Denoising) → Decoding (VAE)**. Not every component needs to sit in GPU memory (VRAM) at the same time. Alongside the model weights, VRAM also needs room for:
 
-- **Activations**, which grow with resolution, batch size, and extra guidance branches (such as MOSS-Image SLG).
-- **Dequantization workspace** for GGUF or non-fused quantized layers during each forward pass.
-- **Cached feature copies**, retained until right before VAE decoding when a cache method is enabled.
+- **Working activations**, which grow with resolution, batch size, and extra guidance branches.
+- **Decoding workspace**, which is why keeping **VAE Tiling** enabled helps at higher resolutions.
+- **Cached step data**, when caching is turned on (freed automatically before VAE decoding).
 
-Moving inactive modules or transformer blocks back to system RAM cuts peak VRAM dramatically while keeping full model precision intact.
+**CPU Offload** keeps inactive parts of the model in system RAM and brings them to the GPU only when needed, allowing smaller GPUs to run large models reliably.
 
 <OffloadFlowDiagram locale="en" />
 
-## Interactive VRAM & RAM estimator
+## VRAM & RAM estimates
 
-Switch offload modes and pick your GPU capacity to inspect 1024×1024 single-image estimates across every architecture:
+Switch offload modes and pick your GPU capacity to inspect 1024×1024 single-image estimates across every supported architecture:
 
 <OffloadExplorer client:visible locale="en" />
 
-## How the 4 modes work
+## Comparing the 4 modes
 
 ### 1. Off (Full GPU)
 
-Moves the entire pipeline onto the GPU (`pipe.to(device)`) with zero transfer overhead.
+Keeps the entire model in VRAM with no CPU–GPU transfers.
 
-- Fastest option whenever VRAM has comfortable headroom.
-- Only mode where SDXL precomputes and caches cross-attention K/V projections.
-- Fuses LoRAs in place on GPU when `Fuse LoRA` is enabled.
+- Fastest option when you have enough VRAM.
+- Ideal for high-VRAM cards and APUs / integrated GPUs that share memory with the CPU.
 
 ### 2. Model CPU Offload (default)
 
-Keeps only the currently active major component (Text Encoder, Transformer, or VAE) on the GPU.
+Moves one major component (text encoder, main model, or VAE) onto the GPU at a time while idle components wait in system RAM.
 
-Better Diffusion UI patches `accelerate` via `_KeepWeightsOffload`: when offloading a module, it restores the **original CPU weight tensors** instead of copying GPU tensors back into fresh system RAM. The one safeguard skips restoration whenever `p.dtype != cpu.dtype` (for example, an fp16 SDXL VAE that diffusers upcasts in place to fp32 on GPU).
+- Nearly as fast as Off (Full GPU) while using much less VRAM.
+- The best starting point for most setups.
 
 ### 3. Streaming CPU Offload
 
-Built for mid- and low-VRAM GPUs where the entire DiT or UNet cannot fit at once:
+Built for mid- and low-VRAM GPUs where the full main model cannot fit in VRAM. While the current layer runs, the next layer is prefetched asynchronously from system RAM so computation doesn't stall waiting for copies.
 
-1. **Packed pinned RAM (`pin_packed()`)**: Streaming still locks the **entire model** in pinned system RAM. Because PyTorch's pinned allocator rounds every individual allocation up to a power of two (turning SDXL's 6.5 GB of weights into 8.6 GB when pinned tensor by tensor), Better Diffusion UI allocates **multiple shared power-of-two pinned buffers** (typically up to `256 MiB` each—smaller for the final remainder, or larger if a single tensor exceeds `256 MiB`) and packs tensors sequentially into the first buffer with room left at `512-byte` alignment.
-2. **Async side-stream prefetch**: A dedicated copy stream fetches block `i + 1` while the compute stream runs block `i`, waiting on a completion event so only **2–3 blocks** sit in VRAM simultaneously.
-3. **Granular non-streamed offload**: Other components use diffusers group offloading (`leaf_level` normally, or `block_level` on `text_encoder*` modules with `.layers` so Qwen3.5 linear attention safely reads `conv1d.weight`).
+- Fits medium and large models into `6–8 GB` VRAM, much faster than Sequential.
+- Holds more of the model in system RAM; `32 GB+` RAM is recommended.
 
 ### 4. Sequential CPU Offload
 
-Streams one block or leaf at a time on the compute stream **without pinning system RAM**, synchronizing after each block before loading the next.
+Loads one layer at a time and avoids locking the full model in physical RAM.
 
-- **Pros**: Lowest VRAM footprint and avoids locking an entire model inside physical RAM.
+- **Pros**: Lowest VRAM footprint and lowest memory-lock pressure (helpful when running large models on `16 GB` RAM).
 - **Cons**: Cannot overlap transfers with compute, so generation is noticeably slower.
 
 ## Settings & live VRAM bar
 
-Change **CPU Offload** and **VAE Tiling** under **System → Memory**. Every change immediately refreshes the header **VRAM** bar via `/api/vram-estimate`, breaking down encoding, generating, finishing, and offloaded RAM.
+Switch **CPU Offload** and **VAE Tiling (px)** under **System → Memory**. Every change immediately refreshes the **Estimated peak VRAM** bar beneath the GPU name. Hover or click it to view the per-stage breakdown and RAM used by offload.
 
 <ThemeScreenshot
   light={systemLight}
@@ -83,21 +81,17 @@ Change **CPU Offload** and **VAE Tiling** under **System → Memory**. Every cha
   maxWidthClass="max-w-[340px] mx-auto"
 />
 
-<Callout type="tip" title="Practical rule of thumb">
+<Callout type="tip" title="Choosing a mode">
   <ul>
     <li><strong>Start with Model (default)</strong>: best balance on 12–16 GB GPUs for SDXL, Anima, and quantized large models.</li>
-    <li><strong>Header bar nearing VRAM limit</strong>: switch to <code>Streaming</code>—far faster than <code>Sequential</code> while keeping VRAM at 4–8 GB.</li>
-    <li><strong>Plenty of VRAM (24 GB+ on SDXL / Anima)</strong>: use <code>Off</code> to eliminate module-swap overhead.</li>
-    <li><strong>System RAM feeling tight</strong>: use <code>Sequential</code> to avoid pinned RAM locks, or grab a quantized build.</li>
+    <li><strong>Sidebar bar nearing the limit</strong>: switch to <strong>Streaming</strong>: much faster than Sequential while staying around 4–8 GB VRAM.</li>
+    <li><strong>Plenty of VRAM, or an APU / integrated GPU</strong>: prefer <strong>Off (Full GPU)</strong> or <strong>Model</strong> to avoid unnecessary copies in shared memory.</li>
+    <li><strong>System RAM running short</strong>: use <strong>Sequential</strong>, switch to quantized/GGUF weights, or turn off <strong>Fast Model Loading</strong> under <strong>System → Performance</strong> to use memory-mapped loading.</li>
   </ul>
 </Callout>
 
-## Interaction with torch.compile & GPU vendors
+## Notes
 
-- **Per-block compilation**: Under offload, only each streamed `block.forward` is compiled so offload hooks remain outside the graph; `torch._dynamo.config.recompile_limit` is raised to at least `64` (SDXL resnets alone need 14 graphs).
-- **Z-Image exception**: Always compiled per block even with `offload="off"` because its outer forward branches on prompt length.
-- **Vendor safeguards**:
-  - Windows HIP sets `GPU_MAX_RESOURCE_CACHE_SIZE=0` and `GPU_MAX_HW_QUEUES=8` so copy streams do not stall behind compute/preview streams.
-  - Windows ROCm `Sequential` issues a full device synchronize after each block offload to avoid racing queued copies.
-  - Intel Arc A-Series lacks fp64, so RoPE and timestep tables compute on CPU; WSL2 Intel sets `NEO_OverrideMaxMemAllocSizeMb=4095` to lift the 1 GiB single-allocation driver cap for MOSS-Image.
-  - Interrupted runs always call `reset_streamed_blocks()` in a `finally` block so weights safely return to CPU.
+- **Keep VAE Tiling on for large images**: The `512` px default substantially lowers peak VRAM during the final decode step.
+- **Using `torch.compile` with Offload**: Works with Offload enabled; the first image at each new size takes extra time to compile.
+- **Releasing unused memory**: After switching between several models, you can click **Free Memory** under **System → Server** to reclaim cached RAM and VRAM.

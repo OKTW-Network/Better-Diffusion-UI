@@ -11,55 +11,60 @@ const zh = locale === 'zh-tw';
 
 <figure class="not-prose my-8 rounded border border-[var(--rule)] bg-[var(--surface)] p-5 sm:p-6 overflow-x-auto">
   <div class="pb-4 border-b border-[var(--rule)] font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-    {zh ? 'MOSS-Image Skip Layers 與 SLG 分支架構（共 42 層）' : 'MOSS-Image Skip Layers & SLG guidance branches (42 blocks)'}
+    {zh ? 'MOSS-Image 跳過層與 SLG 分支示意（共 42 層）' : 'MOSS-Image Skip Layers & SLG branches (42 layers)'}
   </div>
 
-  <svg viewBox="0 0 640 164" class="mt-4 w-full min-w-[480px] h-auto" role="img" aria-label="MOSS-Image skip layers and SLG branches diagram">
-    <!-- Branch 1 -->
-    <rect x="8" y="14" width="166" height="36" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="91" y="30" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">1. Positive (cond)</text>
-    <text x="91" y="44" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">{zh ? '完整 0..41 層' : 'All 42 blocks'}</text>
-
-    <!-- Branch 2 -->
-    <rect x="8" y="64" width="166" height="36" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="91" y="80" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">2. Negative (uncond)</text>
-    <text x="91" y="94" text-anchor="middle" font-size="9.5" fill="var(--accent)">skip_layers = [22]</text>
-
-    <!-- Branch 3 -->
-    <rect x="8" y="114" width="166" height="36" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-dasharray="4 3" />
-    <text x="91" y="130" text-anchor="middle" font-size="11" font-family="var(--font-mono)" fill="var(--ink)">3. SLG Positive</text>
-    <text x="91" y="144" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">{zh ? '僅 slg_scale > 0 啟用' : 'Active when slg_scale > 0'}</text>
-
-    <!-- Active window -->
-    <rect x="234" y="22" width="168" height="120" rx="3" fill="var(--bg-elevated)" stroke="var(--rule-strong)" />
-    <text x="318" y="48" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink-muted)">
-      {zh ? '作用步數區間' : 'Active step window'}
+  <svg viewBox="0 0 650 164" class="mt-4 w-full min-w-[490px] h-auto" role="img" aria-label={zh ? 'MOSS-Image 跳過層與 SLG 分支示意圖' : 'MOSS-Image skip layers and SLG branches diagram'}>
+    <rect x="8" y="14" width="184" height="36" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="100" y="30" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
+      {zh ? '1. 正面分支' : '1. Positive branch'}
     </text>
-    <text x="318" y="72" text-anchor="middle" font-size="11.5" font-family="var(--font-mono)" fill="var(--ink)">
-      start ≤ t/N &lt; stop
-    </text>
-    <line x1="254" y1="92" x2="382" y2="92" stroke="var(--rule-strong)" stroke-width="4" stroke-linecap="round" />
-    <line x1="254" y1="92" x2="382" y2="92" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" />
-    <text x="318" y="116" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--ink-muted)">
-      {zh ? '預設 0.0 → 1.0' : 'Default 0.0 → 1.0'}
+    <text x="100" y="44" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? '執行全部 0–41 層' : 'Runs all 42 layers (0–41)'}
     </text>
 
-    <!-- Combine -->
-    <rect x="462" y="34" width="170" height="96" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-    <text x="547" y="64" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
-      {zh ? 'CFG / SLG 合成' : 'Combined guidance'}
+    <rect x="8" y="64" width="184" height="36" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="100" y="80" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
+      {zh ? '2. 負向分支（CFG）' : '2. Negative branch (CFG)'}
     </text>
-    <text x="547" y="86" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--ink-muted)">
-      cfg = 1 + SLG: 2 branches
-    </text>
-    <text x="547" y="104" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--ink-muted)">
-      cfg ≠ 1 + SLG: 3 branches
+    <text x="100" y="94" text-anchor="middle" font-size="9.5" fill="var(--accent)">
+      {zh ? '預設跳過第 22 層' : 'Skips layer 22 by default'}
     </text>
 
-    <!-- Arrows -->
-    <line x1="174" y1="32" x2="234" y2="48" stroke="var(--rule-strong)" stroke-width="1.3" />
-    <line x1="174" y1="82" x2="234" y2="82" stroke="var(--rule-strong)" stroke-width="1.3" />
-    <line x1="174" y1="132" x2="234" y2="116" stroke="var(--accent)" stroke-width="1.3" stroke-dasharray="4 3" />
-    <line x1="402" y1="82" x2="462" y2="82" stroke="var(--ink-muted)" stroke-width="1.4" />
+    <rect x="8" y="114" width="184" height="36" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-dasharray="4 3" />
+    <text x="100" y="130" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
+      {zh ? '3. SLG 額外分支' : '3. Extra SLG branch'}
+    </text>
+    <text x="100" y="144" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? '指定層且 SLG Scale > 0 時啟用' : 'When layers set & SLG Scale > 0'}
+    </text>
+
+    <rect x="242" y="22" width="166" height="120" rx="3" fill="var(--bg-elevated)" stroke="var(--rule-strong)" />
+    <text x="325" y="50" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">
+      {zh ? '作用步數區間' : 'Active step range'}
+    </text>
+    <text x="325" y="72" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
+      {zh ? '開始 → 結束' : 'Start → End'}
+    </text>
+    <line x1="262" y1="94" x2="388" y2="94" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" />
+    <text x="325" y="118" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? '預設 0.0 → 1.0（全程）' : 'Default 0.0 → 1.0 (all steps)'}
+    </text>
+
+    <rect x="458" y="34" width="184" height="96" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+    <text x="550" y="64" text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink)">
+      {zh ? '合成輸出' : 'Combined output'}
+    </text>
+    <text x="550" y="86" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? 'CFG 1 ＋ SLG：共 2 路' : 'CFG 1 + SLG: 2 branches'}
+    </text>
+    <text x="550" y="104" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">
+      {zh ? 'CFG ≠ 1 ＋ SLG：共 3 路' : 'CFG ≠ 1 + SLG: 3 branches'}
+    </text>
+
+    <line x1="192" y1="32" x2="242" y2="48" stroke="var(--rule-strong)" stroke-width="1.3" />
+    <line x1="192" y1="82" x2="242" y2="82" stroke="var(--rule-strong)" stroke-width="1.3" />
+    <line x1="192" y1="132" x2="242" y2="116" stroke="var(--accent)" stroke-width="1.3" stroke-dasharray="4 3" />
+    <line x1="408" y1="82" x2="458" y2="82" stroke="var(--ink-muted)" stroke-width="1.4" />
   </svg>
 </figure>

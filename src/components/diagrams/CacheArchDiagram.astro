@@ -11,76 +11,98 @@ const zh = locale === 'zh-tw';
 
 <figure class="not-prose my-8 rounded border border-[var(--rule)] bg-[var(--surface)] p-5 sm:p-6">
   <div class="pb-4 border-b border-[var(--rule)] font-mono text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-    {zh ? '兩種快取跳步架構' : 'Two cache execution architectures'}
+    {zh ? '兩種快取跳步方式' : 'Two step-skipping approaches'}
   </div>
 
   <div class="mt-5 grid gap-6 md:grid-cols-2">
-    <!-- Feature tap cache -->
     <div class="border-t-2 border-[var(--rule-strong)] pt-3">
-      <p class="font-mono text-xs font-semibold text-[var(--ink)]">
-        A. Feature Tap Cache
+      <p class="text-xs font-semibold text-[var(--ink)]">
+        {zh ? 'A. 重用／預測特徵（Feature Cache）' : 'A. Feature Reuse / Forecast'}
       </p>
       <p class="mt-1 text-xs text-[var(--ink-muted)]">
         SeaCache · EasyCache · TeaCache · Spectrum · HiCache · TaylorSeer · DeepCache
       </p>
-      <svg viewBox="0 0 320 132" class="mt-3 w-full h-auto" role="img" aria-label="Feature tap cache diagram">
-        <rect x="6" y="20" width="76" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-        <text x="44" y="38" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">Embed /</text>
-        <text x="44" y="51" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">Shallow In</text>
+      <svg viewBox="0 0 320 132" class="mt-3 w-full h-auto" role="img" aria-label={zh ? '特徵快取示意圖' : 'Feature cache diagram'}>
+        <rect x="6" y="20" width="76" height="42" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+        <text x="44" y="38" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+          {zh ? '淺層輸入' : 'Shallow'}
+        </text>
+        <text x="44" y="53" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+          {zh ? '正常執行' : 'Input'}
+        </text>
 
-        <rect x="108" y="14" width="104" height="52" rx="3" fill="var(--bg-elevated)" stroke="var(--rule-strong)" stroke-dasharray="4 3" />
-        <text x="160" y="36" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink-muted)">Main DiT / UNet</text>
-        <text x="160" y="52" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--accent)">SKIPPED</text>
+        <rect x="104" y="14" width="112" height="54" rx="3" fill="var(--bg-elevated)" stroke="var(--rule-strong)" stroke-dasharray="4 3" />
+        <text x="160" y="37" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">
+          {zh ? '主要運算區塊' : 'Main blocks'}
+        </text>
+        <text x="160" y="54" text-anchor="middle" font-size="10" font-weight="600" fill="var(--accent)">
+          {zh ? '略過' : 'SKIPPED'}
+        </text>
 
-        <rect x="238" y="20" width="76" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-        <text x="276" y="38" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">Norm /</text>
-        <text x="276" y="51" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">Out Proj</text>
+        <rect x="238" y="20" width="76" height="42" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+        <text x="276" y="38" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+          {zh ? '淺層輸出' : 'Shallow'}
+        </text>
+        <text x="276" y="53" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+          {zh ? '正常執行' : 'Output'}
+        </text>
 
-        <line x1="82" y1="40" x2="108" y2="40" stroke="var(--rule-strong)" stroke-width="1.3" />
-        <line x1="212" y1="40" x2="238" y2="40" stroke="var(--rule-strong)" stroke-width="1.3" />
+        <line x1="82" y1="41" x2="104" y2="41" stroke="var(--rule-strong)" stroke-width="1.3" />
+        <line x1="216" y1="41" x2="238" y2="41" stroke="var(--rule-strong)" stroke-width="1.3" />
 
-        <path d="M96 40 L96 98 L224 98 L224 40" fill="none" stroke="var(--accent)" stroke-width="1.6" />
-        <rect x="108" y="84" width="104" height="28" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
-        <text x="160" y="102" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">+ Cached Residual</text>
-      </svg>
-      <p class="mt-2 text-xs text-[var(--ink-muted)] leading-relaxed">
-        {zh
-          ? '跳步時只執行輸入與輸出淺層，主體區塊改以過去紀錄的殘差預測值補上。'
-          : 'Skipped steps still execute shallow input/output layers and inject a forecast of past block residuals.'}
-      </p>
-    </div>
-
-    <!-- SpecKCast output forecast -->
-    <div class="border-t-2 border-[var(--accent)] pt-3">
-      <p class="font-mono text-xs font-semibold text-[var(--ink)]">
-        B. Output Forecast (SpecKCast)
-      </p>
-      <p class="mt-1 text-xs text-[var(--ink-muted)]">
-        {zh ? '完全跳過 Denoiser 呼叫' : 'Zero denoiser forward calls on skip'}
-      </p>
-      <svg viewBox="0 0 320 132" class="mt-3 w-full h-auto" role="img" aria-label="SpecKCast output forecast diagram">
-        <rect x="6" y="20" width="94" height="40" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" stroke-dasharray="4 3" />
-        <text x="53" y="37" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink-muted)">Entire Denoiser</text>
-        <text x="53" y="51" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--accent)">0 layers run</text>
-
-        <rect x="128" y="18" width="112" height="44" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
-        <text x="184" y="37" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">7-band DCT</text>
-        <text x="184" y="51" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">Kalman Filter</text>
-
-        <rect x="258" y="20" width="56" height="40" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
-        <text x="286" y="44" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--ink)">x̂ / v̂</text>
-
-        <line x1="240" y1="40" x2="258" y2="40" stroke="var(--accent)" stroke-width="1.6" />
-
-        <rect x="128" y="84" width="186" height="28" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
-        <text x="221" y="102" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--ink-muted)">
-          {zh ? 'SDE / v-pred 自動改預測 clean x₀' : 'SDE / v-pred forecasts clean x₀'}
+        <path d="M93 41 L93 99 L227 99 L227 41" fill="none" stroke="var(--accent)" stroke-width="1.6" />
+        <rect x="104" y="84" width="112" height="30" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
+        <text x="160" y="103" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+          {zh ? '補上快取特徵' : '+ Cached features'}
         </text>
       </svg>
       <p class="mt-2 text-xs text-[var(--ink-muted)] leading-relaxed">
         {zh
-          ? '以對數 SNR 時鐘與線上自適應 κ 追蹤頻帶不確定度，超過 threshold 或 max_skip 才會重跑完整步驟。'
-          : 'Tracks per-band uncertainty on a warped log-SNR clock with adaptive κ; triggers a full step when risk exceeds threshold.'}
+          ? '跳過的步驟會略過最耗時的主體運算，只保留輕量的前後層並補上前幾步記錄的變化。'
+          : 'Skipped steps bypass the heavy main blocks, running only lightweight outer layers with a forecast of earlier features.'}
+      </p>
+    </div>
+
+    <div class="border-t-2 border-[var(--accent)] pt-3">
+      <p class="text-xs font-semibold text-[var(--ink)]">
+        {zh ? 'B. 直接預測輸出（SpecKCast）' : 'B. Direct Output Forecast (SpecKCast)'}
+      </p>
+      <p class="mt-1 text-xs text-[var(--ink-muted)]">
+        {zh ? '跳步時完全不執行模型' : 'Skips the entire model on cached steps'}
+      </p>
+      <svg viewBox="0 0 320 132" class="mt-3 w-full h-auto" role="img" aria-label={zh ? 'SpecKCast 輸出預測示意圖' : 'SpecKCast output forecast diagram'}>
+        <rect x="6" y="19" width="90" height="44" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" stroke-dasharray="4 3" />
+        <text x="51" y="38" text-anchor="middle" font-size="10.5" fill="var(--ink-muted)">
+          {zh ? '整個模型' : 'Full model'}
+        </text>
+        <text x="51" y="53" text-anchor="middle" font-size="10" font-weight="600" fill="var(--accent)">
+          {zh ? '完全略過' : '0 layers run'}
+        </text>
+
+        <rect x="118" y="19" width="118" height="44" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" />
+        <text x="177" y="38" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+          {zh ? '依頻帶趨勢預測' : 'Frequency-band'}
+        </text>
+        <text x="177" y="53" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+          {zh ? '評估誤差風險' : 'output forecast'}
+        </text>
+
+        <rect x="256" y="19" width="58" height="44" rx="3" fill="var(--surface-subtle)" stroke="var(--rule-strong)" />
+        <text x="285" y="45" text-anchor="middle" font-size="10.5" fill="var(--ink)">
+          {zh ? '預測輸出' : 'Output'}
+        </text>
+
+        <line x1="236" y1="41" x2="256" y2="41" stroke="var(--accent)" stroke-width="1.6" />
+
+        <rect x="118" y="84" width="196" height="30" rx="3" fill="var(--bg-elevated)" stroke="var(--rule)" />
+        <text x="216" y="103" text-anchor="middle" font-size="10" fill="var(--ink-muted)">
+          {zh ? '風險超過門檻或上限時重跑完整步驟' : 'Full step runs when risk hits threshold'}
+        </text>
+      </svg>
+      <p class="mt-2 text-xs text-[var(--ink-muted)] leading-relaxed">
+        {zh
+          ? '根據前幾步的構圖與細節變化直接預測下一步輸出；當預估風險超過門檻或達連續跳步上限時，才重新完整運算。'
+          : 'Predicts the next output directly from recent composition and detail trends, running a full step whenever risk exceeds the threshold.'}
       </p>
     </div>
   </div>
