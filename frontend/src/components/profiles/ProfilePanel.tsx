@@ -420,6 +420,7 @@ export function ProfilePanel({
             negativePrompt={negativePrompt}
             systemSettings={systemSettings}
             catalog={catalog}
+            deviceInfo={deviceInfo}
             isPending={applying}
             error={applyError}
             onConfirm={confirmApply}

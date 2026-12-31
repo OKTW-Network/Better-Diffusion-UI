@@ -5,12 +5,10 @@ import {
   archDefaults,
   clampDimension,
   cleanComponents,
-  matchHistorySampler,
   MAX_BATCH_COUNT,
   MAX_BATCH_SIZE,
   MAX_CFG,
   MAX_STEPS,
-  pickSamplingOptions,
   removeDeletedModel,
   resolveAspectRatio,
   resolvedVariantId,
@@ -134,32 +132,6 @@ export function useGenerationParams(
     relockRatio(width, height, activeArch)
   }
 
-  function applyAll(m: InspectedParams) {
-    const targetArch = archById(m.architecture)
-    const variant = targetArch ? resolvedVariantId(targetArch, m.variant) : (m.variant ?? null)
-    const sampling = matchHistorySampler(m, targetArch)
-    setGenParams((p) => ({
-      ...p,
-      architecture: m.architecture,
-      variant,
-      components: { ...m.components },
-      loras: m.loras ?? [],
-      width: m.width,
-      height: m.height,
-      steps: m.steps,
-      cfg: m.cfg,
-      sampler: sampling?.sampler ?? resolveSamplerForArch(null, targetArch, undefined, variant),
-      scheduler: sampling?.scheduler ?? null,
-      ...pickSamplingOptions(m),
-      cache: m.cache ?? null,
-      seed: m.seed,
-    }))
-    setPrompt(m.prompt)
-    setNegativePrompt(m.negative_prompt)
-    relockRatio(m.width, m.height, targetArch)
-    if (m.negative_prompt.trim()) setShowNegative(true)
-  }
-
   function applyProfile(profile: Pick<Profile, 'generation'>, selected: ReadonlySet<ProfileFieldKey>) {
     const next = applyProfileToGeneration(
       { genParams, prompt, negativePrompt, lockedRatio, showNegative },
@@ -230,7 +202,6 @@ export function useGenerationParams(
     applyFields,
     applyModel,
     applySize,
-    applyAll,
     applyProfile,
     forgetModel,
     insertIntoPrompt,

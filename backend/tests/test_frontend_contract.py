@@ -1,5 +1,6 @@
 """Values the frontend repeats from the backend: renaming or changing one side alone breaks the UI silently."""
 
+import inspect
 import json
 import re
 import tomllib
@@ -9,7 +10,7 @@ from typing import get_args
 import numpy as np
 import torch
 
-from better_diffusion_ui import architectures, events
+from better_diffusion_ui import architectures, events, vram
 from better_diffusion_ui.models import GenerateParams
 from better_diffusion_ui.pipelines import schedulers, sdxl
 from better_diffusion_ui.schemas import CacheOptions, ComponentCode
@@ -123,3 +124,34 @@ def test_component_codes_match_frontend():
     for arch_id, arch in architectures.ARCHITECTURES.items():
         for slot in arch.slots:
             assert architectures.slot_component(arch_id, slot.key) in backend
+
+
+def test_vram_memory_affecting_fields_match_backend():
+    profiles_src = (SRC / "lib" / "profiles.ts").read_text(encoding="utf-8")
+    skip_block = re.search(r"const SKIP_LAYER_KEYS = \[(.*?)\] as const", profiles_src, re.DOTALL)
+    groups_block = re.search(r"export const PROFILE_GROUPS[^=]*= \[(.*?)\] as const", profiles_src, re.DOTALL)
+    assert skip_block and groups_block
+    skip_keys = set(re.findall(r"'([a-z0-9_]+)'", skip_block.group(1)))
+
+    field_json_keys: dict[str, set[str]] = {}
+    for key, raw_keys in re.findall(
+        r"\b(?:gen|sys)\(\s*'([a-z0-9_]+)'[^)]*?(\[[^\]]+\]|SKIP_LAYER_KEYS)", groups_block.group(1)
+    ):
+        field_json_keys[key] = (
+            skip_keys if raw_keys == "SKIP_LAYER_KEYS" else set(re.findall(r"'([a-z0-9_]+)'", raw_keys))
+        )
+
+    vram_keys = (
+        (set(vram.VramRequest.model_fields) - {"settings"})
+        | (set(re.findall(r"\bs\.([a-z0-9_]+)\b", inspect.getsource(vram.estimate))) & set(SystemSettings.model_fields))
+        | {"device_index"}
+    )
+    expected = {field for field, keys in field_json_keys.items() if keys & vram_keys}
+
+    vram_src = (SRC / "lib" / "vram.ts").read_text(encoding="utf-8")
+    block = re.search(r"MEMORY_AFFECTING_FIELDS[^=]*= new Set\(\[(.*?)\]\)", vram_src, re.DOTALL)
+    assert block
+    frontend = set(re.findall(r"'([a-z0-9_]+)'", block.group(1)))
+    assert frontend == expected, (
+        f"MEMORY_AFFECTING_FIELDS mismatch: missing={sorted(expected - frontend)}, extra={sorted(frontend - expected)}"
+    )

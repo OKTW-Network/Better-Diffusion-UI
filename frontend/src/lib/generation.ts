@@ -248,12 +248,6 @@ const RESET_SAMPLING_OPTIONS = Object.fromEntries(
   SAMPLING_OPTION_KEYS.map((k) => [k, null]),
 ) as Pick<GenerateParams, (typeof SAMPLING_OPTION_KEYS)[number]>
 
-export const pickSamplingOptions = (m: Partial<SamplingOptions>) =>
-  Object.fromEntries(SAMPLING_OPTION_KEYS.map((k) => [k, m[k] ?? null])) as Pick<
-    GenerateParams,
-    (typeof SAMPLING_OPTION_KEYS)[number]
-  >
-
 export function archDefaults(arch: ArchitectureInfo, p: GenerationSettings, variantId?: string | null) {
   const variant = activeVariantOf(arch, variantId)
   return {

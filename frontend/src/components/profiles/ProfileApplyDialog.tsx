@@ -1,8 +1,9 @@
 import { AlertTriangle, ArrowRight, Info, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ModelsCatalog, Profile, SystemSettings } from '@/api/client'
+import type { HealthInfo, ModelsCatalog, Profile, SystemSettings } from '@/api/client'
 import { formatProfileFieldValue } from '@/components/profiles/format'
 import { MONO_PREVIEW_FIELDS, PROFILE_GROUP_ICONS } from '@/components/profiles/groupMeta'
+import { ProfileApplyVramCard } from '@/components/profiles/ProfileApplyVramCard'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -22,10 +23,12 @@ import {
   type ProfileFieldKey,
 } from '@/lib/profiles'
 import { cn } from '@/lib/utils'
+import { hasMemoryAffectingChanges, pickGpu } from '@/lib/vram'
 
 interface ProfileApplyDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  title?: string
   profile: Pick<Profile, 'name' | 'generation' | 'system'> | null
   selectedFields: ReadonlySet<ProfileFieldKey>
   genParams: GenerationSettings
@@ -33,6 +36,7 @@ interface ProfileApplyDialogProps {
   negativePrompt: string
   systemSettings: SystemSettings
   catalog: ModelsCatalog | undefined
+  deviceInfo: HealthInfo | undefined
   isPending: boolean
   error: string | null
   onConfirm: (nextSystem: SystemSettings | null, appliedFields: ReadonlySet<ProfileFieldKey>) => void
@@ -41,6 +45,7 @@ interface ProfileApplyDialogProps {
 export function ProfileApplyDialog({
   open,
   onOpenChange,
+  title,
   profile,
   selectedFields,
   genParams,
@@ -48,6 +53,7 @@ export function ProfileApplyDialog({
   negativePrompt,
   systemSettings,
   catalog,
+  deviceInfo,
   isPending,
   error,
   onConfirm,
@@ -69,6 +75,12 @@ export function ProfileApplyDialog({
 
   const hasChanges = (diff?.entries.length ?? 0) > 0
   const hasSystemChanges = grouped.some((g) => g.group.id === 'system')
+  const beforeGpu =
+    deviceInfo?.gpus.find((g) => g.index === deviceInfo.device_index) ??
+    pickGpu(systemSettings.device_index, deviceInfo?.gpus)
+  const afterGpu = diff?.nextSystem ? pickGpu(diff.nextSystem.device_index, deviceInfo?.gpus) : beforeGpu
+  const showVramPreview =
+    open && diff !== null && hasChanges && hasMemoryAffectingChanges(diff.entries) && afterGpu !== undefined
   const unsupportedLabels = (diff?.unsupportedFields ?? []).map((k) =>
     t(k === 'scheduler' ? 'scheduleType' : FIELD_SPEC_BY_KEY[k].labelKey),
   )
@@ -93,7 +105,7 @@ export function ProfileApplyDialog({
         showCloseButton={!isPending}
       >
         <DialogHeader>
-          <DialogTitle>{t('profileApplyTitle', { name: profile?.name ?? '' })}</DialogTitle>
+          <DialogTitle>{title ?? t('profileApplyTitle', { name: profile?.name ?? '' })}</DialogTitle>
           <DialogDescription>{t('profileApplyDesc')}</DialogDescription>
         </DialogHeader>
 
@@ -109,6 +121,16 @@ export function ProfileApplyDialog({
             </>
           ) : (
             <>
+              {showVramPreview && (
+                <ProfileApplyVramCard
+                  beforeParams={diff.beforeGenParams}
+                  afterParams={diff.afterGenParams}
+                  beforeSystem={systemSettings}
+                  nextSystem={diff.nextSystem}
+                  beforeTotal={beforeGpu?.memory ?? 0}
+                  afterTotal={afterGpu.memory}
+                />
+              )}
               {unsupportedNotice}
               {hasSystemChanges && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">

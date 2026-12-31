@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Gpu, Info, TriangleAlert } from 'lucide-react'
+import { Gpu } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { estimateVram, getSettings, type VramRequest } from '@/api/client'
+import { estimateVram, getSettings } from '@/api/client'
 import { SETTINGS_KEY, vramEstimateKey } from '@/api/queryKeys'
 import {
   Popover,
@@ -11,59 +11,16 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
+import { VRAM_LEVELS } from '@/components/vramMeta'
 import type { GenerationSettings } from '@/lib/generation'
 import { cn, formatBytes } from '@/lib/utils'
-
-const STAGES = [
-  ['encoding', 'stageEncoding'],
-  ['generating', 'stageGenerating'],
-  ['finishing', 'stageFinishing'],
-] as const
-
-const LEVELS = {
-  unknown: {
-    bar: '**:data-[slot=progress-indicator]:bg-muted-foreground',
-    icon: 'text-muted-foreground',
-    Icon: Info,
-    message: 'vramUnknown',
-  },
-  ok: { bar: '**:data-[slot=progress-indicator]:bg-emerald-500', icon: '', Icon: Gpu, message: null },
-  near: {
-    bar: '**:data-[slot=progress-indicator]:bg-amber-500',
-    icon: 'text-amber-500',
-    Icon: TriangleAlert,
-    message: 'vramNear',
-  },
-  over: {
-    bar: '**:data-[slot=progress-indicator]:bg-destructive',
-    icon: 'text-destructive',
-    Icon: TriangleAlert,
-    message: 'vramOver',
-  },
-} as const
-
-function levelOf(used: number, total: number) {
-  if (!total) return LEVELS.unknown
-  if (used > total) return LEVELS.over
-  return used > total * 0.9 ? LEVELS.near : LEVELS.ok
-}
+import { buildVramRequest, peakVram, VRAM_STAGES, vramLevelOf } from '@/lib/vram'
 
 /** `total` is 0 when the driver reports no capacity. */
 export function VramEstimate({ params, total }: { params: GenerationSettings; total: number }) {
   const { t } = useTranslation()
   const settings = useQuery({ queryKey: SETTINGS_KEY, queryFn: getSettings, staleTime: Infinity }).data
-  const request: VramRequest = {
-    architecture: params.architecture,
-    components: params.components,
-    loras: params.loras?.map((l) => l.file),
-    width: params.width,
-    height: params.height,
-    cfg: params.cfg,
-    slg_layers: params.slg_layers,
-    slg_scale: params.slg_scale,
-    batch_size: params.batch_size ?? 1,
-    cache: params.cache,
-  }
+  const request = buildVramRequest(params)
   const { data: estimate } = useQuery({
     queryKey: vramEstimateKey(request, settings),
     queryFn: () => estimateVram(request),
@@ -72,8 +29,8 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
   })
   if (!estimate) return null
 
-  const peak = Math.max(...STAGES.map(([stage]) => estimate[stage]))
-  const level = levelOf(peak, total)
+  const peak = peakVram(estimate)
+  const level = VRAM_LEVELS[vramLevelOf(peak, total)]
   const message = level.message && t(level.message)
   const TriggerIcon = total ? level.Icon : Gpu
   const usage = total ? `${formatBytes(peak)} / ${formatBytes(total)}` : formatBytes(peak)
@@ -81,11 +38,11 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
     <Progress
       aria-hidden
       value={Math.min(100, (used / (capacity || peak)) * 100)}
-      className={cn(levelOf(used, capacity).bar, className)}
+      className={cn(VRAM_LEVELS[vramLevelOf(used, capacity)].bar, className)}
     />
   )
   const { ram, ram_total: ramTotal } = estimate
-  const ramLevel = levelOf(ram, ramTotal)
+  const ramLevel = VRAM_LEVELS[vramLevelOf(ram, ramTotal)]
   const ramMessage = ramLevel.message ? 'ramShort' : 'ramHeld'
   return (
     <Popover>
@@ -126,7 +83,7 @@ export function VramEstimate({ params, total }: { params: GenerationSettings; to
           )}
         </div>
         <dl className="grid gap-2.5 border-t pt-3 text-xs">
-          {STAGES.map(([stage, label]) => (
+          {VRAM_STAGES.map(([stage, label]) => (
             <div key={stage} className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
               <dt className="text-muted-foreground">{t(label)}</dt>
               <dd className={cn(estimate[stage] === peak && 'font-semibold')}>

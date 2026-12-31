@@ -45,7 +45,13 @@ import {
   ignoresNegativePrompt,
   matchHistorySampler,
 } from '@/lib/generation'
-import { FIELD_SPEC_BY_KEY, libraryModelProfile, savedFieldsOf, type ProfileFieldKey } from '@/lib/profiles'
+import {
+  FIELD_SPEC_BY_KEY,
+  imageParamsProfile,
+  libraryModelProfile,
+  savedFieldsOf,
+  type ProfileFieldKey,
+} from '@/lib/profiles'
 import { tidyPrompt, type PromptAssistSettings } from '@/lib/promptAssist'
 import { loadSessionState, saveSessionState } from '@/lib/sessionState'
 import type { HighlightTarget } from '@/lib/utils'
@@ -123,7 +129,6 @@ export default function App() {
     applyFields: editFields,
     applyModel: editModel,
     applySize: editSize,
-    applyAll: editAll,
     applyProfile: editProfile,
     forgetModel,
     insertIntoPrompt: insertPrompt,
@@ -141,6 +146,7 @@ export default function App() {
     arch: ArchitectureInfo
     variantId?: string
   } | null>(null)
+  const [pendingImageParams, setPendingImageParams] = useState<InspectedParams | null>(null)
   const [promptMode, setPromptMode] = useState<PromptMode>(initialSession.promptMode)
   const [applied, showApplied] = useTimedFlag<{
     key: string | null
@@ -251,7 +257,14 @@ export default function App() {
 
   // Keyboard shortcuts while inspecting history or a zoomed batch image
   useEffect(() => {
-    if ((!selectedHistory && !focusedBatchImage) || pendingDeleteId !== null || pendingModel !== null || mobilePanel !== 'none') return
+    if (
+      (!selectedHistory && !focusedBatchImage) ||
+      pendingDeleteId !== null ||
+      pendingModel !== null ||
+      pendingImageParams !== null ||
+      mobilePanel !== 'none'
+    )
+      return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open]')) return
@@ -274,7 +287,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedHistory, focusedBatchImage, pendingDeleteId, pendingModel, mobilePanel, navigateStage])
+  }, [selectedHistory, focusedBatchImage, pendingDeleteId, pendingModel, pendingImageParams, mobilePanel, navigateStage])
 
   function triggerFeedback(
     key: string,
@@ -289,7 +302,7 @@ export default function App() {
       modelKey: options?.modelKey ?? null,
       profileId: null,
     })
-    if ((mobilePanel === 'inspector' || mobilePanel === 'menu') && key !== 'all') {
+    if (mobilePanel === 'inspector' || mobilePanel === 'menu') {
       const label = FIELD_LABELS[key as keyof typeof FIELD_LABELS]
       const field = options?.toastField ?? (label ? t(label) : key)
       showMobileToast(t('appliedField', { field }))
@@ -311,13 +324,8 @@ export default function App() {
   }
 
   function applyAll(m: InspectedParams) {
-    editAll(m)
-    triggerFeedback('all')
-    if (mobilePanel === 'inspector') {
-      setMobilePanel('none')
-      setSelectedHistoryId(null)
-      showMobileToast(t('allApplied'))
-    }
+    if (!settingsQuery.data) return
+    setPendingImageParams(m)
   }
 
   async function applyProfile(
@@ -409,19 +417,38 @@ export default function App() {
       catalog.data,
       pendingModel.variantId,
     )
-  const pendingModelFields = pendingModelProfile ? savedFieldsOf(pendingModelProfile) : new Set<ProfileFieldKey>()
+  const pendingImageProfile = pendingImageParams ? imageParamsProfile(pendingImageParams, catalog.data) : null
+  const pendingApplyProfile = pendingImageProfile ?? pendingModelProfile
+  const pendingApplyFields = pendingApplyProfile ? savedFieldsOf(pendingApplyProfile) : new Set<ProfileFieldKey>()
 
-  function confirmLibraryModel() {
-    if (!pendingModel || !pendingModelProfile) return
-    editProfile(pendingModelProfile, pendingModelFields)
-    triggerFeedback('model', {
-      modelKey: entryKey(pendingModel.entry),
-      toastField: pendingModelProfile.name,
-    })
-    setPendingModel(null)
+  function confirmPendingApply(_nextSystem: SystemSettings | null, appliedFields: ReadonlySet<ProfileFieldKey>) {
+    if (pendingImageParams && pendingImageProfile) {
+      editProfile(pendingImageProfile, pendingApplyFields)
+      setSettingsTab('generation')
+      showApplied({
+        key: 'all',
+        fields: appliedFields.size > 0 ? appliedFields : null,
+        modelKey: null,
+        profileId: null,
+      })
+      if (mobilePanel === 'inspector') {
+        setMobilePanel('none')
+        setSelectedHistoryId(null)
+        showMobileToast(t('allApplied'))
+      }
+      setPendingImageParams(null)
+    } else if (pendingModel && pendingModelProfile) {
+      editProfile(pendingModelProfile, pendingApplyFields)
+      triggerFeedback('model', {
+        modelKey: entryKey(pendingModel.entry),
+        toastField: pendingModelProfile.name,
+      })
+      setPendingModel(null)
+    }
   }
 
   function requestLibraryModel(e: ModelEntry) {
+    if (!settingsQuery.data) return
     const archs = catalog.data?.architectures ?? []
     const matches = [activeArch, ...archs].filter(
       (a): a is ArchitectureInfo =>
@@ -482,24 +509,6 @@ export default function App() {
           onDeleted={handleModelDeleted}
           onInsertPrompt={insertIntoPrompt}
         />
-        {settingsQuery.data && (
-          <ProfileApplyDialog
-            open={pendingModel !== null}
-            onOpenChange={(open) => {
-              if (!open) setPendingModel(null)
-            }}
-            profile={pendingModelProfile}
-            selectedFields={pendingModelFields}
-            genParams={genParams}
-            prompt={prompt}
-            negativePrompt={negativePrompt}
-            systemSettings={settingsQuery.data}
-            catalog={catalog.data}
-            isPending={false}
-            error={null}
-            onConfirm={confirmLibraryModel}
-          />
-        )}
       </Suspense>
     ) : null
 
@@ -731,6 +740,32 @@ export default function App() {
           <Check className="size-3.5 shrink-0 text-emerald-500" />
           <span className="truncate">{mobileToast}</span>
         </output>
+      )}
+
+      {settingsQuery.data && pendingApplyProfile && (
+        <Suspense fallback={null}>
+          <ProfileApplyDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) {
+                setPendingModel(null)
+                setPendingImageParams(null)
+              }
+            }}
+            title={pendingImageParams ? t('applyAllTitle') : undefined}
+            profile={pendingApplyProfile}
+            selectedFields={pendingApplyFields}
+            genParams={genParams}
+            prompt={prompt}
+            negativePrompt={negativePrompt}
+            systemSettings={settingsQuery.data}
+            catalog={catalog.data}
+            deviceInfo={health.data}
+            isPending={false}
+            error={null}
+            onConfirm={confirmPendingApply}
+          />
+        </Suspense>
       )}
 
       <AlertDialog

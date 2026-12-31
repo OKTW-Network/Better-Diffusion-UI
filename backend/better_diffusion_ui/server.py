@@ -159,9 +159,9 @@ def list_models() -> schemas.ModelsCatalog:
 
 @app.post("/api/vram-estimate")
 def estimate_vram(body: vram.VramRequest) -> vram.VramEstimate | None:
-    """Memory a generation with the saved settings would need; null while a component is missing or unreadable."""
+    """Memory a generation would need, with the requested or saved settings; null while a component is missing or unreadable."""
     try:
-        return vram.estimate(body, settings.load())
+        return vram.estimate(body, body.settings or settings.load())
     except (OSError, ValueError, KeyError, TypeError):  # the last two: a header that is JSON but not safetensors
         return None
 

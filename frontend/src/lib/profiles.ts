@@ -4,6 +4,7 @@ import {
   SAMPLING_OPTION_KEYS,
   type ArchitectureInfo,
   type CacheOptions,
+  type ImageMeta,
   type ModelEntry,
   type ModelsCatalog,
   type Profile,
@@ -22,6 +23,7 @@ import {
   effectiveDefaults,
   isPrimaryModelSlot,
   isValidVariantForArch,
+  matchHistorySampler,
   resolveAspectRatio,
   resolvedVariantId,
   resolveEffectiveComponents,
@@ -659,6 +661,59 @@ export function libraryModelProfile(
   return { name: stripSafetensorsExt(entry.name), generation, system: {} }
 }
 
+/** An image's generation parameters as a profile (excluding batch and system settings). */
+export function imageParamsProfile(
+  image: Pick<
+    ImageMeta,
+    | 'architecture'
+    | 'variant'
+    | 'components'
+    | 'loras'
+    | 'prompt'
+    | 'negative_prompt'
+    | 'width'
+    | 'height'
+    | 'steps'
+    | 'cfg'
+    | 'seed'
+    | 'sampler'
+    | 'scheduler'
+    | 'cache'
+    | (typeof SAMPLING_OPTION_KEYS)[number]
+  >,
+  catalog: ModelsCatalog | undefined,
+): Pick<Profile, 'name' | 'generation' | 'system'> {
+  const targetArch = catalog?.architectures.find((a) => a.id === image.architecture)
+  let targetVariant: string | null | undefined
+  if (targetArch) {
+    if (targetArch.variants?.length) targetVariant = resolvedVariantId(targetArch, image.variant)
+  } else if (image.variant != null) {
+    targetVariant = image.variant
+  }
+  const matchedSampler = image.sampler ? matchHistorySampler(image, targetArch) : null
+  const generation: ProfileGeneration = {
+    architecture: image.architecture,
+    ...(targetVariant != null ? { variant: targetVariant } : {}),
+    components: cleanComponents(image.components),
+    loras: (image.loras ?? []).map((l) => ({ file: l.file, weight: l.weight ?? 1 })),
+    prompt: image.prompt,
+    negative_prompt: image.negative_prompt,
+    width: image.width,
+    height: image.height,
+    steps: image.steps,
+    cfg: image.cfg,
+    seed: image.seed || null,
+    cache: image.cache ?? null,
+    ...(matchedSampler ?? (image.sampler ? { sampler: image.sampler, scheduler: image.scheduler ?? null } : {})),
+  }
+  for (const k of SAMPLING_OPTION_KEYS) {
+    if (archSupportsOption(targetArch, k, targetVariant) || image[k] != null) {
+      ;(generation as Record<string, unknown>)[k] = image[k] ?? null
+    }
+  }
+  return { name: '', generation, system: {} }
+}
+
 export function applyProfileToSystem(
   currentSystem: SystemSettings,
   profile: Pick<Profile, 'system'>,
@@ -697,6 +752,8 @@ interface ProfileDiff {
   unchangedCount: number
   unsupportedFields: UnsupportedField[]
   nextSystem: SystemSettings | null
+  beforeGenParams: GenerationSettings
+  afterGenParams: GenerationSettings
 }
 
 export function missingFilesForField(
@@ -841,5 +898,12 @@ export function computeProfileDiff(
     })
   }
 
-  return { entries, unchangedCount, unsupportedFields, nextSystem }
+  return {
+    entries,
+    unchangedCount,
+    unsupportedFields,
+    nextSystem,
+    beforeGenParams: { ...current.genParams, components: beforeComponents },
+    afterGenParams: { ...afterGen.genParams, components: afterComponents },
+  }
 }

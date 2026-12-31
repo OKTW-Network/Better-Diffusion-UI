@@ -21,6 +21,7 @@ export type Timings = components['schemas']['Timings']
 export type TimingKey = 'compile' | 'tunable_op' | 'offload'
 export type ImageMeta = components['schemas']['ImageMeta']
 export type HealthInfo = components['schemas']['HealthInfo']
+export type GpuInfo = HealthInfo['gpus'][number]
 export type SamplingOptions = components['schemas']['SamplingOptions']
 export type LoraRef = components['schemas']['LoraRef']
 export type TagList = components['schemas']['TagList']

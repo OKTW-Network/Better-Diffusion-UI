@@ -139,7 +139,7 @@ export interface paths {
         put?: never;
         /**
          * Estimate Vram
-         * @description Memory a generation with the saved settings would need; null while a component is missing or unreadable.
+         * @description Memory a generation would need, with the requested or saved settings; null while a component is missing or unreadable.
          */
         post: operations["estimate_vram_api_vram_estimate_post"];
         delete?: never;
@@ -2008,6 +2008,8 @@ export interface components {
             batch_size: number;
             /** Cache */
             cache?: (components["schemas"]["TaylorSeerCache"] | components["schemas"]["HiCacheCache"] | components["schemas"]["SpectrumCache"] | components["schemas"]["TeaCache"] | components["schemas"]["SeaCache"] | components["schemas"]["EasyCache"] | components["schemas"]["SpecKCastCache"] | components["schemas"]["DeepCacheCache"]) | null;
+            /** @description system settings to estimate with; null uses the saved settings */
+            settings?: components["schemas"]["SystemSettings"] | null;
         };
     };
     responses: never;

@@ -18,9 +18,10 @@ from typing import Any
 import psutil
 from pydantic import BaseModel, Field, model_validator
 
-from . import gguf_header, models, schemas, settings
+from . import gguf_header, models, schemas
 from .architectures import ARCHITECTURES, find_default_source
 from .schemas import ModuleWeights, Size
+from .settings import SystemSettings
 
 _FLOAT = ("F64", "F32", "F16", "BF16")
 _FP8 = ("F8_E4M3", "F8_E5M2")
@@ -106,6 +107,9 @@ class VramRequest(BaseModel):
     slg_scale: float | None = None
     batch_size: int = Field(1, ge=1)
     cache: schemas.CacheOptions | None = None
+    settings: SystemSettings | None = Field(
+        None, description="system settings to estimate with; null uses the saved settings"
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -263,7 +267,7 @@ def _resident(m: ModuleWeights, offload: schemas.CpuOffloadMode, width: int) -> 
     return m.total.bytes(width)
 
 
-def estimate(p: VramRequest, s: settings.SystemSettings) -> VramEstimate:
+def estimate(p: VramRequest, s: SystemSettings) -> VramEstimate:
     """Raises ValueError or OSError when a component is missing or unreadable."""
     arch = p.architecture
     paths = models.resolve_components(arch, p.components, allow_missing_defaults=True)

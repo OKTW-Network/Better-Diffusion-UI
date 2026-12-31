@@ -9,6 +9,7 @@ import {
   computeProfileDiff,
   draftArchIsKnown,
   groupCheckState,
+  imageParamsProfile,
   libraryModelProfile,
   mergeProfileDraft,
   missingFilesForField,
@@ -1031,4 +1032,129 @@ it('omits variant for variantless architectures and applies variant defaults on 
   assert.equal(turboDraft.gen.variant, 'turbo')
   assert.equal(turboDraft.gen.steps, 8)
   assert.equal(turboDraft.gen.cfg, 1)
+})
+
+it('builds a profile from image parameters with legacy sampler mapping and without false unsupported fields', () => {
+  const legacyProfile = imageParamsProfile(
+    {
+      architecture: 'sdxl',
+      components: { checkpoint: 'base.safetensors' },
+      loras: [{ file: 'detail.safetensors', weight: 0.6 }],
+      prompt: 'a sunset',
+      negative_prompt: 'blurry',
+      width: 832,
+      height: 1216,
+      steps: 30,
+      cfg: 6,
+      seed: '42',
+      sampler: 'DPM++ 2M Karras',
+      scheduler: null,
+      cache: null,
+      clip_skip: 1,
+    },
+    CATALOG,
+  )
+  const legacyDiff = computeProfileDiff(
+    {
+      genParams: { ...BASE_GEN, batch_size: 4, batch_count: 2 },
+      prompt: 'old',
+      negativePrompt: '',
+      system: BASE_SYS,
+    },
+    legacyProfile,
+    savedFieldsOf(legacyProfile),
+    CATALOG,
+  )
+  assert.deepEqual(legacyDiff.unsupportedFields, [])
+  assert.equal(legacyDiff.afterGenParams.sampler, 'DPM++ 2M')
+  assert.equal(legacyDiff.afterGenParams.scheduler, 'Karras')
+  assert.equal(legacyDiff.afterGenParams.clip_skip, 1)
+  assert.equal(legacyDiff.afterGenParams.batch_size, 4)
+  assert.equal(legacyDiff.afterGenParams.batch_count, 2)
+
+  // Live-job snapshot with empty seed and sampler maps seed to null and avoids false sampler warning
+  const liveJobProfile = imageParamsProfile(
+    {
+      architecture: 'anima',
+      components: { diffusion_model: 'anima.safetensors' },
+      loras: [],
+      prompt: 'a cat',
+      negative_prompt: '',
+      width: 1024,
+      height: 1024,
+      steps: 28,
+      cfg: 4,
+      seed: '',
+      sampler: '',
+      scheduler: null,
+      cache: null,
+    },
+    CATALOG,
+  )
+  const liveDiff = computeProfileDiff(
+    { genParams: BASE_GEN, prompt: 'old', negativePrompt: 'neg', system: BASE_SYS },
+    liveJobProfile,
+    savedFieldsOf(liveJobProfile),
+    CATALOG,
+  )
+  assert.deepEqual(liveDiff.unsupportedFields, [])
+  assert.equal(liveDiff.afterGenParams.seed, null)
+  assert.equal(liveDiff.afterGenParams.sampler, 'Euler')
+  assert.equal(liveDiff.afterGenParams.architecture, 'anima')
+
+  // Omitting a supported option resets workspace override back to arch default
+  const resetOptionProfile = imageParamsProfile(
+    {
+      architecture: 'sdxl',
+      components: { checkpoint: 'base.safetensors' },
+      loras: [],
+      prompt: 'p',
+      negative_prompt: '',
+      width: 1024,
+      height: 1024,
+      steps: 25,
+      cfg: 7,
+      seed: '1',
+      sampler: 'Euler a',
+      scheduler: 'Automatic',
+      cache: null,
+    },
+    CATALOG,
+  )
+  const resetDiff = computeProfileDiff(
+    { genParams: { ...BASE_GEN, clip_skip: 1 }, prompt: 'p', negativePrompt: '', system: BASE_SYS },
+    resetOptionProfile,
+    savedFieldsOf(resetOptionProfile),
+    CATALOG,
+  )
+  assert.equal(resetDiff.afterGenParams.clip_skip, null)
+  assert.equal(resetDiff.entries.find((e) => e.field === 'clip_skip')?.after, 2)
+
+  // Varianted architecture resolves omitted variant to default and keeps explicit variant
+  const variantArch: ArchitectureInfo = {
+    ...ANIMA,
+    id: 'z_image',
+    variants: [
+      { id: 'base', label: 'Base', default_steps: 28, default_cfg: 5, default_sampler: 'Euler', defaults: { shift: 6 }, caches: [] },
+      { id: 'turbo', label: 'Turbo', default_steps: 8, default_cfg: 1, default_sampler: 'Euler', defaults: { shift: 3 }, caches: [] },
+    ],
+  }
+  const variantCatalog = { ...CATALOG, architectures: [...CATALOG.architectures, variantArch] }
+  const baseImg = {
+    architecture: 'z_image' as const,
+    components: { diffusion_model: 'z.safetensors' },
+    loras: [],
+    prompt: 'p',
+    negative_prompt: '',
+    width: 1024,
+    height: 1024,
+    steps: 8,
+    cfg: 1,
+    seed: '1',
+    sampler: 'Euler',
+    scheduler: 'Simple',
+    cache: null,
+  }
+  assert.equal(imageParamsProfile(baseImg, variantCatalog).generation.variant, 'base')
+  assert.equal(imageParamsProfile({ ...baseImg, variant: 'turbo' }, variantCatalog).generation.variant, 'turbo')
 })

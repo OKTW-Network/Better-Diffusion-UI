@@ -241,3 +241,26 @@ def test_endpoint_returns_null_without_a_usable_model(model_root):
     for broken in (b"", b"\xff" * 64, (2).to_bytes(8, "little") + b"[]", (8).to_bytes(8, "little") + b'{"a": 1}'):
         (model_root / "moss_image/transformer/dit.safetensors").write_bytes(broken)
         assert server.estimate_vram(request(components)) is None
+
+
+def test_endpoint_uses_settings_override_when_provided(model_root, monkeypatch):
+    components = _sdxl(model_root)
+    saved = SystemSettings(cpu_offload="model")
+    monkeypatch.setattr(server.settings, "load", lambda: saved)
+
+    base = server.estimate_vram(
+        vram.VramRequest(architecture="sdxl", components=components, width=1024, height=1024, cfg=1)
+    )
+    overridden = server.estimate_vram(
+        vram.VramRequest(
+            architecture="sdxl",
+            components=components,
+            width=1024,
+            height=1024,
+            cfg=1,
+            settings=saved.model_copy(update={"cpu_offload": "off"}),
+        )
+    )
+    assert base is not None and overridden is not None
+    assert base.ram > 0 and overridden.ram == 0
+    assert overridden.generating > base.generating
