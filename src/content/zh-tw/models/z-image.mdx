@@ -2,10 +2,10 @@
 title: Z-Image（Base / Turbo）
 description: 說明 Z-Image Base 與 Turbo 的自動下載檔案提醒、變體預設、記憶體需求與使用建議。
 kicker: 模型介紹 · 05
-summary: 提供 Base（28 步）與 Turbo（8 步）兩種變體，全部元件皆可自動下載；使用前請留意官方 Turbo 權重為 fp32，檔案較大。
+summary: 提供 Base（28 步）與 Turbo（8 步）兩種變體，全部元件皆可自動下載。使用前請留意官方 Turbo 權重是 fp32 格式，檔案較大。
 specs:
   - label: Base / Turbo 預設
-    value: 28步 CFG 5.0 / 8步 CFG 1
+    value: 28 步 · CFG 5.0 / 8 步 · CFG 1
   - label: Shift（Base / Turbo）
     value: 6.0 / 3.0
   - label: 預設取樣器
@@ -13,19 +13,19 @@ specs:
   - label: A1111 語法
     value: 不支援
   - label: 建議 VRAM
-    value: 16 GB（模型）/ 4–6 GB（串流）
+    value: 16 GB（模型） / 4–6 GB（串流）
 ---
 
 import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 
 <Callout type="warning" title="官方 Turbo 權重為 fp32（約 24.6 GB）">
-  自動下載項目中，<code>z_image_bf16</code>（Base）約 <strong>12.3 GB</strong>，但官方釋出的 <code>z_image_turbo_fp32</code>（Turbo）為 fp32 格式，檔案約 <strong>24.6 GB</strong>（載入時約需 25 GB 可用 RAM）。如果硬碟空間或系統 RAM 較緊，可以自行下載 bf16、量化版 <code>.safetensors</code> 或 <code>.gguf</code> 放入 <code>data/models/z_image/transformer/</code> 替代。
+  自動下載項目中，<code>z_image_bf16</code>（Base）約 <strong>12.3 GB</strong>，但官方釋出的 <code>z_image_turbo_fp32</code>（Turbo）是 fp32 格式，檔案約 <strong>24.6 GB</strong>（載入時約需 25 GB 可用 RAM）。如果硬碟空間或系統 RAM 比較吃緊，可以自行下載 bf16、量化版 <code>.safetensors</code> 或 <code>.gguf</code>，放進 <code>data/models/z_image/transformer/</code> 替代。
 </Callout>
 
 <SampleSlot
   id="model-z-image"
-  caption="Z-Image Base（28 步）與 Turbo（8 步）同提示詞對比範例。"
+  caption="以相同提示詞比較 Z-Image Base（28 步）與 Turbo（8 步）的範例。"
   meta="Z-Image · 1024×1024 · Euler · Simple"
   aspect="16/9"
 />
@@ -43,15 +43,15 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 
 ## 變體預設與記憶體建議
 
-請在右側 **模型變體** 切換對應模式：
+請在右側**模型變體**切換對應模式：
 
 - **`Base` 變體**：預設 `28` 步、`CFG Scale 5.0`、`Shift 6.0`、`Euler` / `Simple`，快取開頭完整步數為 `10`。
 - **`Turbo` 變體**：預設 `8` 步、`CFG Scale 1`（不使用負面提示詞）、`Shift 3.0`、`Euler` / `Simple`，快取開頭完整步數為 `3`。
 
-**記憶體建議（`1024×1024`）**：`關閉（完全使用 GPU）` 約需 `24 GB` VRAM、`模型` Offload 約 `16 GB`、`串流` 約 `4–6 GB`；系統 RAM 建議 `32 GB+`。
+**記憶體建議（`1024×1024`）**：**關閉（完全使用 GPU）**約需 `24 GB` VRAM，**模型** Offload 約 `16 GB`，**串流**約 `4–6 GB`。系統 RAM 建議 `32 GB+`。
 
 ## 使用提醒
 
-- **CFG Scale 正常填寫即可**：介面已自動對應 Z-Image 的引導比例，直接照建議值（Base `5.0`、Turbo `1`）調整即可。
-- **LoRA 與 GGUF 相容性**：支援常見 kohya 與 diffusers 格式 LoRA，並相容主模型與 Text Encoder 的 `.gguf` 檔案（使用 GGUF 時建議開啟 `torch.compile` 加速）。
-- **不支援 A1111 提示詞語法**，建議直接以自然語言撰寫提示詞。
+- **CFG Scale 照建議值填寫即可**：介面已經自動對應 Z-Image 的引導比例，直接使用建議值即可（Base `5.0`、Turbo `1`）。
+- **LoRA 與 GGUF 相容性**：支援常見的 kohya 與 diffusers 格式 LoRA，也相容主模型與 Text Encoder 的 `.gguf` 檔案（使用 GGUF 時建議開啟 `torch.compile` 加速）。
+- **不支援 A1111 提示詞語法**，建議直接用自然語言撰寫提示詞。

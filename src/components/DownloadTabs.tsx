@@ -58,7 +58,7 @@ export default function DownloadTabs({ locale }: Props) {
     <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
       {zh ? (
         <>
-          想使用最新開發版，可改從{' '}
+          若想使用最新開發版，可改從{' '}
           <a
             href={CI_ARTIFACTS_URL}
             target="_blank"
@@ -128,7 +128,7 @@ export default function DownloadTabs({ locale }: Props) {
                   className="inline-flex items-center gap-2 rounded-sm bg-[var(--ink)] px-4 py-2.5 text-sm font-medium text-[var(--bg)] hover:opacity-90 transition-opacity"
                 >
                   <Download className="size-4" />
-                  <span>{zh ? `下載 ${LATEST_RELEASE_TAG} (Windows x64)` : `Download ${LATEST_RELEASE_TAG} (Windows x64)`}</span>
+                  <span>{zh ? `下載 ${LATEST_RELEASE_TAG}（Windows x64）` : `Download ${LATEST_RELEASE_TAG} (Windows x64)`}</span>
                 </a>
                 <a
                   href={LATEST_RELEASE_URL}
@@ -147,17 +147,17 @@ export default function DownloadTabs({ locale }: Props) {
               <ol className="mt-4 space-y-3 text-sm leading-relaxed text-[var(--ink-secondary)] list-decimal pl-5">
                 <li>
                   {zh
-                    ? '解壓縮至剩餘空間充足且路徑簡短的資料夾（避免放在 Program Files）。'
+                    ? '解壓縮到剩餘空間充足、路徑簡短的資料夾（避免放在 Program Files）。'
                     : 'Extract to a short, writable folder with plenty of free space (avoid Program Files).'}
                 </li>
                 <li>
                   {zh
-                    ? '雙擊 start.bat（僅供本機開啟，預設 http://127.0.0.1:8765）；想讓區網手機或平板連線，改執行 start-lan.bat。'
+                    ? '雙擊 start.bat 即可開啟（僅限本機，預設位址為 http://127.0.0.1:8765）。若要讓區網的手機或平板連線，請改執行 start-lan.bat。'
                     : 'Double-click start.bat (local access only, default http://127.0.0.1:8765); run start-lan.bat for LAN phone/tablet access.'}
                 </li>
                 <li>
                   {zh
-                    ? '首次啟動會自動下載執行環境與對應顯卡的 PyTorch（約需數分鐘）；完成後以瀏覽器開啟終端機顯示的網址即可使用（網址內含登入權杖，開啟一次後瀏覽器會記住狀態）。區網操作可直接用手機掃描終端機上的 QR Code。'
+                    ? '首次啟動會自動下載執行環境與對應顯示卡的 PyTorch，大約需要幾分鐘。完成後用瀏覽器開啟終端機顯示的網址就能使用。網址內含登入權杖，開啟一次後瀏覽器會記住登入狀態。若要從區網連線，直接用手機掃描終端機上的 QR Code 即可。'
                     : 'First launch downloads the runtime and GPU-matched PyTorch (a few minutes). Open the URL printed in the terminal in your browser (it includes your login token, which your browser remembers after the first visit). For LAN access, scan the QR code shown in the terminal.'}
                 </li>
               </ol>
@@ -169,7 +169,7 @@ export default function DownloadTabs({ locale }: Props) {
               </p>
               <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
                 {zh
-                  ? '一般圖片生成無需額外安裝編譯工具；若要開啟 torch.compile 加速，請依顯示卡廠牌準備以下元件：'
+                  ? '一般圖片生成不需要額外安裝編譯工具。若要開啟 torch.compile 加速，請依顯示卡廠牌準備下列元件：'
                   : 'Standard image generation works without compiler tools. To enable torch.compile acceleration, install the prerequisites for your GPU vendor:'}
               </p>
               <ul className="space-y-2 text-[var(--ink-secondary)] leading-relaxed">
@@ -205,7 +205,7 @@ export default function DownloadTabs({ locale }: Props) {
                       <a href={VS_BUILD_TOOLS_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-[var(--rule-strong)] underline-offset-2 hover:text-[var(--accent)]">
                         Visual Studio Build Tools
                       </a>
-                      （勾選「使用 C++ 的桌面開發」），否則會改用內建的 TinyCC，但可能編譯失敗。
+                      （勾選「使用 C++ 的桌面開發」）。若未安裝，會改用內建的 TinyCC，可能導致編譯失敗。
                     </>
                   ) : (
                     <>
@@ -244,7 +244,7 @@ export default function DownloadTabs({ locale }: Props) {
               </ul>
               <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
                 {zh
-                  ? '若啟動時提示「未啟用長路徑」，請以系統管理員身分開啟命令提示字元執行以下指令並重新啟動 Windows：'
+                  ? '若啟動時提示「未啟用長路徑」，請以系統管理員身分開啟命令提示字元，執行下列指令後重新啟動 Windows：'
                   : 'If startup warns that long paths are disabled, run this in an Administrator Command Prompt and restart Windows:'}
               </p>
               <CopyCommand label={copyLabel} code='reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f' />
@@ -265,8 +265,8 @@ export default function DownloadTabs({ locale }: Props) {
                   <Download className="size-4" />
                   <span>
                     {tab === 'linux'
-                      ? zh ? `下載 ${LATEST_RELEASE_TAG} (Linux x64)` : `Download ${LATEST_RELEASE_TAG} (Linux x64)`
-                      : zh ? `下載 ${LATEST_RELEASE_TAG} (Linux ARM64)` : `Download ${LATEST_RELEASE_TAG} (Linux ARM64)`}
+                      ? zh ? `下載 ${LATEST_RELEASE_TAG}（Linux x64）` : `Download ${LATEST_RELEASE_TAG} (Linux x64)`
+                      : zh ? `下載 ${LATEST_RELEASE_TAG}（Linux ARM64）` : `Download ${LATEST_RELEASE_TAG} (Linux ARM64)`}
                   </span>
                 </a>
                 <a
@@ -290,10 +290,10 @@ export default function DownloadTabs({ locale }: Props) {
               <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
                 {tab === 'linux'
                   ? zh
-                    ? '常用啟動選項：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --gpu nvidia|amd|intel（指定顯卡廠牌）、./setup.sh --no-triton（停用 Triton）。'
+                    ? '常用啟動選項包括：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --gpu nvidia|amd|intel（指定顯示卡廠牌）、./setup.sh --no-triton（停用 Triton）。'
                     : 'Common options: ./start-lan.sh (LAN QR code), ./start.sh --port 9000 (custom port), ./setup.sh --gpu nvidia|amd|intel (pick GPU vendor), ./setup.sh --no-triton (disable Triton).'
                   : zh
-                    ? '常用啟動選項：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --no-triton（停用 Triton）。'
+                    ? '常用啟動選項包括：./start-lan.sh（區網 QR Code）、./start.sh --port 9000（自訂連接埠）、./setup.sh --no-triton（停用 Triton）。'
                     : 'Common options: ./start-lan.sh (LAN QR code), ./start.sh --port 9000 (custom port), ./setup.sh --no-triton (disable Triton).'}
               </p>
             </div>
@@ -303,13 +303,13 @@ export default function DownloadTabs({ locale }: Props) {
               </p>
               <p className="text-[var(--ink-secondary)]">
                 {zh
-                  ? '若要使用 torch.compile 加速，請先安裝 gcc 或 clang（Debian / Ubuntu）：'
+                  ? '若要用 torch.compile 加速，請先安裝 gcc 或 clang（Debian / Ubuntu）：'
                   : 'For torch.compile acceleration, install gcc or clang first (Debian / Ubuntu):'}
               </p>
               <CopyCommand label={copyLabel} code="sudo apt install build-essential" />
               <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
                 {zh
-                  ? 'NVIDIA 不必額外裝 CUDA Toolkit，只要系統已安裝驅動程式（≥ 580，建議 595 以上）並可執行 nvidia-smi 即可。'
+                  ? 'NVIDIA 不需另裝 CUDA Toolkit，只要系統已安裝驅動程式（≥ 580，建議 595 以上），且能執行 nvidia-smi 即可。'
                   : 'No separate CUDA Toolkit is needed for NVIDIA; just install driver ≥ 580 (595+ recommended) with nvidia-smi available.'}
               </p>
             </div>
@@ -324,8 +324,8 @@ export default function DownloadTabs({ locale }: Props) {
               </p>
               <ul className="space-y-2.5 text-[var(--ink-secondary)] leading-relaxed list-disc pl-5">
                 <li>
-                  <strong className="text-[var(--ink)]">{zh ? '解壓在 Linux 檔案系統：' : 'Use the Linux filesystem:'}</strong>
-                  {zh ? '放在 ~/ 等路徑下，不要放在 /mnt/c，否則模型讀取會大幅變慢。' : ' Extract under ~/ rather than /mnt/c or model loading will be very slow.'}
+                  <strong className="text-[var(--ink)]">{zh ? '解壓縮到 Linux 檔案系統：' : 'Use the Linux filesystem:'}</strong>
+                  {zh ? '請放在 ~/ 等 Linux 路徑下，不要放在 /mnt/c，否則讀取模型會非常慢。' : ' Extract under ~/ rather than /mnt/c or model loading will be very slow.'}
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">NVIDIA：</strong>
@@ -337,13 +337,13 @@ export default function DownloadTabs({ locale }: Props) {
                 </li>
                 <li>
                   <strong className="text-[var(--ink)]">{zh ? '手機區網與共用資料：' : 'Mobile LAN & shared data:'}</strong>
-                  {zh ? '在 Windows 的 .wslconfig 啟用 networkingMode=mirrored（或設定 port 轉送）再執行 ./start-lan.sh；若與 Windows 版共用 data/，兩邊請勿同時執行。' : ' Enable networkingMode=mirrored in Windows .wslconfig (or set port forwarding) before running ./start-lan.sh. Never run Windows and WSL2 instances at the same time against the same data/ folder.'}
+                  {zh ? '先在 Windows 的 .wslconfig 啟用 networkingMode=mirrored（或設定 port 轉送），再執行 ./start-lan.sh。若與 Windows 版共用 data/，兩邊請勿同時執行。' : ' Enable networkingMode=mirrored in Windows .wslconfig (or set port forwarding) before running ./start-lan.sh. Never run Windows and WSL2 instances at the same time against the same data/ folder.'}
                 </li>
               </ul>
             </div>
             <div className="space-y-3">
               <p className="font-mono text-[0.72rem] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                {zh ? 'Intel GPU（WSL2 手動前置步驟）' : 'Intel GPU on WSL2 (manual setup)'}
+                {zh ? 'Intel GPU（WSL2 手動設定）' : 'Intel GPU on WSL2 (manual setup)'}
               </p>
               <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
                 {zh
@@ -382,7 +382,7 @@ export default function DownloadTabs({ locale }: Props) {
               <p className="font-medium text-[var(--ink)]">{zh ? '安全更新步驟' : 'Safe update procedure'}</p>
               <p className="text-[var(--ink-secondary)] leading-relaxed">
                 {zh
-                  ? '保留 data/（模型、生成圖、設定）與 runtime/（Python 與套件快取），先完整刪除舊的 app/ 資料夾（請勿直接覆蓋），再放入新版 app/ 與根目錄有變動的啟動檔。下次啟動會沿用 runtime/ 快取並自動重建環境。'
+                  ? '更新時請保留 data/（模型、生成圖、設定）與 runtime/（Python 與套件快取），先將舊的 app/ 資料夾完整刪除（不要直接覆蓋），再放入新版 app/ 與根目錄有異動的啟動檔。下次啟動時會沿用 runtime/ 快取並自動重建環境。'
                   : 'Keep data/ (models, outputs, settings) and runtime/ (Python and package cache), delete the entire app/ folder first (do not overwrite in place), then copy in the new app/ folder and any updated root launcher scripts. The next launch reuses runtime/ cache and rebuilds automatically.'}
               </p>
             </div>
@@ -390,7 +390,7 @@ export default function DownloadTabs({ locale }: Props) {
               <p className="font-medium text-[var(--ink)]">{zh ? '完全移除' : 'Uninstalling'}</p>
               <p className="text-[var(--ink-secondary)] leading-relaxed">
                 {zh
-                  ? '直接刪除整個 Better Diffusion UI 資料夾即可。資料夾外可能僅留有 Triton / torch.compile 快取以及 AMD 的 ~/.miopen。'
+                  ? '直接刪除整個 Better Diffusion UI 資料夾即可。資料夾外最多只會留下 Triton / torch.compile 快取，以及 AMD 的 ~/.miopen。'
                   : 'Delete the entire Better Diffusion UI folder. Only external Triton / torch.compile caches and AMD’s ~/.miopen may remain outside the directory.'}
               </p>
             </div>

@@ -118,7 +118,7 @@ const mossAuto = Array.from({ length: N + 1 }, (_, i) => {
   </div>
   <p class="mt-2 text-xs text-[var(--ink-muted)]">
     {zh
-      ? '* 示意圖：MOSS-Image 的 Automatic 排程在最後一步驟降幅度較大，部分多步取樣器容易因此失真，因此介面會自動對不相容的取樣器隱藏該選項。'
+      ? '* 示意圖：MOSS-Image 的 Automatic 排程在最後一步降幅較大，部分多步取樣器容易因此失真，所以介面會對不相容的取樣器自動隱藏這個選項。'
       : '* Conceptual plot: MOSS-Image’s Automatic schedule drops sharply on the final step, which can cause artifacts with some multistep samplers, so the UI automatically hides it for incompatible samplers.'}
   </p>
 </figure>

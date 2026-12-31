@@ -2,18 +2,18 @@
 title: MOSS-Image
 description: 說明 MOSS-Image 的官方與 Unsloth 預量化自動下載、跳過層與 SLG 設定，以及 Automatic 排程相容提醒。
 kicker: 模型介紹 · 03
-summary: 使用 Qwen3.5-9B 與 FLUX.2 VAE，選單內建官方 bf16 與多款 Unsloth 預量化版本可自動下載。
+summary: 使用 Qwen3.5-9B 與 FLUX.2 VAE。選單內建官方 bf16 與多款 Unsloth 預量化版本，選好後即可自動下載。
 specs:
   - label: 預設取樣器
     value: Euler / Automatic
   - label: 預設步數 / CFG
-    value: 50 steps · CFG 3.0
+    value: 50 步 · CFG 3.0
   - label: Shift / 跳過層
-    value: shift 5.0 · 預設 [22]
+    value: Shift 5.0 · 預設 [22]
   - label: A1111 語法
     value: 不支援
   - label: 建議 VRAM（量化）
-    value: 12–16 GB（模型）/ 6–8 GB（串流）
+    value: 12–16 GB（模型） / 6–8 GB（串流）
 ---
 
 import Callout from '../../../components/Callout.astro';
@@ -22,40 +22,40 @@ import MossSlgDiagram from '../../../components/diagrams/MossSlgDiagram.astro';
 
 <SampleSlot
   id="model-moss-image"
-  caption="MOSS-Image SFT 在預設跳過層與額外啟用 SLG 下的對比範例。"
-  meta="MOSS-Image · 1024×1024 · 50 steps · CFG 3.0 · shift 5.0"
+  caption="MOSS-Image SFT 使用預設跳過層，與額外開啟 SLG 的對比範例。"
+  meta="MOSS-Image · 1024×1024 · 50 步 · CFG 3.0 · shift 5.0"
   aspect="16/9"
 />
 
 ## 資料夾與自動下載（含 Unsloth 預量化）
 
-MOSS-Image 在下拉選單內建了官方原版與 **Unsloth 預量化版本**，選取後按下 **生成** 即可自動下載：
+MOSS-Image 在選單內建了官方原版與 **Unsloth 預量化版本**，選取後按**生成**就會自動下載：
 
 | 元件 | 子資料夾 | GGUF | 自動下載項目 |
 | --- | --- | --- | --- |
-| 主模型 | `data/models/moss_image/transformer/` | 支援 | `moss_image_sft_bf16`、`moss_image_base_bf16`，以及 **6 款 Unsloth 預量化**（SFT/Base × `INT8-ConvRot`、`INT8`、`FP8`） |
+| 主模型 | `data/models/moss_image/transformer/` | 支援 | `moss_image_sft_bf16`、`moss_image_base_bf16`，以及 **6 款 Unsloth 預量化**（SFT / Base × `INT8-ConvRot`、`INT8`、`FP8`） |
 | Text Encoder | `data/models/moss_image/text_encoder/` | 支援 | `qwen3.5_9b_bf16`、`MOSS-Image-SFT-text_encoder-INT8-ConvRot.safetensors`（Base 與 SFT 共用） |
 | VAE | `data/models/moss_image/vae/` | 不支援 | `flux2-vae_small.safetensors`（FLUX.2 VAE） |
 | LoRA | `data/models/moss_image/lora/` | 不支援 | — |
 
-**記憶體建議（`1024×1024`）**：量化版在 `模型` Offload 下約需 `12–16 GB` VRAM、`串流` 下 `6–8 GB`（建議 `32 GB+` RAM）；完整 bf16 在 `關閉（完全使用 GPU）` 下約 `32 GB` VRAM、建議 `48–64 GB` RAM。
+**記憶體建議（`1024×1024`）**：量化版使用**模型** Offload 約需 `12–16 GB` VRAM，使用**串流**約 `6–8 GB`（建議 `32 GB+` RAM）。完整 bf16 使用**關閉（完全使用 GPU）**約需 `32 GB` VRAM，系統 RAM 建議 `48–64 GB`。
 
 ## 跳過層（Skip Layers）與 SLG
 
-MOSS-Image 共有 `42` 層（索引 `0–41`），預設會在**負向分支（CFG）跳過第 22 層**，這也是它只需要較低的 `CFG 3.0` 就能呈現鮮明對比與結構的原因。
+MOSS-Image 共有 `42` 層（索引 `0–41`），預設會在**負向分支（CFG）跳過第 22 層**，這也是它只需較低的 `CFG 3.0` 就能呈現鮮明對比與結構的原因。
 
 <MossSlgDiagram locale="zh-tw" />
 
-在 **生成 → 取樣 → 進階選項 → 跳過層** 中可自行調整：
+在**生成 → 取樣 → 進階選項 → 跳過層**中可自行調整：
 
-- **負向分支（CFG）**：預設為 `22`，填入空白則停用。
-- **Skip Layer Guidance（額外推論一次）**：同時填入指定層數並將 **SLG Scale** 設為大於 `0` 時啟用。在 `CFG = 1` 時會跑 2 路分支，`CFG ≠ 1` 時會跑 **3 路分支**，運算時間與 VRAM 會略為增加。
-- **開始 / 結束**：設定上述兩者的作用步數比例區間（預設 `0.0` 到 `1.0`，代表全程套用）。
+- **負向分支（CFG）**：預設為 `22`，清空欄位即可停用。
+- **Skip Layer Guidance（額外推論一次）**：填入指定層數，並把 **SLG Scale** 設為大於 `0` 時啟用。`CFG = 1` 時會跑 2 路分支，`CFG ≠ 1` 時會跑 **3 路分支**，運算時間與 VRAM 會略為增加。
+- **開始 / 結束**：設定上述兩項作用的步數比例區間（預設 `0.0` 到 `1.0`，代表全程套用）。
 
 ## `Automatic` 排程相容提醒
 
 <Callout type="warning" title="部分多步取樣器不開放 Automatic 排程">
-  MOSS-Image 的原生 <code>Automatic</code> 排程在最後一步驟降幅度較大，容易讓部分多步取樣器失真。因此 <code>Automatic</code> 僅開放給以下 9 個取樣器：
+  MOSS-Image 原生的 <code>Automatic</code> 排程在最後一步的降幅較大，容易讓部分多步取樣器失真，因此 <code>Automatic</code> 只開放給以下 9 個取樣器：
   <code>Euler</code>、<code>Euler a</code>、<code>Heun</code>、<code>DPM++ 2S</code>、<code>DEIS</code>、<code>ER SDE</code>、<code>RES 2S</code>、<code>RES 3S</code>、<code>LCM</code>。
   使用其他 9 個取樣器（如 <code>DPM++ 2M</code>、<code>RES Multistep</code>、<code>UniPC</code>）時，請改選 <code>Simple</code>、<code>Karras</code>、<code>Exponential</code> 或 <code>Beta</code>。
 </Callout>
@@ -63,7 +63,7 @@ MOSS-Image 共有 `42` 層（索引 `0–41`），預設會在**負向分支（C
 ## 使用提醒
 
 - **不支援 A1111 提示詞語法**，建議直接用自然語言描述畫面。
-- **負面提示詞行為**：`CFG = 1` 時會關閉負向分支；小於 `1` 時仍會套用負向提示詞。
-- **快取預設值**：搭配預設 50 步，開啟快取時預設會先執行 **10 步完整步數** 以穩定構圖。
-- **VAE 記憶體**：預設會以 `bf16` 解碼以節省 VRAM；若偶爾覺得顏色或細節有異，可到 **系統 → 裝置** 將 **VAE 精度** 改為 `fp32`。
-- **量化加速**：使用 Unsloth `INT8` / `INT8-ConvRot` 時記得開啟 **加速量化模型**；使用 `FP8` 則須同時開啟 `torch.compile`。
+- **負面提示詞行為**：`CFG = 1` 時會關閉負向分支，小於 `1` 時仍會套用負面提示詞。
+- **快取預設值**：搭配預設的 50 步，開啟快取時會先執行 **10 步完整步數**，讓構圖更穩定。
+- **VAE 記憶體**：預設以 `bf16` 解碼來節省 VRAM。如果覺得顏色或細節不對勁，可到**系統 → 裝置**將**VAE 精度**改為 `fp32`。
+- **量化加速**：使用 Unsloth `INT8` / `INT8-ConvRot` 時，記得開啟**加速量化模型**。使用 `FP8` 則要同時開啟 `torch.compile`。

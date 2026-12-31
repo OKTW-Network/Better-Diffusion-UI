@@ -17,7 +17,7 @@ const zh = locale === 'zh-tw';
   <div class="mt-5 grid gap-6 md:grid-cols-2">
     <div class="border-t-2 border-[var(--rule-strong)] pt-3">
       <p class="text-xs font-semibold text-[var(--ink)]">
-        {zh ? 'A. 重用／預測特徵（Feature Cache）' : 'A. Feature Reuse / Forecast'}
+        {zh ? 'A. 重用 / 預測特徵（Feature Cache）' : 'A. Feature Reuse / Forecast'}
       </p>
       <p class="mt-1 text-xs text-[var(--ink-muted)]">
         SeaCache · EasyCache · TeaCache · Spectrum · HiCache · TaylorSeer · DeepCache
@@ -58,7 +58,7 @@ const zh = locale === 'zh-tw';
       </svg>
       <p class="mt-2 text-xs text-[var(--ink-muted)] leading-relaxed">
         {zh
-          ? '跳過的步驟會略過最耗時的主體運算，只保留輕量的前後層並補上前幾步記錄的變化。'
+          ? '跳過快取步驟時，只執行較輕量的前後層，並補上前幾步記錄的變化，略過最耗時的主體運算。'
           : 'Skipped steps bypass the heavy main blocks, running only lightweight outer layers with a forecast of earlier features.'}
       </p>
     </div>
@@ -101,7 +101,7 @@ const zh = locale === 'zh-tw';
       </svg>
       <p class="mt-2 text-xs text-[var(--ink-muted)] leading-relaxed">
         {zh
-          ? '根據前幾步的構圖與細節變化直接預測下一步輸出；當預估風險超過門檻或達連續跳步上限時，才重新完整運算。'
+          ? '根據前幾步的構圖與細節變化直接預測下一步輸出。當預估風險超過門檻或達到連續跳步上限時，才重新完整運算。'
           : 'Predicts the next output directly from recent composition and detail trends, running a full step whenever risk exceeds the threshold.'}
       </p>
     </div>

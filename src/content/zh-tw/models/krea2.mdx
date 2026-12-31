@@ -2,10 +2,10 @@
 title: Krea 2（Raw / Turbo）
 description: 說明 Krea 2 的手動下載來源、自動下載的 Text Encoder 與 VAE、Raw 與 Turbo 變體預設，以及記憶體建議。
 kicker: 模型介紹 · 04
-summary: 提供 Raw 與 8 步 Turbo 變體。官方主模型須先同意授權條款，需手動下載放入資料夾；Text Encoder 與 VAE 會自動下載。
+summary: 提供 Raw 與 8 步 Turbo 變體。官方主模型須先同意授權條款，並手動下載放入資料夾，Text Encoder 與 VAE 則會自動下載。
 specs:
   - label: Raw / Turbo 預設
-    value: 28步 CFG 5.5 / 8步 CFG 1
+    value: 28 步 · CFG 5.5 / 8 步 · CFG 1
   - label: 預設取樣器
     value: Euler / Simple
   - label: Shift 設定
@@ -13,15 +13,15 @@ specs:
   - label: A1111 語法
     value: 不支援
   - label: 建議 VRAM（量化）
-    value: 16–20 GB（模型）/ 6–8 GB（串流）
+    value: 16–20 GB（模型） / 6–8 GB（串流）
 ---
 
 import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 
 <Callout type="warning" title="主模型不會自動下載（需先同意授權）">
-  Krea 2 的官方主模型須先同意授權條款才能下載，因此程式<strong>不會自動下載</strong> <code>data/models/krea2/transformer/</code>。
-  請先從以下來源手動下載主模型並放入該資料夾（或在軟體內透過 <strong>模型管理 → Civitai</strong> 搜尋下載，下載與使用時仍應遵守原模型授權）：
+  Krea 2 的官方主模型必須先同意授權條款才能下載，因此程式<strong>不會自動下載</strong> <code>data/models/krea2/transformer/</code>。
+  請先從下列來源手動下載主模型並放進該資料夾，或在程式內透過 <strong>模型管理 → Civitai</strong> 搜尋下載（下載與使用時仍須遵守原模型授權）：
   <ul>
     <li><a href="https://huggingface.co/krea/Krea-2-Raw" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Raw</a></li>
     <li><a href="https://huggingface.co/krea/Krea-2-Turbo" target="_blank" rel="noopener noreferrer">huggingface.co/krea/Krea-2-Turbo</a></li>
@@ -31,14 +31,14 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 
 <SampleSlot
   id="model-krea2"
-  caption="Krea 2 Raw（28 步）與 Turbo（8 步）同提示詞範例。"
+  caption="以相同提示詞比較 Krea 2 Raw（28 步）與 Turbo（8 步）的範例。"
   meta="Krea 2 · 1024×1024 · Euler · Simple"
   aspect="16/9"
 />
 
 ## 資料夾與元件
 
-Text Encoder 與 VAE 會在首次生成時自動下載，不需手動搬檔：
+Text Encoder 與 VAE 會在第一次生成時自動下載，不需要手動搬移檔案：
 
 | 元件 | 子資料夾 | GGUF | 取得方式 |
 | --- | --- | --- | --- |
@@ -49,18 +49,19 @@ Text Encoder 與 VAE 會在首次生成時自動下載，不需手動搬檔：
 
 ## 變體選擇與記憶體建議
 
-請在右側 **模型變體** 選擇與你放入權重檔相符的項目：
+請在右側**模型變體**選擇與權重檔相符的項目：
 
 - **`Raw` 變體**：預設 `28` 步、`CFG Scale 5.5`、`Euler` / `Simple`，快取開頭完整步數為 `6`。
 - **`Turbo` 變體**：預設 `8` 步、`CFG Scale 1`（不使用負面提示詞）、`Euler` / `Simple`，快取開頭完整步數為 `3`。
 
 **記憶體建議（`1024×1024`）**：
-- **量化版**：`模型` Offload 約 `16–20 GB` VRAM、`串流` 約 `6–8 GB` VRAM（建議 `32 GB+` RAM）。
-- **完整版**：`關閉（完全使用 GPU）` 約 `40–48 GB`、`模型` 約 `32 GB`、`串流` 約 `6–8 GB`（建議 `64 GB+` RAM）。消費級顯卡建議優先選用量化／GGUF 版本並搭配 `串流` 模式。
+
+- **量化版**：**模型** Offload 約 `16–20 GB` VRAM，**串流**約 `6–8 GB` VRAM（建議 `32 GB+` RAM）。
+- **完整版**：**關閉（完全使用 GPU）**約 `40–48 GB`，**模型**約 `32 GB`，**串流**約 `6–8 GB`（建議 `64 GB+` RAM）。在消費級顯示卡上，建議優先選用量化或 GGUF 版本，並搭配**串流**模式。
 
 ## 使用提醒
 
-- **無需手動調整 Shift**：Krea 2 會依圖片解析度與變體自動設定最適合的 Shift，介面因此不顯示 Shift 滑桿。
-- **CFG Scale 正常填寫即可**：介面已自動對應 Krea 2 的引導比例，直接照建議值（Raw `5.5`、Turbo `1`）使用即可。
-- **支援多種 LoRA 格式**：相容常見 kohya、AI-Toolkit 與 diffusers 格式。
-- **不支援 A1111 提示詞語法**，建議使用自然語言描述。
+- **不需要手動調整 Shift**：Krea 2 會依解析度與變體自動設定最合適的 Shift，因此介面不顯示 Shift 滑桿。
+- **CFG Scale 照建議值填寫即可**：介面已經自動對應 Krea 2 的引導比例，直接使用建議值即可（Raw `5.5`、Turbo `1`）。
+- **支援多種 LoRA 格式**：相容常見的 kohya、AI-Toolkit 與 diffusers 格式。
+- **不支援 A1111 提示詞語法**，建議改用自然語言描述。

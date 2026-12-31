@@ -18,12 +18,12 @@ const strings = SITE_STRINGS[locale];
 
 const highlights = zh
   ? [
-      { n: '01', title: '免安裝獨立環境', body: '首次啟動會在單一資料夾內自動建置 Python 與對應顯示卡的 PyTorch，不弄亂系統環境。' },
-      { n: '02', title: '三大 GPU 廠商支援', body: '跨 Windows、Linux 與 WSL2 自動偵測 NVIDIA、AMD、Intel 顯示卡；另支援 Linux ARM64（僅限 NVIDIA）。' },
-      { n: '03', title: '多架構與 Civitai', body: '支援 SDXL、Anima / 3.8B、MOSS-Image、Krea 2 與 Z-Image，內建模型管理與 Civitai 搜尋下載。' },
-      { n: '04', title: '低 VRAM Offload', body: '提供 4 種 CPU Offload 模式與側欄即時 VRAM／RAM 預估，低 VRAM 顯示卡也能執行大模型。' },
+      { n: '01', title: '免安裝獨立環境', body: '首次啟動會在單一資料夾內自動建好 Python 與對應顯示卡的 PyTorch，不會弄亂系統環境。' },
+      { n: '02', title: '三大 GPU 廠商支援', body: '支援 Windows、Linux 與 WSL2，會自動偵測 NVIDIA、AMD、Intel 顯示卡，另外也支援僅限 NVIDIA 的 Linux ARM64。' },
+      { n: '03', title: '多架構與 Civitai', body: '支援 SDXL、Anima / 3.8B、MOSS-Image、Krea 2 與 Z-Image，並內建模型管理與 Civitai 搜尋下載功能。' },
+      { n: '04', title: '低 VRAM Offload', body: '提供 4 種 CPU Offload 模式，側欄會即時預估 VRAM / RAM 用量，讓低 VRAM 顯示卡也能跑大模型。' },
       { n: '05', title: '快取與量化加速', body: '支援 8 種快取加速方法（含單模型校準）、torch.compile、量化加速與 GGUF 權重。' },
-      { n: '06', title: '桌面與手機都順手', body: '區網手機掃描 QR Code 即可操作與預覽；PNG 內嵌完整參數，歷史紀錄可一鍵還原。' },
+      { n: '06', title: '桌面與手機都順手', body: '手機掃描區網 QR Code 就能操作與預覽。PNG 內嵌完整參數，歷史紀錄可一鍵還原。' },
     ]
   : [
       { n: '01', title: 'Self-contained & portable', body: 'First launch sets up Python and GPU-matched PyTorch inside one folder without cluttering your system.' },
@@ -41,24 +41,24 @@ const gpuRows = zh
   ? [
       {
         vendor: 'NVIDIA',
-        hw: 'GTX 16 / RTX 20 系列以上',
-        req: '驅動程式 ≥ 580（建議 595 以上），免另裝 CUDA Toolkit',
+        hw: 'GTX 16、RTX 20 系列以上',
+        req: '驅動程式 ≥ 580（建議 595 以上），不需另外安裝 CUDA Toolkit',
         link: null,
-        note: '支援 Windows、Linux、WSL2 與 Linux ARM64；GTX 16 / RTX 20 不在官方 Triton 支援範圍內，torch.compile 可能無法使用。',
+        note: '支援 Windows、Linux、WSL2 與 Linux ARM64。GTX 16 與 RTX 20 系列不在官方 Triton 支援範圍內，torch.compile 可能無法使用。',
       },
       {
         vendor: 'AMD',
-        hw: 'RX 7000 / 9000 系列與 RDNA 3 / 3.5 APU',
-        req: '安裝支援的 AMD 驅動',
+        hw: 'RX 7000、9000 系列與 RDNA 3、3.5 APU',
+        req: '安裝受支援的 AMD 驅動程式',
         link: { href: AMD_DOCS_URL, label: '官方清單' },
-        note: '支援 Windows、Linux 與 WSL2；Windows 若要使用 torch.compile 建議安裝 VS Build Tools。',
+        note: '支援 Windows、Linux 與 WSL2。Windows 若要用 torch.compile，建議安裝 VS Build Tools。',
       },
       {
         vendor: 'Intel',
-        hw: 'Arc A / B 系列獨顯與 Core Ultra 內顯',
+        hw: 'Arc A、B 系列獨顯與 Core Ultra 內顯',
         req: '建議更新至最新版顯示卡驅動',
         link: { href: INTEL_DOCS_URL, label: '官方文件' },
-        note: '支援 Windows、Linux 與 WSL2；Windows 啟用 torch.compile 須安裝 VS Build Tools；WSL2 須手動執行 ./setup.sh --gpu intel。',
+        note: '支援 Windows、Linux 與 WSL2。Windows 若要啟用 torch.compile，須安裝 VS Build Tools。WSL2 則須手動執行 ./setup.sh --gpu intel。',
       },
     ]
   : [
@@ -91,7 +91,7 @@ const gpuRows = zh
   title={zh ? 'Better Diffusion UI — 在本機執行 AI 圖片生成模型' : 'Better Diffusion UI — Local AI Image Generation'}
   description={
     zh
-      ? '免安裝可攜式 AI 圖片生成網頁介面，跨 NVIDIA / AMD / Intel GPU，支援 SDXL、Anima、MOSS-Image、Krea 2 與 Z-Image。'
+      ? '免安裝的可攜式 AI 圖片生成網頁介面，支援 NVIDIA、AMD、Intel 顯示卡，以及 SDXL、Anima、MOSS-Image、Krea 2 與 Z-Image 等模型。'
       : 'Portable web UI for running diffusion models locally on NVIDIA, AMD, and Intel GPUs, desktop or mobile.'
   }
   fullTitle
@@ -113,7 +113,7 @@ const gpuRows = zh
       </h1>
       <p class="mt-6 max-w-[45rem] text-[1.12rem] sm:text-[1.24rem] leading-[1.6] text-[var(--ink-muted)]">
         {zh
-          ? '解壓即可啟動，自動建置 Python 環境並偵測 NVIDIA、AMD、Intel 顯示卡；內建多段 CPU Offload、快取加速與多款主流擴散模型支援。'
+          ? '解壓縮就能啟動，會自動建置 Python 環境並偵測 NVIDIA、AMD、Intel 顯示卡。內建多段 CPU Offload 與快取加速，支援多款主流擴散模型。'
           : 'Unzip and run. Automatically sets up Python and GPU-matched PyTorch for NVIDIA, AMD, and Intel, with CPU offload, step-skipping cache, and multi-architecture support.'}
       </p>
 

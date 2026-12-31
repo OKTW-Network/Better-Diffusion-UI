@@ -7,7 +7,7 @@ specs:
   - label: 預設取樣器
     value: Euler a / Automatic
   - label: 預設步數 / CFG
-    value: 25 steps · CFG 7.0
+    value: 25 步 · CFG 7.0
   - label: 尺寸倍數
     value: 8 px
   - label: A1111 語法
@@ -22,13 +22,13 @@ import SampleSlot from '../../../components/SampleSlot.astro';
 <SampleSlot
   id="model-sdxl"
   caption="SDXL 1024×1024 生成範例。"
-  meta="SDXL · 1024×1024 · 25 steps · CFG 7.0 · Euler a"
+  meta="SDXL · 1024×1024 · 25 步 · CFG 7.0 · Euler a"
   aspect="16/9"
 />
 
 ## 兩種架構與資料夾配置
 
-Better Diffusion UI 同時支援 **`SDXL`**（單檔 Checkpoint）與 **`SDXL (Split)`**（獨立 UNet、雙文字編碼器與 VAE）。兩者共用 `data/models/sdxl/` 下的 `vae/` 與 `lora/`。一般社群模型請選 `SDXL`；若要使用 GGUF 版 UNet 或自由替換文字編碼器，請改選 `SDXL (Split)`。
+Better Diffusion UI 同時支援 **`SDXL`**（單檔 Checkpoint）與 **`SDXL (Split)`**（獨立的 UNet、雙文字編碼器與 VAE），兩者共用 `data/models/sdxl/` 下的 `vae/` 與 `lora/`。一般社群模型選 `SDXL` 即可。若要使用 GGUF 版 UNet，或想自由替換文字編碼器，請改選 `SDXL (Split)`。
 
 | 模式 | 子資料夾 | 自動下載來源（官方） | GGUF 支援 |
 | --- | --- | --- | --- |
@@ -41,18 +41,18 @@ Better Diffusion UI 同時支援 **`SDXL`**（單檔 Checkpoint）與 **`SDXL (S
 
 ## v-prediction 自動偵測與限制
 
-**預測類型** 預設為 **自動（依 checkpoint 判斷）**，會自動辨識常見的 `v-prediction` 模型（例如 NoobAI-XL V-Pred 或 Illustrious V-Pred 系列）。
+**預測類型**預設為**自動（依 checkpoint 判斷）**，會自動辨識常見的 `v-prediction` 模型（例如 NoobAI-XL V-Pred 或 Illustrious V-Pred）。
 
-啟用 `v-prediction` 模式時，介面會自動套用合適的取樣方式並隱藏不相容的選項：
+啟用 `v-prediction` 模式時，介面會自動套用合適的取樣方式，並隱藏不相容的選項：
 
 - **自動隱藏的 9 個取樣器**：`LMS`、`Heun`、`DPM2`、`DPM2 a`、`DPM++ 2S`、`DPM++ SDE`、`DEIS`、`SA-Solver`、`PLMS`。
 - **自動隱藏的 2 個排程**：`Karras`、`Exponential`。
-- 若模型未自動識別為 v-prediction，可到 **生成 → 模型 → 進階選項** 手動將 **預測類型** 切換為 **V-Prediction**。
+- 若模型沒有被自動辨識為 v-prediction，可到**生成 → 模型 → 進階選項**手動將**預測類型**切換為 **V-Prediction**。
 
 ## 專屬設定與使用建議
 
-- **Clip Skip**：預設為 `2`（從最後一層往回數，`1` 為最後一層）。若載入或編碼時發生異常錯誤，可嘗試調整為其他層數。
-- **長提示詞與 `BREAK`**：提示詞不會被截斷，程式會自動分段處理；寫入大寫 `BREAK` 即可手動換段。
-- **CFG Rescale**：範圍 `0–1`（預設 `0.0`），可減少高 CFG 造成的過飽和與過曝，v-prediction 模型常用 `0.7` 左右。
-- **DeepCache 支援**：SDXL / SDXL (Split) 是唯一支援 `DeepCache` 的架構（詳見 [快取加速與校準](../../features/cache/)）。
-- **記憶體建議**：`1024×1024` 單張生成在 `模型` Offload 下約需 `6–8 GB` VRAM、`關閉（完全使用 GPU）` 下約 `8–12 GB`，系統 RAM 建議 `16 GB+`。
+- **Clip Skip**：預設為 `2`（從最後一層往回數，`1` 代表最後一層）。若載入或編碼時出現異常錯誤，可以試著換成其他層數。
+- **長提示詞與 `BREAK`**：提示詞不會被截斷，程式會自動分段處理。寫入大寫 `BREAK` 就能手動換段。
+- **CFG Rescale**：範圍為 `0–1`（預設 `0.0`），可減少高 CFG 造成的過飽和與過曝，v-prediction 模型常用 `0.7` 左右。
+- **DeepCache 支援**：SDXL 與 SDXL (Split) 是唯一支援 `DeepCache` 的架構（詳見 [快取加速與校準](../../features/cache/)）。
+- **記憶體建議**：以 `1024×1024` 單張生成為例，**模型** Offload 約需 `6–8 GB` VRAM，**關閉（完全使用 GPU）**約需 `8–12 GB`，系統 RAM 建議 `16 GB+`。

@@ -1,15 +1,15 @@
 ---
 title: 取樣器、排程與設定
-description: 完整整理 SDXL 26 種與 Flow-Matching 18 種取樣器、ODE 與 SDE 差異、排程類型、Shift 與 v-prediction 設定建議。
+description: 整理 SDXL 26 種與 Flow-Matching 18 種取樣器、ODE 與 SDE 的差異、排程類型、Shift，以及 v-prediction 的設定建議。
 kicker: 功能教學 · 02
-summary: 介紹 ODE 與 SDE 取樣器差異、各架構可用取樣器清單，以及排程類型、Shift 與 CFG Rescale 的設定方式。
+summary: 介紹 ODE 與 SDE 取樣器的差異、各架構可用的取樣器清單，以及排程類型、Shift 與 CFG Rescale 的設定方式。
 specs:
   - label: SDXL 取樣器
     value: 26 種
   - label: Flow 取樣器
     value: 18 種
   - label: 步數範圍
-    value: 1–150 steps
+    value: 1–150 步
   - label: CFG 範圍
     value: 0–30
 ---
@@ -21,57 +21,61 @@ import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
 
 ## ODE 與 SDE 的差異
 
-介面中的取樣器下拉選單分為兩個群組：
+介面的取樣器下拉選單分成兩類：
 
-- **ODE（確定性）**：例如 `Euler`、`DPM++ 2M`、`RES Multistep`、`UniPC`、`DDIM`。固定種子與提示詞後，增加步數會穩定收斂到一致的畫面，線條與結構清晰，也**最適合搭配快取加速**。
-- **SDE（加入隨機雜訊）**：例如 `Euler a`、`ER SDE`、`DPM++ 2M SDE`、`RES Multistep SDE`、`SA-Solver`。每一步都會注入些許隨機變化，紋理與細節通常更自然生動，但改變步數時構圖可能會略有不同，搭配快取加速時的準確度也較低。
+- **ODE（確定性）**：例如 `Euler`、`DPM++ 2M`、`RES Multistep`、`UniPC`、`DDIM`。固定種子與提示詞後，提高步數會穩定收斂到相同的畫面，線條與結構清晰，也**最適合搭配快取加速**。
+- **SDE（加入隨機雜訊）**：例如 `Euler a`、`ER SDE`、`DPM++ 2M SDE`、`RES Multistep SDE`、`SA-Solver`。每一步都會加入一些隨機變化，紋理與細節通常更自然生動，不過改變步數時構圖可能略有不同，搭配快取加速的準確度也較低。
 
 <Callout type="tip" title="跨顯示卡重現同一張圖">
-  系統設定預設開啟 <strong>CPU 亂數</strong>，先在 CPU 產生初始隨機雜訊，讓相同種子在不同廠牌或型號的顯示卡上都能得到一致的結果。
+  系統設定預設會開啟 <strong>CPU 亂數</strong>，先在 CPU 產生初始隨機雜訊，讓相同種子在不同廠牌或型號的顯示卡上也能得到一致結果。
 </Callout>
 
 ## 全部取樣器一覽
 
-切換 **SDXL（26 種）** 與 **Flow-Matching（18 種：Anima、Anima 3.8B、MOSS-Image、Krea 2、Z-Image）**，可依 `ODE / SDE`、`v-prediction` 相容性與 MOSS-Image 的 `Automatic` 排程支援狀況篩選：
+切換 **SDXL（26 種）** 與 **Flow-Matching（18 種：Anima、Anima 3.8B、MOSS-Image、Krea 2、Z-Image）** 分頁後，可依 `ODE / SDE`、`v-prediction` 相容性，以及 MOSS-Image 的 `Automatic` 排程支援狀況篩選：
 
 <SamplerExplorer client:visible locale="zh-tw" />
 
 <SampleSlot
   id="sampler-ode-vs-sde"
-  caption="相同提示詞與種子下，Euler（ODE）、ER SDE（SDE）與 RES Multistep（ODE）的風格差異。"
-  meta="Anima Standard · 1024×1024 · 30 steps · CFG 4.0"
+  caption="相同提示詞與種子下，Euler（ODE）、ER SDE（SDE）與 RES Multistep（ODE）的風格對比。"
+  meta="Anima Standard · 1024×1024 · 30 步 · CFG 4.0"
   aspect="16/9"
 />
 
 ## 選用建議與速度提醒
 
-- **不確定時先用模型預設值**：SDXL 預設 `Euler a`、Anima (Standard) 預設 `ER SDE`、Anima 3.8B 預設 `RES Multistep` + `Beta`、MOSS-Image／Krea 2／Z-Image／Anima Turbo 預設 `Euler`。
+- **不確定時，先沿用模型預設值**：SDXL 為 `Euler a`。Anima (Standard) 為 `ER SDE`。Anima 3.8B 為 `RES Multistep` 搭配 `Beta`。MOSS-Image、Krea 2、Z-Image 與 Anima Turbo 則為 `Euler`。
 - **要搭配快取加速**：建議改用 `Euler`、`DPM++ 2M`、`RES Multistep` 等 ODE 取樣器，畫質最穩定。
-- **留意每步運算倍數**：`Heun`、`DPM2`、`DPM2 a`、`DPM++ SDE` 與 `RES 2S` 每步需要運算 **2 次**（耗時約 2 倍）；`RES 3S` 每步需要運算 **3 次**（耗時約 3 倍），表格中的「每步運算」欄已標示清楚。
+- **留意每步的運算次數**：`Heun`、`DPM2`、`DPM2 a`、`DPM++ SDE` 與 `RES 2S` 每步要運算 **2 次**（耗時約 2 倍），`RES 3S` 每步則要運算 **3 次**（耗時約 3 倍）。表格中的「每步運算」欄都有標示。
 
 ## 排程類型（Schedule Type）
 
-取樣器決定「每一步怎麼去噪」，**排程類型**則決定「把步數分配在構圖與細節的哪個階段」。
+取樣器決定「每一步怎麼去噪」，**排程類型**則決定「步數要分配在構圖還是細節階段」。
 
 <ScheduleCurveDiagram locale="zh-tw" />
 
-- **`Simple`**：均勻分配並搭配 `Shift`（Anima、Krea 2、Z-Image 預設）。
-- **`Automatic`**：SDXL 使用標準預設曲線；MOSS-Image 則對齊其訓練時的預設排程。由於 MOSS-Image 的 `Automatic` 在最後一步變化較陡，不相容的 9 個多步取樣器會自動隱藏此選項，請改用 `Simple`、`Karras`、`Exponential` 或 `Beta`。
-- **`Karras`**：在後段細節處安排較多步數，對寫實畫面與細節收斂相當均衡。
-- **`Exponential`**：平滑地將較多步數傾向低雜訊細節階段。
+- **`Simple`**：均勻分配，並套用 `Shift`（Anima、Krea 2、Z-Image 的預設值）。
+- **`Automatic`**：SDXL 使用標準預設曲線，MOSS-Image 則對齊訓練時的預設排程。由於 MOSS-Image 的 `Automatic` 在最後一步變化較大，9 個不相容的多步取樣器會自動隱藏這個選項，請改用 `Simple`、`Karras`、`Exponential` 或 `Beta`。
+- **`Karras`**：在後段細節處安排較多步數，對寫實畫面與細節收斂都很均衡。
+- **`Exponential`**：平滑地把較多步數分配到低雜訊的細節階段。
 - **`Beta`**：在開頭構圖與結尾細節兩端都分配較細的步數（**Anima 3.8B 預設**）。
 - **`SGM Uniform`**：SDXL 專屬的均勻時間步排程。
 
 ## 相關設定參數
 
 ### Shift（Flow 模型）
-控制步數偏向整體構圖還是局部細節。數值越高越著重構圖與大結構，數值越低越著重細節紋理。
-- 預設值：Anima / Anima 3.8B 為 `3.0`、MOSS-Image 為 `5.0`、Z-Image Base 為 `6.0`、Z-Image Turbo 為 `3.0`。
-- **Krea 2** 會依解析度與變體自動調整 Shift，無需手動設定。
+
+控制步數要偏向整體構圖還是局部細節。數值越高，越著重構圖與大結構。數值越低，越著重細節紋理。
+
+- 預設值：Anima 與 Anima 3.8B 為 `3.0`、MOSS-Image 為 `5.0`、Z-Image Base 為 `6.0`、Z-Image Turbo 為 `3.0`。
+- **Krea 2** 會依解析度與變體自動調整 Shift，不需要手動設定。
 
 ### SDXL 專屬：預測類型與 CFG Rescale
-- **預測類型**：預設為 **自動**，會依模型判斷是否為 `v-prediction`（例如 NoobAI-XL V-Pred 或 Illustrious V-Pred）。若模型未自動識別，可在 **生成 → 模型 → 進階選項** 手動切換為 **V-Prediction**。啟用後，介面會自動隱藏 9 個不相容的取樣器（`LMS`、`Heun`、`DPM2`、`DPM2 a`、`DPM++ 2S`、`DPM++ SDE`、`DEIS`、`SA-Solver`、`PLMS`）以及 `Karras`、`Exponential` 排程。
-- **CFG Rescale**（`0–1`）：降低高 CFG 造成的過飽和與過曝，v-prediction 模型常用 `0.7` 左右。
 
-### 為什麼 Turbo 變體預設用 `Euler` + `CFG 1`？
-蒸餾模型（Anima Turbo、Krea 2 Turbo、Z-Image Turbo）已針對約 `8` 步快速生成最佳化。將 CFG Scale 設為 `1` 會關閉負向分支、直接省下一半運算量，而 `Euler` 搭配 `Simple` 最能發揮其原本的畫質與速度表現。
+- **預測類型**：預設為**自動**，會依模型判斷是否為 `v-prediction`（例如 NoobAI-XL V-Pred 或 Illustrious V-Pred）。若模型沒有被自動辨識，可在**生成 → 模型 → 進階選項**手動切換成 **V-Prediction**。啟用後，介面會自動隱藏 9 個不相容的取樣器（`LMS`、`Heun`、`DPM2`、`DPM2 a`、`DPM++ 2S`、`DPM++ SDE`、`DEIS`、`SA-Solver`、`PLMS`）以及 `Karras`、`Exponential` 排程。
+- **CFG Rescale**（`0–1`）：可減少高 CFG 造成的過飽和與過曝，v-prediction 模型常用 `0.7` 左右。
+
+### 為什麼 Turbo 變體預設用 `Euler` 搭配 `CFG 1`？
+
+蒸餾模型（Anima Turbo、Krea 2 Turbo、Z-Image Turbo）已針對約 `8` 步的快速生成最佳化。把 CFG Scale 設為 `1` 會關閉負向分支，直接省下一半運算量。搭配 `Euler` 與 `Simple` 最能發揮原本的畫質與速度。

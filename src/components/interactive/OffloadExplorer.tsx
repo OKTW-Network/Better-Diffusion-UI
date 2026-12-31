@@ -13,13 +13,13 @@ const MODE_META: Record<
   off: {
     zhLabel: '關閉（全 GPU）',
     enLabel: 'Off (Full GPU)',
-    zhDesc: '將整個模型保留在顯示卡記憶體（VRAM）中，完全不需搬移資料，速度最快。適合 VRAM 充裕的顯示卡，或記憶體與 CPU 共用的 APU／內顯。',
+    zhDesc: '將整個模型保留在顯示卡記憶體（VRAM）中，完全不需搬移資料，速度最快。適合 VRAM 充裕的顯示卡，或記憶體與 CPU 共用的 APU / 內顯。',
     enDesc: 'Keeps the entire model in GPU VRAM without moving weights. Fastest when VRAM is sufficient, and recommended for APUs / integrated GPUs with shared memory.',
   },
   model: {
     zhLabel: '模型（預設）',
     enLabel: 'Model (Default)',
-    zhDesc: '預設模式。一次只將目前階段需要的元件（文字編碼器、主模型或 VAE）移至 GPU，速度接近全 GPU，同時大幅節省 VRAM。',
+    zhDesc: '預設模式。一次只把目前階段需要的元件（文字編碼器、主模型或 VAE）放進 GPU，速度接近全 GPU，同時大幅節省 VRAM。',
     enDesc: 'Default mode. Loads one major component (text encoder, main model, or VAE) onto the GPU at a time, keeping speed close to Full GPU while using much less VRAM.',
   },
   streaming: {
@@ -31,7 +31,7 @@ const MODE_META: Record<
   sequential: {
     zhLabel: '逐層',
     enLabel: 'Sequential',
-    zhDesc: '一次只搬運單一層，且不會把完整模型鎖在實體記憶體中，VRAM 用量最低、記憶體壓力最小，適合 4–6 GB VRAM 或 RAM 偏緊時執行大模型，但速度最慢。',
+    zhDesc: '一次只搬一層到 GPU，也不會把完整模型鎖在實體記憶體中。VRAM 用量最低、記憶體壓力最小，適合 4–6 GB VRAM 或 RAM 吃緊時跑大模型，但速度最慢。',
     enDesc: 'Loads one layer at a time without locking the full model in RAM. Lowest VRAM and memory-lock pressure. Best for 4–6 GB GPUs or limited RAM, though slowest.',
   },
 };
@@ -182,8 +182,8 @@ export default function OffloadExplorer({ locale }: Props) {
         </span>
         <span className="font-mono">
           {mode === 'off'
-            ? zh ? '未使用 Offload，僅在載入模型時短暫使用 RAM' : 'Offload off: RAM is only used while loading'
-            : zh ? 'Offload 期間會持續使用系統 RAM（依模型約 16–64 GB+）' : 'System RAM stays in use while loaded (16–64 GB+ depending on model)'}
+            ? zh ? '未使用 Offload，只在載入模型時短暫佔用 RAM' : 'Offload off: RAM is only used while loading'
+            : zh ? '維持 Offload 時會持續佔用系統 RAM（依模型約 16–64 GB 以上）' : 'System RAM stays in use while loaded (16–64 GB+ depending on model)'}
         </span>
       </div>
     </div>

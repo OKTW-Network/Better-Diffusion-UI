@@ -112,7 +112,7 @@ export default function SamplerExplorer({ locale }: Props) {
               onChange={(e) => setOnlyMossAuto(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            <span>{zh ? '僅顯示 MOSS 支援 Automatic 排程' : 'MOSS Automatic enabled only'}</span>
+            <span>{zh ? '僅顯示支援 MOSS Automatic 排程' : 'MOSS Automatic enabled only'}</span>
           </label>
         )}
 
@@ -200,7 +200,7 @@ export default function SamplerExplorer({ locale }: Props) {
       {family === 'flow' && (
         <p className="mt-3 border-t border-[var(--rule)] pt-3 text-xs text-[var(--ink-muted)]">
           {zh
-            ? 'Flow 模型預設排程依架構而定：Anima、Krea 2、Z-Image 預設 Simple；Anima 3.8B 預設 Beta；MOSS-Image 標記 ✓ 者預設 Automatic，其餘預設 Simple。'
+            ? 'Flow 模型的預設排程依架構而定：Anima、Krea 2、Z-Image 預設為 Simple，Anima 3.8B 預設為 Beta。MOSS-Image 中標記 ✓ 的取樣器預設為 Automatic，其餘則預設為 Simple。'
             : 'Default Flow schedule depends on architecture: Simple for Anima / Krea 2 / Z-Image, Beta for Anima 3.8B, and Automatic (where marked ✓) or Simple for MOSS-Image.'}
         </p>
       )}

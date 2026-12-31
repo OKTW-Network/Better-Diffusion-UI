@@ -29,7 +29,7 @@ const zh = locale === 'zh-tw';
       },
       {
         title: zh ? '模型（預設）' : 'Model',
-        sub: zh ? '一次載入一個元件' : 'Default: one module',
+        sub: zh ? '一次只載入一個元件' : 'Default: one module',
         vramRows: zh ? ['目前使用的元件'] : ['Active component'],
         ramRows: zh ? ['其他待命元件'] : ['Idle components'],
         transfer: zh ? '↕ 切換階段時搬移' : '↕ swapped per stage',
@@ -42,7 +42,7 @@ const zh = locale === 'zh-tw';
         ramRows: zh ? ['完整模型（高速搬移）'] : ['Full model in RAM'],
         transfer: zh ? '⇅ 邊算邊搬' : '⇅ async prefetch',
         accent: true,
-        note: zh ? '6–8 GB VRAM 也能跑大模型；建議 32 GB+ RAM。' : 'Runs large models in 6–8 GB VRAM (32 GB+ RAM rec.).',
+        note: zh ? '6–8 GB VRAM 也能跑大模型，建議搭配 32 GB 以上 RAM。' : 'Runs large models in 6–8 GB VRAM (32 GB+ RAM rec.).',
       },
       {
         title: zh ? '逐層' : 'Sequential',

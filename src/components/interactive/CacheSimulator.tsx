@@ -265,7 +265,7 @@ export default function CacheSimulator({ locale }: Props) {
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[var(--ink)] inline-block" />
-              {zh ? `開頭完整步數 (${Math.min(warmup, steps)})` : `Full at start (${Math.min(warmup, steps)})`}
+              {zh ? `開頭完整步數（${Math.min(warmup, steps)}）` : `Full at start (${Math.min(warmup, steps)})`}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs border border-[var(--ink)] bg-[var(--surface)] inline-block" />
@@ -279,7 +279,7 @@ export default function CacheSimulator({ locale }: Props) {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2.5 rounded-xs bg-[var(--ink-secondary)] inline-block" />
-              {zh ? `結尾完整步數 (${Math.min(tail, Math.max(0, steps - warmup))})` : `Full at end (${Math.min(tail, Math.max(0, steps - warmup))})`}
+              {zh ? `結尾完整步數（${Math.min(tail, Math.max(0, steps - warmup))}）` : `Full at end (${Math.min(tail, Math.max(0, steps - warmup))})`}
             </span>
           </div>
           <div className="font-mono text-sm tabular-nums text-[var(--ink)]">
@@ -287,7 +287,7 @@ export default function CacheSimulator({ locale }: Props) {
             <strong>{fullCount}</strong>
             <span className="mx-2 text-[var(--rule-strong)]">|</span>
             <span className="text-[var(--ink-muted)]">{zh ? '跳過比例：' : 'Skipped: '}</span>
-            <strong className="text-[var(--accent)]">{skipCount} ({savePct}%)</strong>
+            <strong className="text-[var(--accent)]">{zh ? `${skipCount}（${savePct}%）` : `${skipCount} (${savePct}%)`}</strong>
           </div>
         </div>
       </div>
