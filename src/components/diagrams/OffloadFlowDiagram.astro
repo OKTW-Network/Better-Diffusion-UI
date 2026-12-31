@@ -17,7 +17,7 @@ const zh = locale === 'zh-tw';
     <span class="font-mono text-xs text-[var(--ink-muted)]">VRAM ↔ RAM</span>
   </div>
 
-  <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 min-w-[260px]">
+  <div class="mt-5 grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4 min-w-[260px]">
     {[
       {
         title: zh ? '關閉（全 GPU）' : 'Off',
@@ -55,61 +55,59 @@ const zh = locale === 'zh-tw';
     ].map((mode) => (
       <div
         class:list={[
-          'flex flex-col justify-between gap-3 border-t-2 pt-3',
+          'grid row-span-5 grid-rows-subgrid border-t-2 pt-3 pb-4 lg:pb-0',
           mode.accent ? 'border-[var(--accent)]' : 'border-[var(--rule-strong)]',
         ]}
       >
-        <div>
-          <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span class="text-sm font-semibold text-[var(--ink)]">{mode.title}</span>
-            <span class="text-[0.72rem] text-[var(--ink-muted)]">{mode.sub}</span>
+        <div class="mb-1 flex flex-col gap-0.5">
+          <span class="text-sm font-semibold text-[var(--ink)]">{mode.title}</span>
+          <span class="text-[0.72rem] text-[var(--ink-muted)]">{mode.sub}</span>
+        </div>
+
+        <div class="flex flex-col rounded-sm border border-[var(--rule-strong)] bg-[var(--bg-elevated)] p-2">
+          <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+            GPU VRAM
           </div>
-
-          <div class="mt-3 space-y-2">
-            <div class="rounded-sm border border-[var(--rule-strong)] bg-[var(--bg-elevated)] p-2">
-              <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
-                GPU VRAM
-              </div>
-              <div class="flex flex-wrap gap-1">
-                {mode.vramRows.map((label) => (
-                  <span
-                    class:list={[
-                      'rounded-sm px-1.5 py-0.5 text-[0.7rem]',
-                      mode.accent
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
-                        : 'bg-[var(--surface-subtle)] text-[var(--ink)] border border-[var(--rule)]',
-                    ]}
-                  >
-                    {label}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-center text-[0.7rem] text-[var(--ink-muted)]">
-              {mode.transfer}
-            </div>
-
-            <div class="rounded-sm border border-dashed border-[var(--rule-strong)] p-2 min-h-[52px]">
-              <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
-                {zh ? '系統 RAM' : 'System RAM'}
-              </div>
-              {mode.ramRows.length > 0 ? (
-                <div class="flex flex-wrap gap-1">
-                  {mode.ramRows.map((label) => (
-                    <span class="rounded-sm bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.7rem] text-[var(--ink-secondary)]">
-                      {label}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <span class="text-[0.7rem] text-[var(--ink-muted)]">—</span>
-              )}
-            </div>
+          <div class="flex flex-wrap gap-1">
+            {mode.vramRows.map((label) => (
+              <span
+                class:list={[
+                  'rounded-sm px-1.5 py-0.5 text-[0.7rem]',
+                  mode.accent
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink)] border border-[var(--rule)]',
+                ]}
+              >
+                {label}
+              </span>
+            ))}
           </div>
         </div>
 
-        <p class="text-[0.78rem] leading-snug text-[var(--ink-muted)]">
+        <div class="flex items-center justify-center text-[0.7rem] text-[var(--ink-muted)]">
+          {mode.transfer}
+        </div>
+
+        <div class="flex flex-col rounded-sm border border-dashed border-[var(--rule-strong)] p-2 min-h-[52px]">
+          <div class="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-1">
+            {zh ? '系統 RAM' : 'System RAM'}
+          </div>
+          {mode.ramRows.length > 0 ? (
+            <div class="flex flex-wrap gap-1">
+              {mode.ramRows.map((label) => (
+                <span class="rounded-sm bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.7rem] text-[var(--ink-secondary)]">
+                  {label}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div class="flex items-center py-0.5">
+              <span class="text-[0.7rem] text-[var(--ink-muted)]">—</span>
+            </div>
+          )}
+        </div>
+
+        <p class="mt-1 text-[0.78rem] leading-snug text-[var(--ink-muted)]">
           {mode.note}
         </p>
       </div>
