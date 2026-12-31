@@ -97,7 +97,7 @@ export const SITE_STRINGS: Record<Locale, SiteStrings> = {
       home: '首頁',
       guide: '使用指南',
       features: '功能教學',
-      models: '特定模型',
+      models: '模型介紹',
       github: 'GitHub',
       menuOpen: '開啟導覽選單',
       themeToggle: '切換深淺色主題',
