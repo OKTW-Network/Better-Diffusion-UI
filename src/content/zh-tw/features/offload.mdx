@@ -18,8 +18,8 @@ import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import OffloadFlowDiagram from '../../../components/diagrams/OffloadFlowDiagram.astro';
 import OffloadExplorer from '../../../components/interactive/OffloadExplorer';
-import systemLight from '../../../assets/screenshots/system-offload-light.png';
-import systemDark from '../../../assets/screenshots/system-offload-dark.png';
+import systemLight from '../../../assets/screenshots/system-offload-zh-tw-light.webp';
+import systemDark from '../../../assets/screenshots/system-offload-zh-tw-dark.webp';
 
 ## 為什麼需要 CPU Offload
 
@@ -76,9 +76,9 @@ import systemDark from '../../../assets/screenshots/system-offload-dark.png';
 <ThemeScreenshot
   light={systemLight}
   dark={systemDark}
-  alt="右側系統設定中的 CPU Offload 與 VRAM 條"
-  caption="在「系統 → 記憶體」切換四種 CPU Offload 模式與 VAE 分塊大小（256–2048 px，預設 512 px）。"
-  maxWidthClass="max-w-[340px] mx-auto"
+  alt="右側系統設定中的 CPU Offload、VAE 分塊與預估 VRAM 峰值明細"
+  caption="在「系統 → 記憶體」切換 CPU Offload 模式與 VAE 分塊（256–2048 px，預設 512 px），點擊上方 VRAM 條可即時檢視各階段 VRAM 與 Offload 佔用的系統 RAM。"
+  maxWidthClass="max-w-[640px] mx-auto"
 />
 
 <Callout type="tip" title="選用建議">

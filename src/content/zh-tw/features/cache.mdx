@@ -19,8 +19,8 @@ import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 import CacheArchDiagram from '../../../components/diagrams/CacheArchDiagram.astro';
 import CacheSimulator from '../../../components/interactive/CacheSimulator';
-import cacheLight from '../../../assets/screenshots/cache-section-light.png';
-import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
+import cacheLight from '../../../assets/screenshots/cache-section-zh-tw-light.webp';
+import cacheDark from '../../../assets/screenshots/cache-section-zh-tw-dark.webp';
 
 ## 兩種快取跳步方式
 
@@ -42,7 +42,7 @@ import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
 <SampleSlot
   id="cache-comparison"
   caption="相同種子下，關閉快取、SeaCache 與 SpecKCast 的畫質與耗時對比。"
-  meta="SDXL / Anima · 1024×1024 · ODE sampler"
+  meta="Anima Standard · 1024×1024 · 30 步 · Euler"
   aspect="16/9"
 />
 
@@ -96,8 +96,8 @@ import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
 <ThemeScreenshot
   light={cacheLight}
   dark={cacheDark}
-  alt="開啟快取加速時若使用 SDE 取樣器會顯示黃色警告"
-  caption="使用 Euler a、ER SDE 這類會加入隨機雜訊的 SDE 取樣器並開啟快取時，介面會建議改用 ODE 取樣器。"
+  alt="右側生成設定中的快取加速面板，包含 SDE 取樣器提醒、快取方法、門檻、開頭／結尾完整步數與單模型校準"
+  caption="開啟「快取加速」後可調整方法、門檻、開頭與結尾完整步數，並在進階選項中執行單模型校準；搭配 SDE 取樣器時會顯示改用 ODE 的提醒。"
   maxWidthClass="max-w-[340px] mx-auto"
 />
 

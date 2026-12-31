@@ -19,8 +19,8 @@ import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 import CacheArchDiagram from '../../../components/diagrams/CacheArchDiagram.astro';
 import CacheSimulator from '../../../components/interactive/CacheSimulator';
-import cacheLight from '../../../assets/screenshots/cache-section-light.png';
-import cacheDark from '../../../assets/screenshots/cache-section-dark.png';
+import cacheLight from '../../../assets/screenshots/cache-section-en-light.webp';
+import cacheDark from '../../../assets/screenshots/cache-section-en-dark.webp';
 
 ## Two step-skipping approaches
 
@@ -41,7 +41,7 @@ Choose a cache method and model preset to preview how full steps and skipped ste
 <SampleSlot
   id="cache-comparison"
   caption="Comparing Cache Off, SeaCache, and SpecKCast speed and quality with the same seed."
-  meta="SDXL / Anima · 1024×1024 · ODE sampler"
+  meta="Anima Standard · 1024×1024 · 30 steps · Euler"
   aspect="16/9"
 />
 
@@ -95,8 +95,8 @@ Built-in calibrations cover every base architecture. If you frequently use a fin
 <ThemeScreenshot
   light={cacheLight}
   dark={cacheDark}
-  alt="Amber warning when Cache is enabled with an SDE sampler"
-  caption="Enabling Cache alongside stochastic SDE samplers such as Euler a displays a reminder to switch to an ODE sampler."
+  alt="Cache section in Generation settings with SDE sampler reminder, method, threshold, boundary steps, and per-model calibration"
+  caption="Turning on Cache exposes method selection, threshold, boundary full steps, and per-model calibration under Advanced options, plus a reminder when paired with an SDE sampler."
   maxWidthClass="max-w-[340px] mx-auto"
 />
 

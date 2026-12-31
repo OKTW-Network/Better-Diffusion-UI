@@ -14,8 +14,11 @@ specs:
     value: 系統 → 效能
 ---
 
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import QuantFlowDiagram from '../../../components/diagrams/QuantFlowDiagram.astro';
+import perfLight from '../../../assets/screenshots/system-performance-zh-tw-light.webp';
+import perfDark from '../../../assets/screenshots/system-performance-zh-tw-dark.webp';
 
 ## 量化模型如何加速
 
@@ -63,6 +66,14 @@ import QuantFlowDiagram from '../../../components/diagrams/QuantFlowDiagram.astr
 | **不支援** | `sdxl/checkpoint`、`sdxl/text_encoder`、`sdxl/text_encoder_2`、任何 `vae/`、任何 `lora/` |
 
 ## 系統效能與精度選項對照表
+
+<ThemeScreenshot
+  light={perfLight}
+  dark={perfDark}
+  alt="系統分頁中的效能與可重現性開關"
+  caption="「系統 → 效能」與「可重現性」區塊提供 torch.compile、加速量化模型、INT8 Attention、融合 LoRA、TunableOp、快速載入模型與 CPU 亂數開關。"
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
 
 | 選項 | 預設 | 說明與建議 |
 | --- | --- | --- |

@@ -17,12 +17,16 @@ specs:
 import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import DataFolderDiagram from '../../../components/diagrams/DataFolderDiagram.astro';
-import workspaceLight from '../../../assets/screenshots/home-workspace-light.png';
-import workspaceDark from '../../../assets/screenshots/home-workspace-dark.png';
-import modelsLight from '../../../assets/screenshots/models-library-light.png';
-import modelsDark from '../../../assets/screenshots/models-library-dark.png';
-import mobileLight from '../../../assets/screenshots/mobile-view-light.png';
-import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
+import workspaceLight from '../../../assets/screenshots/home-workspace-zh-tw-light.webp';
+import workspaceDark from '../../../assets/screenshots/home-workspace-zh-tw-dark.webp';
+import modelsLight from '../../../assets/screenshots/models-library-zh-tw-light.webp';
+import modelsDark from '../../../assets/screenshots/models-library-zh-tw-dark.webp';
+import historyParamsLight from '../../../assets/screenshots/history-params-zh-tw-light.webp';
+import historyParamsDark from '../../../assets/screenshots/history-params-zh-tw-dark.webp';
+import profilesApplyLight from '../../../assets/screenshots/profiles-apply-zh-tw-light.webp';
+import profilesApplyDark from '../../../assets/screenshots/profiles-apply-zh-tw-dark.webp';
+import mobileLight from '../../../assets/screenshots/mobile-view-zh-tw-light.webp';
+import mobileDark from '../../../assets/screenshots/mobile-view-zh-tw-dark.webp';
 
 ## 介面總覽
 
@@ -61,8 +65,8 @@ import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
 <ThemeScreenshot
   light={modelsLight}
   dark={modelsDark}
-  alt="模型管理面板與系統設定"
-  caption="左側「模型管理」會依架構與資料夾列出本機模型、大小與 Civitai 識別資訊，右側則顯示「系統」分頁。"
+  alt="模型管理面板"
+  caption="左側「模型管理」會依架構與資料夾列出本機模型、封面縮圖、檔案大小與 Civitai 搜尋／辨識功能。"
 />
 
 ## 檔案與資料夾路徑
@@ -121,9 +125,23 @@ import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
 - **各階段耗時**：下載、載入、編碼、生成、解碼，以及 `torch.compile`、`TunableOp`、`CPU Offload` 的額外耗時。
 - 可針對單項按**套用**，或按**套用所有參數**一次還原整組設定。
 
+<ThemeScreenshot
+  light={historyParamsLight}
+  dark={historyParamsDark}
+  alt="歷史紀錄與參數檢視面板"
+  caption="點擊歷史縮圖後開啟「參數」面板，可檢視完整提示詞、模型、取樣與各階段耗時，並一鍵套用單項或全部參數。"
+/>
+
 ### Profiles（設定檔）
 
 左側 **Profiles** 可以把常用組合儲存到 `data/profiles/`，內容包含模型、LoRA、提示詞、尺寸、取樣、快取、批次與系統 / Offload 設定。套用前會先顯示變更預覽，可以選擇全部或只套用部分項目。若包含全域系統設定或本機缺少的檔案，介面也會明確提醒。
+
+<ThemeScreenshot
+  light={profilesApplyLight}
+  dark={profilesApplyDark}
+  alt="Profiles 套用變更預覽與 VRAM 預估視窗"
+  caption="套用 Profile 前會顯示變更對照、即時 VRAM 峰值預估變化，以及是否涵蓋全域系統設定的提醒。"
+/>
 
 ## 區網與手機遠端操作
 

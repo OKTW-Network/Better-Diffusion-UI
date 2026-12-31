@@ -14,10 +14,13 @@ specs:
     value: 0–30
 ---
 
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 import ScheduleCurveDiagram from '../../../components/diagrams/ScheduleCurveDiagram.astro';
 import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
+import samplingLight from '../../../assets/screenshots/sampling-section-zh-tw-light.webp';
+import samplingDark from '../../../assets/screenshots/sampling-section-zh-tw-dark.webp';
 
 ## ODE 與 SDE 的差異
 
@@ -63,6 +66,14 @@ import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
 - **`SGM Uniform`**：SDXL 專屬的均勻時間步排程。
 
 ## 相關設定參數
+
+<ThemeScreenshot
+  light={samplingLight}
+  dark={samplingDark}
+  alt="生成分頁中的取樣器、排程類型、步數、CFG Scale、種子與進階選項（Shift）"
+  caption="右側「生成 → 取樣」區塊集中管理取樣器、排程類型、步數、CFG Scale、種子與架構專屬的進階選項（例如 Flow 模型的 Shift）。"
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
 
 ### Shift（Flow 模型）
 

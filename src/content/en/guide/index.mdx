@@ -17,12 +17,16 @@ specs:
 import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import DataFolderDiagram from '../../../components/diagrams/DataFolderDiagram.astro';
-import workspaceLight from '../../../assets/screenshots/home-workspace-light.png';
-import workspaceDark from '../../../assets/screenshots/home-workspace-dark.png';
-import modelsLight from '../../../assets/screenshots/models-library-light.png';
-import modelsDark from '../../../assets/screenshots/models-library-dark.png';
-import mobileLight from '../../../assets/screenshots/mobile-view-light.png';
-import mobileDark from '../../../assets/screenshots/mobile-view-dark.png';
+import workspaceLight from '../../../assets/screenshots/home-workspace-en-light.webp';
+import workspaceDark from '../../../assets/screenshots/home-workspace-en-dark.webp';
+import modelsLight from '../../../assets/screenshots/models-library-en-light.webp';
+import modelsDark from '../../../assets/screenshots/models-library-en-dark.webp';
+import historyParamsLight from '../../../assets/screenshots/history-params-en-light.webp';
+import historyParamsDark from '../../../assets/screenshots/history-params-en-dark.webp';
+import profilesApplyLight from '../../../assets/screenshots/profiles-apply-en-light.webp';
+import profilesApplyDark from '../../../assets/screenshots/profiles-apply-en-dark.webp';
+import mobileLight from '../../../assets/screenshots/mobile-view-en-light.webp';
+import mobileDark from '../../../assets/screenshots/mobile-view-en-dark.webp';
 
 ## Workspace overview
 
@@ -61,8 +65,8 @@ Open **Models** from the left rail to manage every weight and LoRA on disk:
 <ThemeScreenshot
   light={modelsLight}
   dark={modelsDark}
-  alt="Models manager and System tab"
-  caption="The Models panel groups local files by architecture and folder alongside file size and Civitai metadata; the System tab is shown on the right."
+  alt="Models manager panel"
+  caption="The Models panel groups local files by architecture and folder alongside cover thumbnails, file sizes, and Civitai search / identification."
 />
 
 ## Files & folder layout
@@ -121,9 +125,23 @@ Click any history thumbnail or batch tile to open the full viewer (Arrow keys, `
 - **Stage timings**: Downloading, loading, encoding, generating, decoding, plus `torch.compile`, `TunableOp`, and `CPU Offload` overhead.
 - Individual **Apply** buttons or **Apply all parameters** to restore everything in one click.
 
+<ThemeScreenshot
+  light={historyParamsLight}
+  dark={historyParamsDark}
+  alt="History viewer with Params inspector open"
+  caption="Select any history image and open Params to inspect prompts, model components, sampling settings, and timings, with one-click Apply controls."
+/>
+
 ### Profiles
 
 **Profiles** saves reusable presets under `data/profiles/` covering model, LoRA, prompt, dimensions, sampling, cache, batch, and system/offload settings. Applying a profile opens a diff preview where you can apply all or only selected groups, with clear warnings for global system changes or missing local files.
+
+<ThemeScreenshot
+  light={profilesApplyLight}
+  dark={profilesApplyDark}
+  alt="Profile apply confirmation dialog with VRAM estimate preview"
+  caption="Applying a profile previews every changed field, live peak VRAM delta, and whether global system settings will be updated."
+/>
 
 ## Remote LAN & mobile control
 

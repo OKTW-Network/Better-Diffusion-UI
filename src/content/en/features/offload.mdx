@@ -18,8 +18,8 @@ import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import OffloadFlowDiagram from '../../../components/diagrams/OffloadFlowDiagram.astro';
 import OffloadExplorer from '../../../components/interactive/OffloadExplorer';
-import systemLight from '../../../assets/screenshots/system-offload-light.png';
-import systemDark from '../../../assets/screenshots/system-offload-dark.png';
+import systemLight from '../../../assets/screenshots/system-offload-en-light.webp';
+import systemDark from '../../../assets/screenshots/system-offload-en-dark.webp';
 
 ## How CPU offload works
 
@@ -76,9 +76,9 @@ Switch **CPU Offload** and **VAE Tiling (px)** under **System → Memory**. Ever
 <ThemeScreenshot
   light={systemLight}
   dark={systemDark}
-  alt="System tab CPU Offload selector and VRAM bar"
-  caption="Switch offload modes and VAE Tiling size (256–2048 px, default 512 px) under System → Memory."
-  maxWidthClass="max-w-[340px] mx-auto"
+  alt="System tab CPU Offload, VAE Tiling, and live VRAM estimate popover"
+  caption="Switch CPU Offload modes and VAE Tiling (256–2048 px, default 512 px) under System → Memory, and open the VRAM bar to inspect per-stage VRAM and offload RAM."
+  maxWidthClass="max-w-[640px] mx-auto"
 />
 
 <Callout type="tip" title="Choosing a mode">

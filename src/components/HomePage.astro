@@ -5,8 +5,10 @@ import DownloadTabs from '../components/DownloadTabs';
 import ThemeScreenshot from '../components/ThemeScreenshot.astro';
 import { SITE_STRINGS, localeHref, type Locale } from '../lib/i18n';
 import { LATEST_RELEASE_TAG, LATEST_RELEASE_URL, REPO_URL } from '../lib/siteData';
-import workspaceLight from '../assets/screenshots/home-workspace-light.png';
-import workspaceDark from '../assets/screenshots/home-workspace-dark.png';
+import workspaceLightZh from '../assets/screenshots/home-workspace-zh-tw-light.webp';
+import workspaceDarkZh from '../assets/screenshots/home-workspace-zh-tw-dark.webp';
+import workspaceLightEn from '../assets/screenshots/home-workspace-en-light.webp';
+import workspaceDarkEn from '../assets/screenshots/home-workspace-en-dark.webp';
 
 interface Props {
   locale: Locale;
@@ -145,8 +147,8 @@ const gpuRows = zh
 
     <div class="mt-14 sm:mt-16">
       <ThemeScreenshot
-        light={workspaceLight}
-        dark={workspaceDark}
+        light={zh ? workspaceLightZh : workspaceLightEn}
+        dark={zh ? workspaceDarkZh : workspaceDarkEn}
         alt={zh ? 'Better Diffusion UI 主工作區介面截圖' : 'Better Diffusion UI workspace screenshot'}
         caption={zh ? 'Better Diffusion UI 主工作區介面' : 'Better Diffusion UI main workspace'}
         priority

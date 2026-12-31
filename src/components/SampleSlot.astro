@@ -12,7 +12,8 @@ interface Props {
 const { id, caption, meta, aspect = '16/9' } = Astro.props;
 const image = getSampleImage(id);
 const aspectClass =
-  aspect === '1/1' ? 'aspect-square max-w-md' : aspect === '4/3' ? 'aspect-[4/3]' : 'aspect-video';
+  aspect === '1/1' ? 'aspect-square' : aspect === '4/3' ? 'aspect-[4/3]' : 'aspect-video';
+const frameWidthClass = aspect === '1/1' ? 'max-w-md mx-auto' : 'w-full';
 ---
 
 {image && (
@@ -23,7 +24,7 @@ const aspectClass =
       data-lightbox-light={image.src}
       data-lightbox-dark={image.src}
       data-lightbox-alt={caption}
-      class="group block w-full cursor-zoom-in overflow-hidden rounded border border-[var(--rule)] bg-[var(--surface)]"
+      class={`group block w-full cursor-zoom-in overflow-hidden rounded border border-[var(--rule)] bg-[var(--surface)] ${frameWidthClass}`}
     >
       <Image
         src={image}

@@ -14,10 +14,13 @@ specs:
     value: 0–30
 ---
 
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import SampleSlot from '../../../components/SampleSlot.astro';
 import ScheduleCurveDiagram from '../../../components/diagrams/ScheduleCurveDiagram.astro';
 import SamplerExplorer from '../../../components/interactive/SamplerExplorer';
+import samplingLight from '../../../assets/screenshots/sampling-section-en-light.webp';
+import samplingDark from '../../../assets/screenshots/sampling-section-en-dark.webp';
 
 ## ODE vs SDE
 
@@ -63,6 +66,14 @@ The **sampler** controls how each step denoises; the **Schedule Type** controls 
 - **`SGM Uniform`**: SDXL-only uniform spacing option.
 
 ## Related settings
+
+<ThemeScreenshot
+  light={samplingLight}
+  dark={samplingDark}
+  alt="Generation tab Sampling section with sampler, schedule type, steps, CFG Scale, seed, and Shift"
+  caption="Generation → Sampling keeps the sampler, schedule type, steps, CFG Scale, seed, and architecture-specific advanced options (such as Shift) in one place."
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
 
 ### Shift (Flow models)
 Controls whether more steps go toward overall composition or fine texture. Higher values favor composition and structure; lower values favor detail.

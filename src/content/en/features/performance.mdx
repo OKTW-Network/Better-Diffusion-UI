@@ -14,8 +14,11 @@ specs:
     value: System → Performance
 ---
 
+import ThemeScreenshot from '../../../components/ThemeScreenshot.astro';
 import Callout from '../../../components/Callout.astro';
 import QuantFlowDiagram from '../../../components/diagrams/QuantFlowDiagram.astro';
+import perfLight from '../../../assets/screenshots/system-performance-en-light.webp';
+import perfDark from '../../../assets/screenshots/system-performance-en-dark.webp';
 
 ## Getting speedups from quantized models
 
@@ -62,6 +65,14 @@ Drop `.gguf` files into the matching folder for automatic detection, keeping in 
 | **Not supported** | `sdxl/checkpoint`, `sdxl/text_encoder`, `sdxl/text_encoder_2`, any `vae/`, any `lora/` |
 
 ## System performance & precision toggles
+
+<ThemeScreenshot
+  light={perfLight}
+  dark={perfDark}
+  alt="System tab Performance and Reproducibility toggles"
+  caption="System → Performance and Reproducibility provide toggles for torch.compile, Faster Quantized Models, INT8 Attention, Fuse LoRA, TunableOp, Fast Model Loading, and CPU Random."
+  maxWidthClass="max-w-[340px] mx-auto"
+/>
 
 | Setting | Default | What it does & when to change it |
 | --- | --- | --- |
