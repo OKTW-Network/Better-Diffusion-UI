@@ -11,7 +11,7 @@ specs:
   - label: Dimension step
     value: 16 px
   - label: A1111 syntax
-    value: Supported
+    value: Supported (no BREAK)
   - label: Rec. VRAM (Model)
     value: 6–8 GB (Anima) / 12 GB (3.8B)
 ---
@@ -51,7 +51,7 @@ Anima 3.8B **reuses** `text_encoder/` and `vae/` straight from `data/models/anim
 
 ## Notes
 
-- **A1111 prompt syntax**: Supports `(text)`, `[text]`, `(text:1.3)`, and `BREAK`, applying emphasis weights during prompt understanding.
+- **A1111 prompt syntax**: Supports `(text)`, `[text]`, and `(text:1.3)`, applying emphasis weights during prompt understanding (`BREAK` is not supported).
 - **Negative prompt behavior**: Setting CFG Scale to `1` (as in Turbo) skips the negative branch for speed; values below `1` (such as `0.5`) still apply negative guidance.
 - **Anima 3.8B differences**: Adds **Qwen3.5-4B** for stronger understanding of positive prompts (negative prompts keep standard Anima handling). Note that LoRAs targeting the text adapter (`llm_adapter`) are not supported on Anima 3.8B.
 - **Memory (`1024×1024`)**:
